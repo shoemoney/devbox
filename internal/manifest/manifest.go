@@ -102,6 +102,35 @@ func Build(root string, ig *ignore.Matcher, guard *secret.Guard) (Manifest, []st
 	return Manifest{Entries: entries}, blocked, nil
 }
 
+// BuildFile re-stats and re-hashes a single file at root/relPath, the way Build
+// would if it walked to just that path. Used to re-check one path against a
+// previously snapshotted Entry without re-walking (and re-hashing) the whole
+// tree. ok is false if the path is no longer a regular file — moved, deleted,
+// or replaced by a directory — since callers that hold a snapshot from an
+// earlier Build have no lock on the tree in between; that's not an error, just
+// "nothing here to compare".
+func BuildFile(root, relPath string) (Entry, bool, error) {
+	p := filepath.Join(root, filepath.FromSlash(relPath))
+	info, err := os.Stat(p)
+	if err != nil || !info.Mode().IsRegular() {
+		return Entry{}, false, nil
+	}
+	f, err := os.Open(p)
+	if err != nil {
+		return Entry{}, false, nil
+	}
+	cs, err := chunk.SplitReader(f)
+	f.Close()
+	if err != nil {
+		return Entry{}, false, err
+	}
+	var hashes []string
+	for _, c := range cs {
+		hashes = append(hashes, c.Hash)
+	}
+	return Entry{Path: relPath, Mode: uint32(info.Mode().Perm()), Size: info.Size(), Chunks: hashes}, true, nil
+}
+
 // Marshal returns the manifest's canonical JSON bytes. Build sorts Entries, so
 // this is deterministic and serves as the content-addressed manifest blob.
 func (m Manifest) Marshal() ([]byte, error) {

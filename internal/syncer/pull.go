@@ -81,6 +81,23 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 			continue // hub didn't touch p; local state (changed or not) stands
 		}
 
+		// `ours` was snapshotted once by manifest.Build before this loop started
+		// (pull.go:60); a local edit landing after that snapshot but before we
+		// get here would otherwise look unchanged and get silently clobbered
+		// below. Re-check the on-disk file against its snapshotted entry right
+		// before we might overwrite it — only when hub is about to write (tOK)
+		// and ours already had an entry to compare against (oOK); a pure hub-only
+		// add (!oOK) has nothing on disk yet to race with. Folding a detected
+		// edit into oursCh routes it through the existing conflict-preserving
+		// branch below instead of adding a second write path. This narrows the
+		// clobber window; it doesn't close it (a later edit can still land
+		// between this check and the writeEntry rename at pull.go:424-451).
+		if !oursCh && tOK && oOK {
+			if cur, ok, serr := manifest.BuildFile(root, p); serr == nil && ok && !manifest.SameContent(cur, oe) {
+				oursCh = true
+			}
+		}
+
 		switch {
 		case !oursCh:
 			// Hub-only change: apply it verbatim.
