@@ -1324,7 +1324,7 @@
      ===================================================================== */
   function applyState(s){
     const prev={...state.totals};
-    if(s.hub){ state.hub=s.hub; $("m-version").textContent=s.hub.version||"—";
+    if(s.hub){ state.hub=s.hub; $("m-version").textContent=(s.hub.version||"—").replace(/^v/, "");
       state.baseUptime=s.hub.uptime_s||0; state.baseUptimeAt=Date.now(); }
     if(s.totals){ state.totals={...state.totals, ...s.totals}; }
     if(Array.isArray(s.devices)){ state.devices=s.devices;
