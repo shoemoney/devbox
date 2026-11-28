@@ -151,7 +151,7 @@ For a subdirectory or read-only checkout:
 
 ```bash
 devbox mount projects/my-app ~/work/my-app
-devbox mount projects ~/mirror --readonly
+devbox mount projects ~/mirror --ro
 ```
 
 Run `devbox doctor` if the connection fails. Check that the hub is running, the
