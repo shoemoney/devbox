@@ -119,6 +119,16 @@ class ReleaseTest(unittest.TestCase):
         self.assertNotEqual(self.run_release('v2.1.0').returncode, 0)
         self.assertEqual([method for method, _, _ in self.calls], ['GET'])
 
+    def test_checked_in_release_notes_are_published(self):
+        notes = self.root / 'docs/releases'
+        notes.mkdir(parents=True)
+        (notes / 'v2.1.0.md').write_text('# Custom release\n\n![Screenshot](https://example.com/demo.png)\n')
+        result = self.run_release('v2.1.0')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        create = next(json.loads(body) for method, _, body in self.calls if method == 'POST' and body.startswith(b'{'))
+        self.assertIn('![Screenshot]', create['body'])
+        self.assertIn(self.sha, create['body'])
+
     def test_lookup_failure_does_not_publish(self):
         self.lookup_code = 403
         self.assertNotEqual(self.run_release('latest').returncode, 0)

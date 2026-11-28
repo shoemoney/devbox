@@ -39,6 +39,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          if [ -f "docs/releases/${{ github.ref_name }}.md" ]; then
+            notes=(--notes-file "docs/releases/${{ github.ref_name }}.md")
+          else
+            notes=(--generate-notes)
+          fi
           gh release create "${{ github.ref_name }}" dist/devbox_* dist/devbox-hub_* dist/install.sh dist/install.ps1 dist/SHA256SUMS \
             --title "${{ github.ref_name }}" \
-            --generate-notes
+            "${notes[@]}"
