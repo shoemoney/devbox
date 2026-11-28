@@ -9,10 +9,12 @@
 #   DEVBOX_BIN_DIR=~/.local/bin DEVBOX_SERVICE=1 sh install.sh   # non-interactive
 #
 # Knobs (flags or env): --bin-dir DIR (DEVBOX_BIN_DIR) · --hub (DEVBOX_INSTALL_HUB=1)
+# · --mcpd-plugin (DEVBOX_INSTALL_MCPD_PLUGIN=1)
 # · --service / --no-service (DEVBOX_SERVICE=1/0) · --release-url URL (DEVBOX_RELEASE_URL).
 set -eu
 
 INSTALL_HUB="${DEVBOX_INSTALL_HUB:-0}"
+INSTALL_MCPD_PLUGIN="${DEVBOX_INSTALL_MCPD_PLUGIN:-0}"
 BIN_DIR="${DEVBOX_BIN_DIR:-}"
 WANT_SERVICE="${DEVBOX_SERVICE:-ask}"
 RELEASE_URL="${DEVBOX_RELEASE_URL:-https://git.shoemoney.ai/shoemoney/devbox-dist/releases/download/latest}"
@@ -20,6 +22,7 @@ RELEASE_URL="${DEVBOX_RELEASE_URL:-https://git.shoemoney.ai/shoemoney/devbox-dis
 while [ $# -gt 0 ]; do
   case "$1" in
     --hub) INSTALL_HUB=1 ;;
+    --mcpd-plugin) INSTALL_MCPD_PLUGIN=1 ;;
     --bin-dir) BIN_DIR="$2"; shift ;;
     --service) WANT_SERVICE=1 ;;
     --no-service) WANT_SERVICE=0 ;;
@@ -117,6 +120,7 @@ install_one() {
 say "🚚 installing to $BIN_DIR"
 install_one devbox
 [ "$INSTALL_HUB" = 1 ] && install_one devbox-hub
+[ "$INSTALL_MCPD_PLUGIN" = 1 ] && install_one devbox-mcpd-plugin
 
 case ":$PATH:" in *":$BIN_DIR:"*) ;; *)
   say "⚠️  $BIN_DIR is not on your PATH. Add to your shell rc:"
@@ -216,3 +220,5 @@ fi
 say ""
 say "🎉 done. Next: run 'devbox setup' to join a hub and start syncing."
 [ "$INSTALL_HUB" = 1 ] && say "    hub: 'devbox-hub serve --dashboard' — or use the Dockerfile for a NAS (see README)."
+
+exit 0

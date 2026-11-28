@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Cross-compile both devbox binaries for all release targets.
+# Cross-compile all three devbox binaries for all release targets.
 # Override version: VERSION=v1.2.3 ./scripts/build-release.sh
 
 cd "$(dirname "$0")/.."
@@ -9,7 +9,7 @@ cd "$(dirname "$0")/.."
 VERSION="${VERSION:-$(git describe --tags --always --dirty 2>/dev/null || echo dev)}"
 LDFLAGS="-s -w -X main.version=$VERSION"
 
-BINS=(devbox devbox-hub)
+BINS=(devbox devbox-hub devbox-mcpd-plugin)
 # linux/arm64 = Raspberry Pi 5/4/3 (64-bit) + arm Macs' Linux VMs; linux/arm = 32-bit Pi OS.
 TARGETS=(linux/amd64 linux/arm64 linux/arm darwin/arm64 darwin/amd64 windows/amd64)
 

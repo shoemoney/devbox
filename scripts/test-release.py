@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import textwrap
 import unittest
 
 SCRIPT = Path(__file__).with_name('release.sh').resolve()
@@ -29,14 +30,14 @@ class ReleaseTest(unittest.TestCase):
         dist = self.root / 'dist'
         dist.mkdir()
         lines = []
-        for binary in ('devbox', 'devbox-hub'):
+        for binary in ('devbox', 'devbox-hub', 'devbox-mcpd-plugin'):
             for target in ('linux_amd64', 'linux_arm64', 'linux_arm', 'darwin_arm64', 'darwin_amd64', 'windows_amd64.exe'):
-                name = f'{binary}_v2.1.0_{target}'
+                name = f'{binary}_v2.3.0_{target}'
                 data = name.encode()
                 (dist / name).write_bytes(data)
                 lines.append(f'{hashlib.sha256(data).hexdigest()}  {name}\n')
         (dist / 'SHA256SUMS').write_text(''.join(lines))
-        (dist / 'BUILD_INFO').write_text(f'{self.sha}\nv2.1.0\n')
+        (dist / 'BUILD_INFO').write_text(f'{self.sha}\nv2.3.0\n')
         self.calls = []
         self.assets = []
         self.existing = False
@@ -83,10 +84,11 @@ class ReleaseTest(unittest.TestCase):
                               env=env, capture_output=True, text=True, timeout=20)
 
     def test_complete_versioned_release(self):
-        result = self.run_release('v2.1.0')
+        result = self.run_release('v2.3.0')
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(len(self.assets), 15)
+        self.assertEqual(len(self.assets), 21)
         self.assertIn('devbox-hub_windows_amd64.exe', self.assets)
+        self.assertIn('devbox-mcpd-plugin_windows_amd64.exe', self.assets)
         self.assertIn('install.ps1', self.assets)
         creates = [json.loads(body) for method, _, body in self.calls if method == 'POST' and body.startswith(b'{')]
         self.assertTrue(creates[0]['draft'])
@@ -96,7 +98,24 @@ class ReleaseTest(unittest.TestCase):
         for line in (stage / 'SHA256SUMS').read_text().splitlines():
             digest, name = line.split()
             self.assertEqual(hashlib.sha256((stage / name).read_bytes()).hexdigest(), digest)
-        self.assertEqual(len((stage / 'SHA256SUMS').read_text().splitlines()), 14)
+        self.assertEqual(len((stage / 'SHA256SUMS').read_text().splitlines()), 20)
+
+    def test_github_asset_rename_and_checksums(self):
+        workflow = SCRIPT.parents[1] / '.github/workflows/release.yml'
+        text = workflow.read_text()
+        shell = text.split('      - name: De-version asset names (match install.sh)\n        run: |\n', 1)[1].split('      - name: Publish GitHub release', 1)[0]
+        result = subprocess.run(['bash', '-euc', textwrap.dedent(shell)], cwd=self.root,
+                                capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        dist = self.root / 'dist'
+        checksums = (dist / 'SHA256SUMS').read_text().splitlines()
+        self.assertEqual(len(checksums), 20)
+        self.assertIn('devbox-mcpd-plugin_windows_amd64.exe', {line.split()[1] for line in checksums})
+        for line in checksums:
+            digest, name = line.split()
+            self.assertEqual(hashlib.sha256((dist / name).read_bytes()).hexdigest(), digest)
+        # BUILD_INFO is provenance only and is deliberately excluded from upload.
+        self.assertIn('dist/devbox-mcpd-plugin_*', text.split('gh release create', 1)[1])
 
     def test_latest_keeps_old_release_until_uploads_complete(self):
         self.existing = True
@@ -116,14 +135,14 @@ class ReleaseTest(unittest.TestCase):
 
     def test_existing_version_is_immutable(self):
         self.existing = True
-        self.assertNotEqual(self.run_release('v2.1.0').returncode, 0)
+        self.assertNotEqual(self.run_release('v2.3.0').returncode, 0)
         self.assertEqual([method for method, _, _ in self.calls], ['GET'])
 
     def test_checked_in_release_notes_are_published(self):
         notes = self.root / 'docs/releases'
         notes.mkdir(parents=True)
-        (notes / 'v2.1.0.md').write_text('# Custom release\n\n![Screenshot](https://example.com/demo.png)\n')
-        result = self.run_release('v2.1.0')
+        (notes / 'v2.3.0.md').write_text('# Custom release\n\n![Screenshot](https://example.com/demo.png)\n')
+        result = self.run_release('v2.3.0')
         self.assertEqual(result.returncode, 0, result.stderr)
         create = next(json.loads(body) for method, _, body in self.calls if method == 'POST' and body.startswith(b'{'))
         self.assertIn('![Screenshot]', create['body'])
@@ -135,13 +154,13 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual([method for method, _, _ in self.calls], ['GET'])
 
     def test_corrupt_artifact_never_reaches_api(self):
-        (self.root / 'dist/devbox_v2.1.0_linux_amd64').write_bytes(b'corrupt')
-        self.assertNotEqual(self.run_release('v2.1.0').returncode, 0)
+        (self.root / 'dist/devbox_v2.3.0_linux_amd64').write_bytes(b'corrupt')
+        self.assertNotEqual(self.run_release('v2.3.0').returncode, 0)
         self.assertEqual(self.calls, [])
 
     def test_wrong_source_never_reaches_api(self):
-        (self.root / 'dist/BUILD_INFO').write_text('wrong\nv2.1.0\n')
-        self.assertNotEqual(self.run_release('v2.1.0').returncode, 0)
+        (self.root / 'dist/BUILD_INFO').write_text('wrong\nv2.3.0\n')
+        self.assertNotEqual(self.run_release('v2.3.0').returncode, 0)
         self.assertEqual(self.calls, [])
 
 

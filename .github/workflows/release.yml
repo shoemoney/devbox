@@ -25,7 +25,7 @@ jobs:
       - name: De-version asset names (match install.sh)
         run: |
           cd dist
-          for f in devbox_*_* devbox-hub_*_*; do
+          for f in devbox_*_* devbox-hub_*_* devbox-mcpd-plugin_*_*; do
             [ -f "$f" ] || continue
             ext=""; case "$f" in *.exe) ext=".exe"; f="${f%.exe}";; esac
             arch="${f##*_}"; rest="${f%_*}"; os="${rest##*_}"; bin="${rest%_*}"; bin="${bin%_*}"
@@ -33,7 +33,7 @@ jobs:
           done
           cp ../install.sh ../install.ps1 .
           rm SHA256SUMS
-          sha256sum devbox_* devbox-hub_* install.sh install.ps1 > SHA256SUMS
+          sha256sum devbox_* devbox-hub_* devbox-mcpd-plugin_* install.sh install.ps1 > SHA256SUMS
           ls -la
       - name: Publish GitHub release
         env:
@@ -44,6 +44,6 @@ jobs:
           else
             notes=(--generate-notes)
           fi
-          gh release create "${{ github.ref_name }}" dist/devbox_* dist/devbox-hub_* dist/install.sh dist/install.ps1 dist/SHA256SUMS \
+          gh release create "${{ github.ref_name }}" dist/devbox_* dist/devbox-hub_* dist/devbox-mcpd-plugin_* dist/install.sh dist/install.ps1 dist/SHA256SUMS \
             --title "${{ github.ref_name }}" \
             "${notes[@]}"

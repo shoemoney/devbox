@@ -13,6 +13,7 @@
 param(
   [string]$BinDir = $env:DEVBOX_BIN_DIR,
   [switch]$Hub,
+  [switch]$McpdPlugin,
   [switch]$Service,
   [switch]$NoService,
   [string]$ReleaseUrl = $(if ($env:DEVBOX_RELEASE_URL) { $env:DEVBOX_RELEASE_URL } else { "https://git.shoemoney.ai/shoemoney/devbox-dist/releases/download/latest" })
@@ -73,6 +74,7 @@ function Install-One($name) {
 }
 Install-One "devbox"
 if ($Hub) { Install-One "devbox-hub" }
+if ($McpdPlugin) { Install-One "devbox-mcpd-plugin" }
 
 # Add to the user PATH (persisted) if missing.
 $userPath = [Environment]::GetEnvironmentVariable("Path", "User")

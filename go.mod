@@ -7,9 +7,12 @@ require (
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/jotfs/fastcdc-go v0.2.0
 	github.com/modelcontextprotocol/go-sdk v1.8.0
+	github.com/mozilla-ai/mcpd-plugins-sdk-go v0.1.1
 	github.com/spf13/cobra v1.10.2
 	github.com/zeebo/blake3 v0.2.4
 	golang.org/x/time v0.16.0
+	google.golang.org/grpc v1.83.2
+	google.golang.org/protobuf v1.36.12
 	modernc.org/sqlite v1.53.0
 	tailscale.com v1.106.1
 )
@@ -117,6 +120,7 @@ require (
 	golang.org/x/tools v0.52.0 // indirect
 	golang.zx2c4.com/wintun v0.0.0-20230126152724-0fa3db229ce2 // indirect
 	golang.zx2c4.com/wireguard/windows v1.0.1 // indirect
+	google.golang.org/genproto/googleapis/rpc v0.0.0-20260526163538-3dc84a4a5aaa // indirect
 	gvisor.dev/gvisor v0.0.0-20261117040555-0303b2605d5e // indirect
 	honnef.co/go/tools v0.8.1 // indirect
 	modernc.org/libc v1.73.4 // indirect

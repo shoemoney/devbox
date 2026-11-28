@@ -32,7 +32,7 @@ BUILD_VERSION=$(sed -n '2p' dist/BUILD_INFO)
 STAGE=dist/release-assets
 rm -rf "$STAGE"
 mkdir -p "$STAGE"
-for bin in devbox devbox-hub; do
+for bin in devbox devbox-hub devbox-mcpd-plugin; do
   for target in linux/amd64 linux/arm64 linux/arm darwin/arm64 darwin/amd64 windows/amd64; do
     os="${target%/*}"; arch="${target#*/}"; ext=""
     [ "$os" != windows ] || ext=.exe
@@ -40,7 +40,7 @@ for bin in devbox devbox-hub; do
   done
 done
 cp install.sh install.ps1 "$STAGE/"
-(cd "$STAGE" && hashes devbox_* devbox-hub_* install.sh install.ps1 > SHA256SUMS)
+(cd "$STAGE" && hashes devbox_* devbox-hub_* devbox-mcpd-plugin_* install.sh install.ps1 > SHA256SUMS)
 
 # Read errors fail the release; a 404 alone means the tag has no release.
 old_json=$(mktemp)
@@ -57,7 +57,7 @@ if [ -n "$old_id" ] && [ "$TAG" != latest ]; then
 fi
 upload_tag="$TAG"
 [ "$TAG" != latest ] || upload_tag="latest-staging-${COMMIT:0:12}-$(date +%s)"
-body=$(printf 'devbox %s — built from source `%s`, binary version `%s`.\n\nBuilt-in Tailscale in the hub: `devbox-hub serve --data ./hub-data --tailscale`. No separate Tailscale installation is required on the hub. Authenticate using the logged login URL or TS_AUTHKEY; identity persists under <data>/tailscale. Clients use the regular Tailscale app. Existing HTTP/HTTPS deployments remain supported.\n\nInstall: `curl -fsSL https://git.shoemoney.ai/%s/releases/download/%s/install.sh -o install.sh && sh install.sh --release-url https://git.shoemoney.ai/%s/releases/download/%s`\n\nAssets include 12 binaries, both installers, and SHA256SUMS. Building from source requires Go 1.27.4+.' "$TAG" "$COMMIT" "$BUILD_VERSION" "$REPO" "$TAG" "$REPO" "$TAG")
+body=$(printf 'devbox %s — built from source `%s`, binary version `%s`.\n\nBuilt-in Tailscale in the hub: `devbox-hub serve --data ./hub-data --tailscale`. No separate Tailscale installation is required on the hub. Authenticate using the logged login URL or TS_AUTHKEY; identity persists under <data>/tailscale. Clients use the regular Tailscale app. Existing HTTP/HTTPS deployments remain supported.\n\nInstall: `curl -fsSL https://git.shoemoney.ai/%s/releases/download/%s/install.sh -o install.sh && sh install.sh --release-url https://git.shoemoney.ai/%s/releases/download/%s`\n\nAssets include 18 binaries, both installers, and SHA256SUMS. Building from source requires Go 1.27.4+.' "$TAG" "$COMMIT" "$BUILD_VERSION" "$REPO" "$TAG" "$REPO" "$TAG")
 if [ -f "docs/releases/$BUILD_VERSION.md" ]; then
   body="$(cat "docs/releases/$BUILD_VERSION.md")
 
@@ -74,7 +74,7 @@ for f in "$STAGE"/*; do
   curl -fsSL "${auth[@]}" -X POST "$API/repos/$REPO/releases/$rel_id/assets?name=$name" -F "attachment=@$f" >/dev/null
 done
 count=$(api "$API/repos/$REPO/releases/$rel_id" | python3 -c 'import json,sys;print(len(json.load(sys.stdin)["assets"]))')
-[ "$count" = 15 ] || { echo "Expected 15 assets, got $count; leaving draft unpublished" >&2; exit 1; }
+[ "$count" = 21 ] || { echo "Expected 21 assets, got $count; leaving draft unpublished" >&2; exit 1; }
 # Keep the existing moving release until the replacement is fully uploaded.
 if [ -n "$old_id" ]; then api -X DELETE "$API/repos/$REPO/releases/$old_id" >/dev/null; fi
 # Forgejo cannot publish a renamed draft onto an existing tag (it returns 500).
