@@ -90,7 +90,9 @@ hub separately, or configure its own service with the `serve` arguments below.
 irm https://git.shoemoney.ai/shoemoney/devbox-dist/releases/download/latest/install.ps1 | iex
 ```
 
-Release downloads include both `devbox` and `devbox-hub` for Linux amd64/arm64/arm,
+Download from [GitHub Releases](https://github.com/shoemoney/devbox/releases) or
+the [Forgejo distribution mirror](https://git.shoemoney.ai/shoemoney/devbox-dist/releases).
+Both are public. Release downloads include `devbox` and `devbox-hub` for Linux amd64/arm64/arm,
 macOS amd64/arm64, and Windows amd64, plus `SHA256SUMS`. The shell installer
 supports amd64 and arm64; download the Linux arm binaries directly for 32-bit Pi OS.
 Use `--release-url` / `DEVBOX_RELEASE_URL` to select a versioned release.
@@ -290,8 +292,10 @@ VERSION=v2.1.0 ./scripts/build-release.sh
 ```
 
 The release script cross-compiles both binaries for six platform/architecture
-combinations and generates checksums. Public binary distribution lives in
-[`devbox-dist`](https://git.shoemoney.ai/shoemoney/devbox-dist).
+combinations and generates checksums. Public binaries are available through
+[GitHub Releases](https://github.com/shoemoney/devbox/releases) and the Forgejo
+[`devbox-dist`](https://git.shoemoney.ai/shoemoney/devbox-dist) mirror. The default
+installer uses Forgejo; `--release-url` can select either host.
 
 Design documents: [original sync design](docs/superpowers/specs/2026-06-22-devbox-design.md)
 and [v2 roadmap](docs/V2-SPEC.md). Future work includes embedded client networking,
