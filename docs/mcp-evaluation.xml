@@ -1,0 +1,45 @@
+<evaluation>
+  <!-- Read-only agent evaluation prompts. Launch the documented modes and use
+       tool discovery/schemas, the setup guide, and an isolated enrolled fixture.
+       These prompts are not a claim that an LLM benchmark has been run. -->
+  <qa_pair>
+    <question>Discover the tools in default mode, inspect their annotations, and compare them with the guide. How many tools are available?</question>
+    <answer>5</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>Discover tools in default mode and with --allow-writes. How many additional tools does the write flag enable?</question>
+    <answer>4</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>Compare discovery in all three documented access modes. How many tools are available when both write and destructive flags are enabled?</question>
+    <answer>12</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>Inspect the tools available with --allow-writes and the schemas described in the guide. Can an agent restore a snapshot in this mode without the destructive flag?</question>
+    <answer>no</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>Use status on a fresh unjoined configuration, then inspect the setup guide. What CLI command can enroll the device interactively before MCP uses its hub connection?</question>
+    <answer>devbox setup</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>Discover tools and inspect the schema for conflict inspection. Which tool lists conflict copies without deleting them?</question>
+    <answer>devbox_conflicts</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>Compare the restore and deployment tool descriptions without calling either. Which one applies a snapshot and pins the local mount?</question>
+    <answer>devbox_deploy</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>Use status on an enrolled fixture and compare it with the tool-discovery list. Which history tool can inspect the snapshots for one of its mounted shares without changing files?</question>
+    <answer>devbox_history</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>Inspect the agent launch configuration and the Tailscale setup guide. Does devbox mcp require a remote HTTP MCP listener or communicate through local stdio?</question>
+    <answer>local stdio</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>Compare the Tailscale client setup and MCP launch configuration. Which command starts the embedded Tailscale hub rather than the local agent MCP server?</question>
+    <answer>devbox-hub serve --tailscale</answer>
+  </qa_pair>
+</evaluation>

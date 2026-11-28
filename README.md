@@ -2,14 +2,14 @@
 
 # 📦 devbox
 
-### Your working tree, everywhere. Now with built-in Tailscale. 🔒
+### Your working tree, everywhere. Built-in Tailscale. Built-in MCP. 🔒
 
 Continuous file sync for developers: private networking, selective mounts,
-conflict copies, snapshot history, and a secret guard that keeps credentials home.
+conflict copies, snapshot history, and structured tools for your AI coding agent.
 
 **Linux · macOS · Windows · Raspberry Pi**
 
-[Install](#-install) · [Tailscale quick start](#-tailscale-quick-start) · [Commands](#-commands) · [Configuration](#-configuration) · [Build](#-build-and-release)
+[Install](#-install) · [Tailscale quick start](#-tailscale-quick-start) · [Agent MCP](#-built-in-mcp-for-agents) · [Commands](#-commands) · [Configuration](#-configuration) · [Build](#-build-and-release)
 
 </div>
 
@@ -25,6 +25,10 @@ router port forwarding, or reverse proxy is required for this mode.
 ```bash
 devbox-hub serve --data ./hub-data --tailscale --tailscale-hostname devbox-hub
 ```
+
+![Built-in Tailscale flags captured from the devbox-hub CLI](docs/images/tailscale-help.png)
+
+*Actual CLI help, rendered for readability. The hub joins the tailnet itself.*
 
 On first launch, open the authentication URL printed in the terminal. Once
 connected, the hub prints its private endpoint:
@@ -43,6 +47,52 @@ Tailscale app, connected to a tailnet that can reach the hub. The `devbox` clien
 uses the private URL through that connection. Embedded client networking is not
 included in this release. The embedded hub is a separate Tailscale device, even
 if its host machine already runs Tailscale.
+
+## 🤖 Built-in MCP for agents
+
+**New in v2.2.0:** connect your coding agent directly to devbox with the built-in
+Model Context Protocol server. It ships in the same client binary:
+
+```bash
+codex mcp add devbox -- /absolute/path/to/devbox mcp
+```
+
+Or configure any agent that accepts `mcpServers` JSON:
+
+```json
+{
+  "mcpServers": {
+    "devbox": {
+      "command": "/absolute/path/to/devbox",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+![Actual MCP tool discovery and selected status fields from a live demo](docs/images/mcp-tools.png)
+
+*Captured from the built-in stdio server using an isolated enrolled device.*
+
+Ask your agent to check sync status, diagnose a failing mount, inspect history,
+or list conflicts. Default tools inspect the existing enrolled device.
+`--allow-writes` enables pause/resume, publish, and mount;
+`--allow-writes --allow-destructive` additionally enables restore, deploy, and
+unmount. Tools use the CLI's authentication and conflict behavior.
+
+**Tailscale connects your machines; MCP connects your agent.** The hub embeds
+Tailscale, client machines use their regular Tailscale connection, and the MCP
+server talks locally over stdio. No extra MCP service or Node runtime is needed.
+
+```mermaid
+flowchart LR
+    Agent["AI coding agent"] -->|"local stdio"| MCP["devbox mcp"]
+    MCP --> Client["Enrolled devbox client"]
+    Client -->|"regular Tailscale app"| Hub["Hub with embedded Tailscale"]
+```
+
+Read the [MCP setup guide](docs/MCP.md) for tool names, configuration, execution
+limits, and errors, or the [implementation plan](docs/MCP-PLAN.md) for scope.
 
 ## ✨ Why devbox?
 
@@ -200,6 +250,7 @@ probes the host-network API, so it must be replaced for tailnet-only mode.
 
 | Client command | Purpose |
 |---|---|
+| `devbox mcp` | Serve structured agent tools over local stdio |
 | `devbox setup` | Interactive first-run setup |
 | `devbox join <hub> <token>` | Enroll this device |
 | `devbox publish <localdir> <share>` | Create a share and push its files |
@@ -226,7 +277,10 @@ planned, so use a hub for a trusted group rather than mutually untrusted tenants
 
 ## 📊 Built-in dashboard
 
-<p align="center"><img src="docs/images/dashboard.png" alt="devbox live sync dashboard" width="860"></p>
+<p align="center"><img src="docs/images/dashboard.png" alt="Live devbox dashboard showing three devices and three demo shares" width="1000"></p>
+
+*Live hub dashboard with isolated demo data. The capture uses a local hub; it is
+not evidence of production Tailscale enrollment.*
 
 ```bash
 devbox-hub serve --data ./hub-data --tailscale --dashboard
@@ -288,7 +342,7 @@ pinned Tailscale dependency. Downloading prebuilt binaries needs no Go toolchain
 go build ./cmd/devbox ./cmd/devbox-hub
 go vet ./...
 go test -race ./...
-VERSION=v2.1.0 ./scripts/build-release.sh
+VERSION=v2.2.0 ./scripts/build-release.sh
 ```
 
 The release script cross-compiles both binaries for six platform/architecture
