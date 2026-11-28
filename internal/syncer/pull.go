@@ -303,7 +303,8 @@ func Sync(c *transport.Client, root, share, subpath, base, host string, now int6
 			return base, pr, nil // pre-push vetoed
 		}
 		if push.Conflict {
-			base = push.Head // hub advanced; re-pull against the new head
+			// The remote head has not been applied locally. Keep the last
+			// merged base so the next Pull three-way merges the advanced head.
 			continue
 		}
 		return push.Snapshot, pr, nil
