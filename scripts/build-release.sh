@@ -40,6 +40,9 @@ echo "Generating dist/SHA256SUMS"
   fi
 )
 
+# Provenance for publishing or promoting this exact build without rebuilding it.
+printf '%s\n%s\n' "$(git rev-parse HEAD)" "$VERSION" > dist/BUILD_INFO
+
 echo
 echo "Done. Artifacts in dist/:"
 ls -lh dist/

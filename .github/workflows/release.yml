@@ -31,11 +31,14 @@ jobs:
             arch="${f##*_}"; rest="${f%_*}"; os="${rest##*_}"; bin="${rest%_*}"; bin="${bin%_*}"
             mv "$f$ext" "${bin}_${os}_${arch}${ext}"
           done
+          cp ../install.sh ../install.ps1 .
+          rm SHA256SUMS
+          sha256sum devbox_* devbox-hub_* install.sh install.ps1 > SHA256SUMS
           ls -la
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "${{ github.ref_name }}" dist/* \
+          gh release create "${{ github.ref_name }}" dist/devbox_* dist/devbox-hub_* dist/install.sh dist/install.ps1 dist/SHA256SUMS \
             --title "${{ github.ref_name }}" \
             --generate-notes
