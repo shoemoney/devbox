@@ -660,6 +660,53 @@ func (d *DB) AddSnapshot(s Snapshot, chunks []ChunkRef) error {
 	}
 	defer tx.Rollback()
 
+	if err := recordSnapshot(tx, s, chunks); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// SnapshotAcceptance is the result at the transaction's head check. A conflict
+// records nothing; Advanced distinguishes a replay from a genuine head change.
+type SnapshotAcceptance struct {
+	Head     string
+	Conflict bool
+	Advanced bool
+}
+
+// AcceptSnapshot accepts only a push extending the current head, or a replay of
+// that head. The check, snapshot/refcount writes and head advance share one
+// transaction. Acquire SQLite's write lock BEFORE reading so independent DB
+// handles cannot both read an old head or fail upgrading a stale read transaction.
+func (d *DB) AcceptSnapshot(s Snapshot, chunks []ChunkRef) (SnapshotAcceptance, error) {
+	var result SnapshotAcceptance
+	tx, err := d.sql.Begin()
+	if err != nil {
+		return result, err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`UPDATE shares SET head_snapshot=head_snapshot WHERE name=?`, s.Share); err != nil {
+		return result, err
+	}
+	if err := tx.QueryRow(`SELECT COALESCE(head_snapshot,'') FROM shares WHERE name=?`, s.Share).Scan(&result.Head); err != nil {
+		return result, err
+	}
+	if s.ID != result.Head && s.ParentID != result.Head {
+		result.Conflict = true
+		return result, nil
+	}
+	result.Advanced = s.ID != result.Head
+	if err := recordSnapshot(tx, s, chunks); err != nil {
+		return SnapshotAcceptance{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return SnapshotAcceptance{}, err
+	}
+	result.Head = s.ID
+	return result, nil
+}
+
+func recordSnapshot(tx *sql.Tx, s Snapshot, chunks []ChunkRef) error {
 	// Snapshots are content-addressed, so re-pushing an unchanged tree (or
 	// reverting to a prior state) replays an existing id within THIS share. That's
 	// idempotent: advance the head to it, but never re-insert or double-count chunk
@@ -671,7 +718,7 @@ func (d *DB) AddSnapshot(s Snapshot, chunks []ChunkRef) error {
 		if _, err := tx.Exec(`UPDATE shares SET head_snapshot=? WHERE name=?`, s.ID, s.Share); err != nil {
 			return err
 		}
-		return tx.Commit()
+		return nil
 	case !errors.Is(err, sql.ErrNoRows):
 		return err
 	}
@@ -698,7 +745,7 @@ func (d *DB) AddSnapshot(s Snapshot, chunks []ChunkRef) error {
 	if _, err := tx.Exec(`UPDATE shares SET head_snapshot=? WHERE name=?`, s.ID, s.Share); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return nil
 }
 
 // ChunkRefcount returns a chunk's refcount (0 if unknown). Used by tests and GC.
@@ -792,14 +839,16 @@ func (d *DB) DeletableSnapshots(share string, keep int) ([]string, error) {
 // each distinct chunk hash it referenced, all in one transaction. The caller
 // derives chunkHashes from the snapshot's manifest (distinct, as AddSnapshot
 // counted them). Keyed by (share, id): pruning one share's copy of shared content
-// leaves another share's snapshot (and its refcounts) intact.
+// leaves another share's snapshot (and its refcounts) intact. Recheck the live
+// head in the DELETE: a GC candidate can become head after selection via revert.
 func (d *DB) DeleteSnapshot(share, id string, chunkHashes []string) error {
 	tx, err := d.sql.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	res, err := tx.Exec(`DELETE FROM snapshots WHERE share=? AND id=?`, share, id)
+	res, err := tx.Exec(`DELETE FROM snapshots WHERE share=? AND id=?
+		 AND NOT EXISTS (SELECT 1 FROM shares WHERE name=? AND head_snapshot=?)`, share, id, share, id)
 	if err != nil {
 		return err
 	}

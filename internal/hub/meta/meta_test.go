@@ -306,6 +306,11 @@ func TestCrossShareRefcount(t *testing.T) {
 			t.Fatalf("share %s ids = %v, want [shared]", s, ids)
 		}
 	}
+	// Advance share a so its shared snapshot is eligible for pruning; live heads
+	// are protected even if a caller passes one to DeleteSnapshot.
+	if err := db.AddSnapshot(Snapshot{ID: "new-a", Share: "a", ParentID: "shared"}, nil); err != nil {
+		t.Fatal(err)
+	}
 	// Pruning one share's copy leaves the other's refcount intact (rc 2 -> 1).
 	if err := db.DeleteSnapshot("a", "shared", []string{"c1"}); err != nil {
 		t.Fatal(err)

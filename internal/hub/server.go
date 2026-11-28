@@ -3,8 +3,8 @@
 package hub
 
 import (
-	"context"
 	"compress/gzip"
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
@@ -505,7 +505,8 @@ func (s *Server) handlePush(w http.ResponseWriter, r *http.Request, deviceID str
 		return
 	}
 
-	// Conflict detection: a push must extend the current head (or replay it).
+	// Preliminary conflict check: a push must extend the current head (or replay
+	// it). AcceptSnapshot repeats this check atomically with the writes below.
 	// Re-pushing the existing head is idempotent; a push whose parent IS the
 	// current head fast-forwards; anything else means the device is behind and
 	// must pull + reconcile (M3) before pushing again — we never clobber head.
@@ -580,14 +581,21 @@ func (s *Server) handlePush(w http.ResponseWriter, r *http.Request, deviceID str
 		ManifestHash: req.ManifestHash,
 		CreatedAt:    time.Now().Unix(),
 	}
-	if err := s.db.AddSnapshot(snap, chunks); err != nil {
+	accepted, err := s.db.AcceptSnapshot(snap, chunks)
+	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if accepted.Conflict {
+		s.conflicts.Add(1)
+		s.dash.Emit(dashboard.Event{Type: "conflict", Device: deviceID, Share: req.Share})
+		writeJSON(w, http.StatusOK, proto.PushResponse{Head: accepted.Head, Conflict: true})
 		return
 	}
 	// Only announce a genuine head advance. An idempotent re-push (manifest ==
 	// current head) must NOT broadcast, or daemons would storm: pull -> re-push
 	// the same state -> broadcast -> pull -> ... forever.
-	advanced := req.ManifestHash != head
+	advanced := accepted.Advanced
 	if advanced {
 		s.broker.publish(proto.Event{Share: req.Share, Snapshot: snapshotID})
 	}
