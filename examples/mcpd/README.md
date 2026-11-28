@@ -17,8 +17,9 @@ snapshot history through mcpd's HTTP API.
   serves that same middleware role. `status.php` here is a plain HTTP consumer;
   it does not require a plugin SDK.
 
-The plugin SDK and the MCP tool server are separate integration points. No new
-Go dependency is required in devbox for mcpd to manage it.
+The plugin SDK and the MCP tool server are separate integration points. Basic
+mcpd management works without a plugin. **v2.3.0 also ships an optional native
+`devbox-mcpd-plugin` built with Mozilla's official Go plugin SDK.**
 
 ## 1. Install the prerequisites
 
@@ -124,3 +125,59 @@ config and hub, but filesystem diagnostics cannot inspect the actual files.
 This example does not enable mutation tools. Enabling them also requires writable
 mounts, appropriate container ownership, and an updated mcpd tool allowlist.
 Use the [native MCP guide](../../docs/MCP.md) for the tool permission model.
+
+## Use the native Mozilla Go SDK plugin (v2.3.0)
+
+Install the optional plugin along with the client:
+
+```bash
+curl -fsSL https://git.shoemoney.ai/shoemoney/devbox-dist/releases/download/latest/install.sh -o install.sh
+sh install.sh --mcpd-plugin --no-service
+```
+
+On Windows the PowerShell installer supports `-McpdPlugin`. Select the plugin
+binary matching the machine running **mcpd**, which may be different from
+Docker's Linux architecture. The Linux binary requirement above applies to the
+MCP server inside the container, not the native middleware process.
+
+Create a dedicated plugin directory and place the executable inside it:
+
+```bash
+mkdir -p ./plugins
+cp /absolute/path/to/devbox-mcpd-plugin ./plugins/devbox-mcpd-plugin
+chmod 755 ./plugins/devbox-mcpd-plugin
+```
+
+Copy `mcpd-with-plugin.toml` and set `[plugins].dir` to that directory's absolute
+path. The configured plugin name must match the executable filename. Start the
+daemon with that configuration and your existing runtime file:
+
+```bash
+mcpd daemon   --config-file ./mcpd-with-plugin.toml   --runtime-file /absolute/path/to/runtime.local.toml   --addr 127.0.0.1:8090   --timeout-mcp-request 150s   --log-level INFO   --log-path ./mcpd.log
+```
+
+mcpd launches the native plugin over its standard gRPC socket protocol. The
+plugin is written against `mozilla-ai/mcpd-plugins-sdk-go`; it is a separate
+native executable included in devbox releases, not a replacement for
+`devbox mcp`.
+
+The plugin records **request metadata only** for recognized devbox tool-call
+routes: the event, plugin version, HTTP method, and tool name. It leaves the
+request unchanged. Audit records exclude arguments, request/response bodies,
+headers, query strings, user identities, network addresses, filenames, and file
+contents. It does not change tool permissions or authorize a write. The
+observability category is optional; these records are operational telemetry,
+not a durable transaction history or proof an operation completed.
+
+Only the request flow is advertised. Other daemon routes pass through without
+a devbox audit event. mcpd captures the plugin's stderr and forwards it into its
+logs. Its normal startup/lifecycle logs are separate from the audit records.
+
+### Verified behavior
+
+The v2.3.0 plugin was exercised in a real mcpd v0.7.0 process. It registered,
+received tool requests, emitted `devbox.tool.request` records, and left
+header/query/body sentinels out of those records. An unlisted write tool still
+received HTTP 403. On daemon shutdown the native plugin exited without a
+forced-kill warning. Unit tests also exercise the official SDK's metadata,
+capability, health, readiness, request, and Stop RPCs over real gRPC.

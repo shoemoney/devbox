@@ -71,8 +71,11 @@ mcpd v0.7.0 and devbox v2.2.0 on Linux, including authenticated snapshot history
 
 Mozilla's [Go plugin SDK](https://github.com/mozilla-ai/mcpd-plugins-sdk-go) and
 the community [PHP plugin SDK](https://github.com/shoemoney/mcpd-plugins-sdk-php)
-provide optional middleware around daemon requests/responses. Devbox's native
-MCP tools work through mcpd without adding a plugin dependency.
+provide middleware around daemon requests/responses. In v2.3.0, the optional
+`devbox-mcpd-plugin` uses Mozilla's Go SDK to record metadata for devbox tool
+requests without logging payloads. Install it with `--mcpd-plugin` and follow
+the [native plugin setup](../examples/mcpd/README.md#use-the-native-mozilla-go-sdk-plugin-v230).
+The daemon can also manage the tool server without enabling this plugin.
 
 ## Available tools
 

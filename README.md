@@ -91,8 +91,11 @@ flowchart LR
     Client -->|"regular Tailscale app"| Hub["Hub with embedded Tailscale"]
 ```
 
-**Mozilla AI mcpd supported:** use the [tested daemon configuration](examples/mcpd/README.md)
-to manage devbox through mcpd, with optional Go or PHP middleware plugins.
+**Mozilla AI integration, native Go:** v2.3.0 ships an optional
+`devbox-mcpd-plugin` built with Mozilla's official Go plugin SDK. It records
+tool-request metadata without logging arguments or file contents. Use the
+[tested mcpd setup](examples/mcpd/README.md) to enable it alongside devbox's
+built-in MCP server; Go and PHP plugins share mcpd's middleware protocol.
 
 Read the [MCP setup guide](docs/MCP.md) for tool names, configuration, execution
 limits, and errors, or the [implementation plan](docs/MCP-PLAN.md) for scope.
@@ -134,6 +137,10 @@ curl -fsSL https://git.shoemoney.ai/shoemoney/devbox-dist/releases/download/late
 sh install.sh --hub --no-service
 ```
 
+For the optional native Mozilla mcpd plugin (v2.3.0+), run
+`sh install.sh --mcpd-plugin --no-service`; see the
+[mcpd guide](examples/mcpd/README.md) for registration.
+
 `--service` installs a keep-alive service for the **client sync daemon**. Run the
 hub separately, or configure its own service with the `serve` arguments below.
 
@@ -148,6 +155,7 @@ the [Forgejo distribution mirror](https://git.shoemoney.ai/shoemoney/devbox-dist
 Both are public. Release downloads include `devbox` and `devbox-hub` for Linux amd64/arm64/arm,
 macOS amd64/arm64, and Windows amd64, plus `SHA256SUMS`. The shell installer
 supports amd64 and arm64; download the Linux arm binaries directly for 32-bit Pi OS.
+The optional `devbox-mcpd-plugin` has matching platform binaries.
 Use `--release-url` / `DEVBOX_RELEASE_URL` to select a versioned release.
 
 ## 🚀 Tailscale quick start
@@ -345,10 +353,10 @@ pinned Tailscale dependency. Downloading prebuilt binaries needs no Go toolchain
 go build ./cmd/devbox ./cmd/devbox-hub
 go vet ./...
 go test -race ./...
-VERSION=v2.2.0 ./scripts/build-release.sh
+VERSION=v2.3.0 ./scripts/build-release.sh
 ```
 
-The release script cross-compiles both binaries for six platform/architecture
+The release script cross-compiles the client, hub, and optional mcpd plugin for six platform/architecture
 combinations and generates checksums. Public binaries are available through
 [GitHub Releases](https://github.com/shoemoney/devbox/releases) and the Forgejo
 [`devbox-dist`](https://git.shoemoney.ai/shoemoney/devbox-dist) mirror. The default
