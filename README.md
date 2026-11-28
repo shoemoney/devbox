@@ -91,6 +91,9 @@ flowchart LR
     Client -->|"regular Tailscale app"| Hub["Hub with embedded Tailscale"]
 ```
 
+**Mozilla AI mcpd supported:** use the [tested daemon configuration](examples/mcpd/README.md)
+to manage devbox through mcpd, with optional Go or PHP middleware plugins.
+
 Read the [MCP setup guide](docs/MCP.md) for tool names, configuration, execution
 limits, and errors, or the [implementation plan](docs/MCP-PLAN.md) for scope.
 

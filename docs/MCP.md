@@ -61,6 +61,19 @@ Use the MCP configuration location supported by your agent. On Windows, select
 the absolute path to `devbox.exe`. Restart or reconnect the agent after adding
 the server.
 
+## Use Mozilla AI mcpd
+
+Mozilla AI's Go-based **mcpd** can manage `devbox mcp` and expose its tools through
+its HTTP API. The [tested mcpd example](../examples/mcpd/README.md) includes a
+Docker-runtime configuration, read-only enrollment mounts, explicit tool
+allowlisting, timeout settings, and a PHP HTTP example. It was verified with
+mcpd v0.7.0 and devbox v2.2.0 on Linux, including authenticated snapshot history.
+
+Mozilla's [Go plugin SDK](https://github.com/mozilla-ai/mcpd-plugins-sdk-go) and
+the community [PHP plugin SDK](https://github.com/shoemoney/mcpd-plugins-sdk-php)
+provide optional middleware around daemon requests/responses. Devbox's native
+MCP tools work through mcpd without adding a plugin dependency.
+
 ## Available tools
 
 The default server exposes inspection tools only:

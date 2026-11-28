@@ -1,0 +1,13 @@
+[[servers]]
+name = "devbox"
+package = "docker::alpine@3.22"
+tools = ["devbox_status", "devbox_doctor", "devbox_conflicts", "devbox_history", "devbox_members"]
+[servers.volumes.binary]
+path = "/opt/devbox/devbox:ro"
+required = true
+[servers.volumes.config]
+path = "/config/devbox:ro"
+required = true
+[servers.volumes.certificates]
+path = "/etc/ssl/certs:ro"
+required = true

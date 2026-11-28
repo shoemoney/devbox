@@ -1,0 +1,10 @@
+# Local execution context: replace these paths before starting mcpd.
+# The binary must be a Linux binary matching Docker's architecture.
+[servers.devbox]
+args = ["/opt/devbox/devbox", "mcp"]
+[servers.devbox.env]
+XDG_CONFIG_HOME = "/config"
+[servers.devbox.volumes]
+binary = "/absolute/path/to/linux/devbox"
+config = "/absolute/path/to/config-base/devbox"
+certificates = "/etc/ssl/certs"
