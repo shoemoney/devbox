@@ -105,6 +105,7 @@ class ReleaseTest(unittest.TestCase):
         methods = [method for method, _, _ in self.calls]
         delete_index = methods.index('DELETE')
         self.assertGreater(delete_index, max(i for i, (_, path, _) in enumerate(self.calls) if '/assets?' in path))
+        self.assertTrue(any(method == 'DELETE' and path.endswith('/tags/latest') for method, path, _ in self.calls))
         self.assertEqual(json.loads(self.calls[-1][2])['tag_name'], 'latest')
 
     def test_upload_failure_keeps_existing_latest(self):
