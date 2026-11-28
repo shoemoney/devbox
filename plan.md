@@ -16,12 +16,13 @@
 ## 🎯 Where we are
 
 > 🛠️ **Current status — 2026-11-28:** published binaries remain **v2.3.0**.
-> Forgejo and GitHub source repositories are public. Three accepted reliability
-> fixes are integrated locally in source and **unreleased**; see
+> Forgejo and GitHub source repositories are public. Four accepted reliability
+> changes are integrated in source and **unreleased**; see
 > [behavior and scoped regression evidence](docs/reliability-fixes.md).
-> 🔨 **Next:** finish combined validation of the integrated fixes. Full vet/build/race,
-> nine release fixtures, and the two installer tests are running on dev3; results
-> are pending. No release or deployment has been performed for this cycle.
+> ✅ **Combined validation passed on dev3:** vet/build/race, 171 top-level Go tests
+> plus 30 subtests, nine release fixtures, and two installer tests.
+> 🔨 **Next:** prepare a release containing these source fixes when requested.
+> No release or deployment has been performed for this cycle.
 >
 > 📜 The shipped milestones and fleet checks below are historical records; they
 > do not establish fleet verification for these new fixes.
@@ -133,7 +134,7 @@ Do **not** pre-build these — there's no user who needs them yet, and the spec 
 
 <div align="center">
 
-**Next:** complete the combined validation of the unreleased reliability fixes above.
+**Next:** prepare a release containing the validated, unreleased reliability fixes when requested.
 P1–P3 are shipped; M9–M11 remain demand-driven. 🛠️
 
 </div>
