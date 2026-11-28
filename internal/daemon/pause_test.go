@@ -1,7 +1,6 @@
 package daemon
 
 import (
-	"context"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -98,10 +97,8 @@ func TestPauseGatesSyncing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go dA.Run(ctx)
-	go dB.Run(ctx)
+	stop := startDaemons(t, dA, dB)
+	defer stop()
 	time.Sleep(300 * time.Millisecond) // let both subscribe + do initial sync
 
 	// Pause Alice, then make a local edit. It must NOT reach Bob while paused.
