@@ -64,6 +64,7 @@ func main() {
 		doctorCmd(),
 		setupCmd(),
 		versionCmd(),
+		mcpCmd(),
 	)
 	// First run: on a bare `devbox` (no subcommand) on a terminal, offer the setup
 	// wizard if this machine isn't joined yet and the user hasn't opted out.
@@ -313,11 +314,15 @@ func writeJSON(w io.Writer, v any) error {
 
 func logCmd() *cobra.Command {
 	var asJSON bool
+	var limit int
 	cmd := &cobra.Command{
 		Use:   "log <share>",
 		Short: "🕓 show a share's snapshot history",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if limit < 1 || limit > 100 {
+				return fmt.Errorf("limit must be between 1 and 100")
+			}
 			share := args[0]
 			dir, err := config.Dir()
 			if err != nil {
@@ -336,6 +341,9 @@ func logCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if len(snaps) > limit {
+				snaps = snaps[:limit]
+			}
 			out := cmd.OutOrStdout()
 			if asJSON {
 				return writeJSON(out, snaps)
@@ -348,6 +356,7 @@ func logCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "emit machine-readable JSON")
+	cmd.Flags().IntVar(&limit, "limit", 100, "maximum snapshots (1-100)")
 	return cmd
 }
 
@@ -1068,15 +1077,18 @@ func doctorCmd() *cobra.Command {
 			}
 
 			// fsnotify watcher (catches inotify exhaustion on Linux).
-			probe := filepath.Join(os.TempDir(), "devbox-doctor-watch")
-			_ = os.MkdirAll(probe, 0o755)
-			if w, err := watch.New(probe, 100*time.Millisecond); err != nil {
-				check(false, false, "file watcher", err.Error())
+			probe, probeErr := os.MkdirTemp("", "devbox-doctor-watch-")
+			if probeErr != nil {
+				check(false, false, "file watcher", probeErr.Error())
 			} else {
-				w.Close()
-				check(true, false, "file watcher", "fsnotify ok")
+				if w, err := watch.New(probe, 100*time.Millisecond); err != nil {
+					check(false, false, "file watcher", err.Error())
+				} else {
+					w.Close()
+					check(true, false, "file watcher", "fsnotify ok")
+				}
+				_ = os.RemoveAll(probe)
 			}
-			_ = os.RemoveAll(probe)
 
 			// macOS Full Disk Access — needed to sync TCC-protected folders
 			// (~/Desktop, ~/Documents, ~/Downloads, iCloud). A background daemon
