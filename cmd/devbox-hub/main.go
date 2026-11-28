@@ -88,14 +88,30 @@ func serveCmd() *cobra.Command {
 	var dash, accessLog bool
 	var gcEvery time.Duration
 	var gcKeep int
+	var tailnet tailnetOptions
 	cmd := &cobra.Command{
 		Use:   "serve",
 		Short: "🚀 run the hub server",
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			// Validate before opening the database or starting background work.
+			if tailnet.Enabled {
+				if _, err := tailnetPort(listen); err != nil {
+					return err
+				}
+			}
 			db, err := openDB(data)
 			if err != nil {
 				return err
 			}
+			defer db.Close()
+			ln, closeNetwork, endpoint, err := listenHub(ctx, listen, data, tailnet)
+			if err != nil {
+				return err
+			}
+			defer closeNetwork()
+			defer ln.Close()
 			store, err := blobstore.NewDisk(filepath.Join(data, "blobs"))
 			if err != nil {
 				return err
@@ -159,8 +175,11 @@ func serveCmd() *cobra.Command {
 			if dash {
 				dashState = "on @" + dashAddr
 			}
-			fmt.Fprintf(out, "🛰️  devbox-hub %s listening on %s (data: %s · dashboard: %s)\n", version, listen, data, dashState)
-			if !isLoopback(listen) {
+			fmt.Fprintf(out, "🛰️  devbox-hub %s listening on %s (data: %s · dashboard: %s)\n", version, endpoint, data, dashState)
+			if tailnet.Enabled {
+				fmt.Fprintln(out, "🔒 built-in Tailscale: tailnet-only API · encrypted transport · devbox join tokens required")
+			}
+			if !tailnet.Enabled && !isLoopback(listen) {
 				fmt.Fprintf(out, "⚠️  API on %s serves PLAIN HTTP — bearer tokens travel in cleartext. Put it behind a TLS proxy or accept the risk.\n", listen)
 			}
 			// Explicit timeouts bound the slowloris surface (bare ListenAndServe
@@ -183,12 +202,9 @@ func serveCmd() *cobra.Command {
 			// timeout, since every connected client daemon holds a long-lived /v1/events stream.
 			httpSrv.RegisterOnShutdown(srv.CloseEventStreams)
 
-			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-			defer stop()
-
 			srvErr := make(chan error, 1)
 			go func() {
-				if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				if err := httpSrv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 					srvErr <- err
 				}
 			}()
@@ -209,6 +225,10 @@ func serveCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&data, "data", "./devbox-hub-data", "hub data directory")
 	cmd.Flags().StringVar(&listen, "listen", ":8080", "listen address")
+	cmd.Flags().BoolVar(&tailnet.Enabled, "tailscale", false, "join a tailnet using built-in Tailscale; API listens only on the tailnet")
+	cmd.Flags().StringVar(&tailnet.Hostname, "tailscale-hostname", "devbox-hub", "embedded Tailscale node name")
+	cmd.Flags().StringVar(&tailnet.StateDir, "tailscale-state-dir", "", "Tailscale identity directory (default: <data>/tailscale)")
+	cmd.Flags().DurationVar(&tailnet.StartupTimeout, "tailscale-start-timeout", 2*time.Minute, "maximum time to join the tailnet, including first-run authentication")
 	cmd.Flags().BoolVar(&dash, "dashboard", false, "serve the live web dashboard")
 	cmd.Flags().StringVar(&dashAddr, "dashboard-addr", "127.0.0.1:8099", "dashboard listen address (loopback by default — unauthenticated)")
 	cmd.Flags().StringVar(&dashToken, "dashboard-token", "", "require this token to view the dashboard (recommended for non-loopback binds)")

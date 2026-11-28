@@ -3,7 +3,7 @@
 # Run:    docker run -d --restart unless-stopped -p 8088:8088 -v devbox:/data devbox-hub
 # (or just `docker compose up -d` — see docker-compose.yml)
 
-FROM golang:1.26-alpine AS build
+FROM golang:1.27.4-alpine AS build
 WORKDIR /src
 # cache deps separately from source for faster rebuilds
 COPY go.mod go.sum ./
