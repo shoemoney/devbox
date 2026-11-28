@@ -100,7 +100,10 @@ if [ -z "$BIN_DIR" ]; then
     BIN_DIR=$def
   fi
 fi
-BIN_DIR=$(eval echo "$BIN_DIR")   # expand a leading ~
+# Expand only a leading ~/; keep the rest of the path literal.
+case "$BIN_DIR" in
+  '~/'*) BIN_DIR="$HOME/${BIN_DIR#\~/}" ;;
+esac
 
 SUDO=""
 if ! mkdir -p "$BIN_DIR" 2>/dev/null || ! [ -w "$BIN_DIR" ]; then
