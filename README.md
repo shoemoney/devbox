@@ -15,6 +15,11 @@ conflict copies, snapshot history, and structured tools for your AI coding agent
 
 ---
 
+> 🛠️ **Source-only reliability fixes (unreleased):** push-conflict retries preserve
+> peer edits, hub push acceptance is atomic, and the shell installer preserves literal
+> destination paths. Published binaries remain **v2.3.0**. See the
+> [fixes and verification scope](docs/reliability-fixes.md).
+
 ## 🔒 Built-in Tailscale, one hub binary
 
 Run your own sync hub on a NAS, Pi, server, or spare computer. **The hub can join
@@ -157,6 +162,13 @@ macOS amd64/arm64, and Windows amd64, plus `SHA256SUMS`. The shell installer
 supports amd64 and arm64; download the Linux arm binaries directly for 32-bit Pi OS.
 The optional `devbox-mcpd-plugin` has matching platform binaries.
 Use `--release-url` / `DEVBOX_RELEASE_URL` to select a versioned release.
+
+🛠️ **Unreleased shell installer behavior:** in the source checkout, `--bin-dir DIR`
+or `DEVBOX_BIN_DIR` treats the destination literally, expanding only a leading
+`~/` to the home directory. Quote the value so your calling shell preserves spaces,
+`$` signs, and backticks; the installer does not evaluate them. For example:
+`sh ./install.sh --bin-dir '~/tools with spaces/bin' --no-service`.
+This fix is not yet in the release-hosted installer linked above.
 
 ## 🚀 Tailscale quick start
 

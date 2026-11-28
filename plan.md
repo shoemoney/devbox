@@ -14,6 +14,18 @@
 > know it's done. M9–M11 stay **demand-driven** — captured, not committed.
 
 ## 🎯 Where we are
+
+> 🛠️ **Current status — 2026-11-28:** published binaries remain **v2.3.0**.
+> Forgejo and GitHub source repositories are public. Three accepted reliability
+> fixes are integrated locally in source and **unreleased**; see
+> [behavior and scoped regression evidence](docs/reliability-fixes.md).
+> 🔨 **Next:** finish combined validation of the integrated fixes. Full vet/build/race,
+> nine release fixtures, and the two installer tests are running on dev3; results
+> are pending. No release or deployment has been performed for this cycle.
+>
+> 📜 The shipped milestones and fleet checks below are historical records; they
+> do not establish fleet verification for these new fixes.
+
 v1 is complete + audited + hardened. **M8 (v2 foundations) shipped & fleet-verified**: schema migration runner,
 per-`(share,id)` snapshots, daemon control socket + `pause`/`resume`, **M8a teams** (principals · roles · invites
 with attenuation · members), and `restore` byte-safety. Plus an **embedded live dashboard**, **cross-platform
@@ -48,10 +60,10 @@ download a prebuilt binary — **had nothing to download** (no published release
 the v2 codebase the **regression safety** it lacked.
 
 **Shipped**
-- [x] `scripts/release.sh` — one-shot: cross-build (now **6 targets incl. `linux/arm64` + `linux/arm`** for Pi) → create/update the release → upload **de-versioned** assets (`devbox_<os>_<arch>`, `+.exe`) the installer downloads directly, plus a de-versioned `SHA256SUMS` so `shasum -c` matches. Idempotent.
+- [x] `scripts/release.sh` — cross-build (**6 targets incl. `linux/arm64` + `linux/arm`** for Pi) → upload **de-versioned** assets (`devbox_<os>_<arch>`, `+.exe`) plus `SHA256SUMS`. **Current behavior:** versioned releases are immutable (an existing version is rejected); moving `latest` is replaced only after all replacement assets upload. v2.3.0 packaging includes 18 binaries, both installers, and the checksum manifest.
 - [x] CI on **Forgejo Actions** (`.forgejo/workflows/`) **+ GitHub Actions** mirror: `go vet` · `go build ./...` · `go test ./... -race` on push/PR; release-on-tag workflow ready. **GitHub CI is green on every push** (Forgejo waits on a self-hosted runner — per the gotcha, the local `release.sh` is the real path).
 - [x] Hub image published to the Forgejo registry: `git.shoemoney.ai/shoemoney/devbox-hub:latest`; compose now `image:` by default (`--build` for local source).
-- [x] **Deviation (approved):** the source repo stays private, so a public **`shoemoney/devbox-dist`** repo carries the installers + binaries as release assets → `curl|sh` works **with no token**. Separately, the **GitHub mirror was made public** (AGPLv3 — matching the open-core moat, module path `github.com/shoemoney/devbox` so `go install …/cmd/devbox@latest` works) after a clean two-method git-history secret scan.
+- [x] **Original distribution deviation (approved):** ~~the source repo stays private~~ — superseded: both Forgejo and GitHub source repositories are now public, as is **`shoemoney/devbox-dist`**, which carries installers + binaries → `curl|sh` works **with no token**. The **GitHub mirror was made public** (AGPLv3 — matching the open-core moat, module path `github.com/shoemoney/devbox` so `go install …/cmd/devbox@latest` works) after a clean two-method git-history secret scan.
 
 **Acceptance — all met ✅**
 - ✅ Clean **no-Go** box, `curl -fsSL …/install.sh | sh` installs a working `devbox` from the real release — verified end-to-end on **amd64** and **fleet-verified on a real clean no-Go arm64 Raspberry Pi** (`192.168.1.13`): anon `curl|sh` → `devbox 0346995`, `devbox doctor` reports `linux/arm64`.
@@ -121,7 +133,7 @@ Do **not** pre-build these — there's no user who needs them yet, and the spec 
 
 <div align="center">
 
-**Recommendation:** start at **P1**. It finishes the adoption story you just set and hardens the build —
-highest leverage, lowest risk. 🚀
+**Next:** complete the combined validation of the unreleased reliability fixes above.
+P1–P3 are shipped; M9–M11 remain demand-driven. 🛠️
 
 </div>
