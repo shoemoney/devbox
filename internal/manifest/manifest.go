@@ -34,6 +34,7 @@ type Manifest struct {
 // matches, chunks each remaining regular file, and returns the manifest plus the
 // sorted list of secret paths that were blocked from sync. ig and guard may be nil.
 func Build(root string, ig *ignore.Matcher, guard *secret.Guard) (Manifest, []string, error) {
+	ig.Refresh()
 	var entries []Entry
 	var blocked []string
 
@@ -94,6 +95,9 @@ func Build(root string, ig *ignore.Matcher, guard *secret.Guard) (Manifest, []st
 		})
 		return nil
 	})
+	if err == nil {
+		err = ig.Err()
+	}
 	if err != nil {
 		return Manifest{}, nil, err
 	}

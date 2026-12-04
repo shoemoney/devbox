@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strings"
 	"sync"
 
 	"github.com/shoemoney/devbox/internal/chunk"
@@ -230,23 +229,11 @@ func uploadBlobs(c *transport.Client, missing []string, blobs map[string][]byte)
 	return firstErr
 }
 
-// LoadIgnore compiles root/.devignore (an empty matcher if the file is absent).
-func LoadIgnore(root string) (*ignore.Matcher, error) {
-	return LoadIgnoreWith(root, nil)
-}
+// LoadIgnore loads shared per-directory .devignore rules.
+func LoadIgnore(root string) (*ignore.Matcher, error) { return LoadIgnoreWith(root, nil) }
 
-// LoadIgnoreWith compiles root/.devignore plus extra device-local patterns
-// (gitignore syntax) appended after it — so a per-mount --exclude layers on top
-// of the shared ignore file with last-match-wins precedence.
+// LoadIgnoreWith layers device-local patterns above every shared ignore file.
+// Nested files are loaded lazily during matching, without another tree walk.
 func LoadIgnoreWith(root string, extra []string) (*ignore.Matcher, error) {
-	var lines []string
-	b, err := os.ReadFile(filepath.Join(root, ".devignore"))
-	if err != nil && !os.IsNotExist(err) {
-		return nil, err
-	}
-	if err == nil {
-		lines = strings.Split(string(b), "\n")
-	}
-	lines = append(lines, extra...)
-	return ignore.Compile(lines)
+	return ignore.Load(root, extra)
 }

@@ -217,6 +217,39 @@ func TestIgnoreCmdValidatesPattern(t *testing.T) {
 	}
 }
 
+func TestIgnoreCmdNestedDirectory(t *testing.T) {
+	root := t.TempDir()
+	nested := filepath.Join(root, "src", "pkg")
+	if err := os.MkdirAll(nested, 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(nested)
+	name := filepath.Join(nested, ".devignore")
+	if err := os.WriteFile(name, []byte("*.log"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	cmd := ignoreCmd()
+	cmd.SetOut(&out)
+	cmd.SetArgs([]string{"!keep.log"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "*.log\n!keep.log\n" {
+		t.Fatalf("wrong rules: %q", data)
+	}
+	if !strings.Contains(out.String(), name) {
+		t.Fatalf("missing destination: %s", out.String())
+	}
+	if _, err := os.Stat(filepath.Join(root, ".devignore")); !os.IsNotExist(err) {
+		t.Fatal("wrote outside current directory")
+	}
+}
+
 // TestStatusDaemonNotRunning proves that `status` (non-JSON) warns the user
 // when the device is joined but the daemon is not running.
 func TestStatusDaemonNotRunning(t *testing.T) {

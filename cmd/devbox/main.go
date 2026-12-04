@@ -577,15 +577,32 @@ func ignoreCmd() *cobra.Command {
 			if _, err := ignore.Compile([]string{pat}); err != nil {
 				return fmt.Errorf("invalid ignore pattern %q: %w", pat, err)
 			}
-			f, err := os.OpenFile(".devignore", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+			name, err := filepath.Abs(".devignore")
+			if err != nil {
+				return err
+			}
+			f, err := os.OpenFile(name, os.O_CREATE|os.O_APPEND|os.O_RDWR, 0o644)
 			if err != nil {
 				return err
 			}
 			defer f.Close()
+			if info, err := f.Stat(); err != nil {
+				return err
+			} else if info.Size() > 0 {
+				var last [1]byte
+				if _, err := f.ReadAt(last[:], info.Size()-1); err != nil {
+					return err
+				}
+				if last[0] != '\n' {
+					if _, err := f.WriteString("\n"); err != nil {
+						return err
+					}
+				}
+			}
 			if _, err := fmt.Fprintln(f, pat); err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "🙈 added %q to ./.devignore (applies on next sync)\n", pat)
+			fmt.Fprintf(cmd.OutOrStdout(), "🙈 added %q to %s (applies on next sync)\n", pat, name)
 			return nil
 		},
 	}

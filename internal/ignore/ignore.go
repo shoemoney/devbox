@@ -11,6 +11,7 @@ import (
 // compiled set of .devignore patterns.
 type Matcher struct {
 	rules []rule
+	tree  *tree
 }
 
 type rule struct {
@@ -60,8 +61,19 @@ func compile(patterns []string, fold bool) (*Matcher, error) {
 }
 
 func compilePattern(line string, fold bool) (rule, bool, error) {
-	// Trim trailing whitespace; gitignore keeps leading whitespace literal.
-	line = strings.TrimRight(line, " \t\r\n")
+	// Strip CRLF line endings; leading whitespace remains literal.
+	line = strings.TrimSuffix(line, "\r")
+	// Only unescaped spaces are stripped; tabs are literal in gitignore.
+	for strings.HasSuffix(line, " ") {
+		n := 0
+		for i := len(line) - 2; i >= 0 && line[i] == '\\'; i-- {
+			n++
+		}
+		if n%2 == 1 {
+			break
+		}
+		line = line[:len(line)-1]
+	}
 	if line == "" || strings.HasPrefix(line, "#") {
 		return rule{}, false, nil
 	}
@@ -70,6 +82,9 @@ func compilePattern(line string, fold bool) (rule, bool, error) {
 	if strings.HasPrefix(line, "!") {
 		r.negate = true
 		line = line[1:]
+	}
+	if line == "" {
+		return rule{}, false, nil
 	}
 	if strings.HasSuffix(line, "/") {
 		r.dirOnly = true
@@ -86,8 +101,9 @@ func compilePattern(line string, fold bool) (rule, bool, error) {
 		expr = "(?i)" + expr // case-insensitive match (secret guard only)
 	}
 	re, err := regexp.Compile(expr)
+	// Git treats malformed glob patterns as nonmatches, not a fatal file error.
 	if err != nil {
-		return rule{}, false, err
+		return rule{}, false, nil
 	}
 	r.re = re
 	return r, true, nil
@@ -97,13 +113,13 @@ func compilePattern(line string, fold bool) (rule, bool, error) {
 // whole path. When unanchored, the pattern may begin at any path segment.
 func buildRegex(glob string, anchored bool) string {
 	var b strings.Builder
-	b.WriteString("^")
+	b.WriteString("(?s)^")
 	if anchored {
-		b.WriteString(globToRegex(glob))
+		b.WriteString(globToRegex(byteString(glob)))
 	} else {
 		// Bare name: match at root or after any "/".
 		b.WriteString("(?:.*/)?")
-		b.WriteString(globToRegex(glob))
+		b.WriteString(globToRegex(byteString(glob)))
 	}
 	b.WriteString("$")
 	return b.String()
@@ -117,21 +133,98 @@ func globToRegex(g string) string {
 	var b strings.Builder
 	for i := 0; i < len(g); i++ {
 		switch c := g[i]; c {
+		case '\\':
+			if i+1 >= len(g) {
+				b.WriteString("a^")
+				break
+			}
+			i++
+			b.WriteString(regexp.QuoteMeta(g[i : i+1]))
 		case '*':
-			if i+1 < len(g) && g[i+1] == '*' {
-				b.WriteString(".*") // ponytail: treat ** as "anything incl. /"
-				i++
-				// swallow a slash directly after ** so a/**/b matches a/b
-				if i+1 < len(g) && g[i+1] == '/' {
-					i++
+			j := i
+			for j < len(g) && g[j] == '*' {
+				j++
+			}
+			if j-i >= 2 && (i == 0 || g[i-1] == '/') && (j == len(g) || g[j] == '/') {
+				if j < len(g) {
+					b.WriteString("(?:.*/)?")
+					j++
+				} else {
+					b.WriteString(".*")
 				}
 			} else {
 				b.WriteString("[^/]*")
 			}
+			i = j - 1
 		case '?':
 			b.WriteString("[^/]")
+		case '[':
+			j := i + 1
+			if j < len(g) && (g[j] == '!' || g[j] == '^') {
+				j++
+			}
+			if j < len(g) && g[j] == ']' {
+				j++
+			}
+			for j < len(g) && g[j] != ']' {
+				if g[j] == '\\' && j+1 < len(g) {
+					j += 2
+					continue
+				}
+				if g[j] == '[' && j+1 < len(g) && g[j+1] == ':' {
+					if k := strings.Index(g[j+2:], ":]"); k >= 0 {
+						j += k + 4
+						continue
+					}
+				}
+				j++
+			}
+			if j == len(g) {
+				b.WriteString("a^")
+				break
+			}
+			cls := g[i+1 : j]
+			if strings.HasPrefix(cls, "!") {
+				cls = "^" + cls[1:]
+			}
+			// Enumerate the byte class once at compile time. A bracket class
+			// can never consume a path separator, even if a range includes /.
+			var class strings.Builder
+			for k := 0; k < len(cls); k++ {
+				if cls[k] == '\\' && k+1 < len(cls) {
+					k++
+					if strings.ContainsRune("-]^\\", rune(cls[k])) {
+						class.WriteByte('\\')
+					}
+					class.WriteByte(cls[k])
+				} else {
+					class.WriteByte(cls[k])
+				}
+			}
+			cr, err := regexp.Compile("^[" + class.String() + "]$")
+			if err != nil {
+				b.WriteString("a^")
+			} else {
+				b.WriteString("(?:")
+				first := true
+				for v := 0; v < 256; v++ {
+					c := string(rune(v))
+					if v != '/' && cr.MatchString(c) {
+						if !first {
+							b.WriteByte('|')
+						}
+						first = false
+						b.WriteString(regexp.QuoteMeta(c))
+					}
+				}
+				if first {
+					b.WriteString("a^")
+				}
+				b.WriteByte(')')
+			}
+			i = j
 		default:
-			b.WriteString(regexp.QuoteMeta(string(c)))
+			b.WriteString(regexp.QuoteMeta(g[i : i+1]))
 		}
 	}
 	return b.String()
@@ -141,6 +234,9 @@ func globToRegex(g string) string {
 // isDir indicates whether path is a directory.
 func (m *Matcher) Match(path string, isDir bool) bool {
 	path = strings.Trim(path, "/")
+	if m.tree != nil {
+		return m.tree.match(path, isDir)
+	}
 
 	// .devbox is always ignored, including everything under it.
 	if path == ".devbox" || strings.HasPrefix(path, ".devbox/") {
@@ -168,9 +264,26 @@ func (m *Matcher) matchOne(path string, isDir bool) bool {
 		if r.dirOnly && !isDir {
 			continue
 		}
-		if r.re.MatchString(path) {
+		if r.re.MatchString(byteString(path)) {
 			ignored = !r.negate
 		}
 	}
 	return ignored
+}
+
+// Git wildmatch consumes bytes, including for ? and bracket classes. Encoding
+// each byte as a rune lets Go regexp preserve those semantics for UTF-8 names.
+// ASCII paths (the common case) require no allocation.
+func byteString(s string) string {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 128 {
+			var b strings.Builder
+			b.Grow(len(s) * 2)
+			for j := 0; j < len(s); j++ {
+				b.WriteRune(rune(s[j]))
+			}
+			return b.String()
+		}
+	}
+	return s
 }

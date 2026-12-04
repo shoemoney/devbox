@@ -388,8 +388,39 @@ ignore_defaults = true
 extra_patterns = ["*.secret", "vault-*"]
 ```
 
-`.devignore` filters a share. Device-local mount exclusions avoid syncing a path
-on one machine without changing peers. Secret filtering is independent of both.
+Each directory can have its own `.devignore`, with the same pattern matching and
+precedence as `.gitignore`: copy your `.gitignore` files to `.devignore` at any
+level. Patterns are relative to their file's directory; deeper files override
+parent rules. An excluded directory is not traversed, so a nested negation
+cannot re-include its contents unless the parent directory is also included.
+For example:
+
+```gitignore
+# .devignore at the mount root
+*.log
+cache/
+```
+
+```gitignore
+# src/.devignore: sync src/keep.log, still exclude other logs
+!keep.log
+```
+
+Rule files sync like other regular files, and adding, editing or removing one
+takes effect on the next sync without restarting. `devbox ignore '<pattern>'`
+appends to the `.devignore` in the current directory and prints its full path.
+`.devbox/` at the mount root is always excluded. Matching is case-sensitive;
+Git's index, global excludes, `.git/info/exclude`, and `core.ignoreCase` are not
+used. Symlinked ignore files are not followed, matching Git.
+
+Device-local `--exclude` patterns apply relative to the mount root, after all
+shared rules; optional `settings.sync.ignore_defaults` patterns apply last,
+just as for root-only shares. Neither can reopen an excluded parent directory.
+Secret filtering stays independent and case-insensitive. Newly ignored local
+files are left untouched, including during pull; existing ignored entries in
+the hub head are retained (exclusion is not deletion). Files never uploaded
+remain absent from the hub. Unchanged rule files reuse cached compiled patterns;
+nested loading uses the existing scan, without a second tree walk.
 Hooks support pre/post push and pull plus conflict events; a pre-hook can veto
 an operation. The hook runner requires bash (or PowerShell for `.ps1` hooks).
 
