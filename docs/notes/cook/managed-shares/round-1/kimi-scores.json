@@ -1,0 +1,45 @@
+{
+  "C1": 0,
+  "C2": 0,
+  "C3": 0,
+  "C4": null,
+  "C5": 0,
+  "C6": 0,
+  "findings": [
+    {
+      "criterion": "C1",
+      "severity": "high",
+      "where": "#/shares and #/setup, 390x844 and 1920x1080; fresh Chrome loads, then attempt to start New share and Add a box",
+      "saw": "Chrome rejects the entire inline dashboard script with SyntaxError: Unexpected token ',' at served page.html line 2523 (the object literal has '...here.\",,icon:\"share\"...'). Both routes show only the fallback Live page. No New share or Add a box control is visible, so creating a laptop folder share, assigning it to desktop, changing read-only, and removing it are all impossible through the dashboard. Screenshots: 01-mobile-shares-initial.png, 01-desktop-setup-initial.png, 02-mobile-boxes-nav-noop.png.",
+      "fix": "Remove the doubled comma in the joined-box optionsList entry and add a JavaScript syntax check plus a real-browser smoke test for #/shares and #/setup before serving the dashboard."
+    },
+    {
+      "criterion": "C2",
+      "severity": "high",
+      "where": "#/shares, 390x844; first-timer task: make a share from laptop's project folder and give it to desktop",
+      "saw": "The eye lands on an uploading/downloading panel, not a share entry point. More importantly, clicking Shares only changes the hash while the same fallback page remains, and there is no visible New share button, folder picker, box picker, or usable walkthrough. The task cannot be started, let alone completed in under a minute. Screenshot: 01-mobile-shares-initial.png.",
+      "fix": "Fix the blocking parse error, then verify the complete phone flow with a fresh user; keep New share visibly primary on #/shares and test the guided path end to end."
+    },
+    {
+      "criterion": "C3",
+      "severity": "high",
+      "where": "#/, #/shares, #/setup and #/log at both viewports; compare the rendered page with GET /api/state",
+      "saw": "All four routes stay on 'connecting' and display 0 boxes connected and 0 shares. At the same time /api/state reports devices build-box, desktop and laptop, plus share myapp. The script parse failure prevents every live subscription and route renderer from starting, so no membership, mode, path, sync state, or live map update is visible.",
+      "fix": "Repair the inline script and add a browser assertion that the three API-reported boxes and existing share render without reload, followed by an event-driven share-assignment update check."
+    },
+    {
+      "criterion": "C5",
+      "severity": "high",
+      "where": "#/shares, #/setup, #/ and #/log at 390x844 and 1920x1080",
+      "saw": "The fallback shell fits both viewports, but the actual route controls are unreachable at either size: no New share, folder/box picker, read-only/remove control, or Add a box flow renders. Thus the required workflows are unusable on both phone and projector. Screenshots 01-mobile-*.png and 01-desktop-*.png capture all routes.",
+      "fix": "Fix the script parse error and rerun both-viewport workflow checks, including visibility, touch-target size, overflow and projector readability of the actual Shares and Boxes screens."
+    },
+    {
+      "criterion": "C6",
+      "severity": "high",
+      "where": "#/shares then click 'Show me how', 390x844; also #/setup at 1920x1080",
+      "saw": "The page remains indefinitely on the ambiguous 'connecting' state with no labelled recovery step or way out. Clicking Show me how produces no content change because its handler never loads. There is no error explaining what happened or what to do next. Screenshots: 02-mobile-show-me-how-noop.png and 01-desktop-setup-initial.png.",
+      "fix": "Fix the parse error and make initial connection failure a visible recovery state with a recommended Retry action, setup/help link, and a way out; verify that the walkthrough opens from a fresh load."
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+07:14:44.572 commit 72f0e03
+07:14:50.851 clients: 83625f0be912afb7 cdeeaedab6f2a568 62304c728600bebd
+07:14:50.874 POST /api/shares myapp from box A ~/projects/myapp: {"name":"myapp","ok":true}  [200]
+07:14:50.892 PUT box B rw: {"ok":true}  [200]
+07:14:50.910 PUT box C ro: {"ok":true}  [200]
+07:14:51.327 box B got src/app.py after: 0.17s
+07:14:51.520 box C got src/app.py after: 0.19s
+07:14:54.697 box 1 app.py: /var/tmp/cook-shares.f7W3/home1/devbox/myapp/src/app.py; build/out.bin present: no-good
+07:14:54.809 box 2 app.py: /var/tmp/cook-shares.f7W3/home2/devbox/myapp/src/app.py; build/out.bin present: no-good
+07:14:54.520 edit on B seen on A: 0.43s
+07:15:00.534 read-only C edit reached A: no-good
+07:15:00.561 DELETE box B: {"message":"Assignment removed. Every file stays on the box and hub.","ok":true}  [200]
+07:15:04.571 box B files kept after removal: yes-good
+07:15:04.595 Dashboard for review: http://127.0.0.1:18399  (loopback = admin). Ctrl-C to stop and clean up.

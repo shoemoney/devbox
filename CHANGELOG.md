@@ -2,6 +2,9 @@
 
 All notable changes to devbox. Newest first. Dates are release dates.
 
+## [Unreleased]
+- 📝 Managed-shares review log (rubric, harness, cloud end-to-end script, scores) in `docs/notes/cook/managed-shares/`.
+
 ## [2.4.1] — 2026-12-04
 ### Fixed
 - Boxes running as root (containers, servers, Raspberry Pis) can share folders from their home again: `/root/projects/x` was refused as a system directory. Found by the real two-machine cloud test of the pasted add-a-box line.

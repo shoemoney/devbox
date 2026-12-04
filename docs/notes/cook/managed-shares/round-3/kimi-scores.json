@@ -1,0 +1,52 @@
+{
+  "C1": 10,
+  "C2": 9,
+  "C3": 6,
+  "C4": 10,
+  "C5": 8,
+  "C6": 10,
+  "findings": [
+    {
+      "criterion": "C2",
+      "severity": "low",
+      "where": "#/shares at 390x844; New share > From a folder on a box",
+      "saw": "The source-box picker initially contains build-box and labels it Recommended, although the requested source is laptop. The laptop type-ahead works, but the first-timer must notice and replace an affirmative-looking wrong default. Evidence: phone-03-source-picker.png and phone-04-box-typeahead.png.",
+      "fix": "Do not mark an arbitrary source box Recommended. Prefer the folder's known owner, a deliberate last-used choice, or an unselected picker that requires the user to choose."
+    },
+    {
+      "criterion": "C2",
+      "severity": "low",
+      "where": "#/shares at 390x844; Give reviewer-flow to boxes > select desktop",
+      "saw": "After desktop is visibly ticked, the instruction at the top still says Nothing is ticked: you choose. The selected row and submit button are correct, but the stale instruction contradicts them. Evidence: phone-08-assignment-picker.png and phone-09-desktop-selected.png.",
+      "fix": "Update the instruction on selection changes, for example to 1 box selected: desktop, or remove the static zero-selection sentence once any box is selected."
+    },
+    {
+      "criterion": "C3",
+      "severity": "high",
+      "where": "#/setup at 390x844 and 1920x1080, compared with #/shares after assignment and again after desktop removal",
+      "saw": "The build-box card claims reviewer-flow READ-WRITE. The Shares page showed reviewer-flow only on laptop and desktop during assignment, and only laptop after removal; the real build-box folder /var/tmp/cook-shares.Ac73/home2/devbox/reviewer-flow was absent throughout. This is false membership and mode information, not a lag. Evidence: phone-final-setup.png, desktop-final-setup.png, desktop-final-shares.png, and the measured box-file listing.",
+      "fix": "Build each box card's share list from that box's own assignment records and update it on assign/unassign events; never infer membership from another box or the global share list."
+    },
+    {
+      "criterion": "C3",
+      "severity": "med",
+      "where": "#/setup at 390x844 and 1920x1080",
+      "saw": "Box cards show share names and read/write modes, but omit each assignment's folder path and per-share pending/syncing/error state. Those details are present on the Shares page, so the two dashboard views do not provide the same live operational picture. Evidence: phone-final-setup.png and desktop-final-setup.png.",
+      "fix": "Add the assignment path and live pending/syncing/error badge to each box-card share row, or provide an immediately visible per-share details link carrying that state."
+    },
+    {
+      "criterion": "C5",
+      "severity": "med",
+      "where": "#/ at 390x844; connected-box strip below the live map",
+      "saw": "The laptop chip is mostly outside the viewport: measured x=372.45, width=151.44, right=523.89 in a 390px viewport. Only a sliver is visible, with no clear scroll affordance; desktop and build-box are fully visible. Evidence: phone-final-home.png and final-layout.json.",
+      "fix": "Fit the three chips within 390px or add an obvious horizontal-scroll fade/indicator and automatically scroll the active or newly added box into view."
+    },
+    {
+      "criterion": "C5",
+      "severity": "med",
+      "where": "#/setup at 1920x1080",
+      "saw": "Despite the projector-sized viewport, box IDs, addresses, timestamps, modes, and share names wrap into narrow fragments such as myap / p and reviewe / r-flow. The dense small text is difficult to read from across a room. Evidence: desktop-final-setup.png.",
+      "fix": "Use fewer, wider cards or a simplified projector layout, keep identifiers and share names on one line where possible, and increase secondary-text size for the Present mode."
+    }
+  ]
+}
