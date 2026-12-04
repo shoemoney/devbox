@@ -62,6 +62,9 @@ func CheckSharePath(path string) error {
 				return refuse("a system folder")
 			}
 		}
+		if (strings.EqualFold(parts[0], "home") || strings.EqualFold(parts[0], "users")) && len(parts) == 1 {
+			return refuse("the folder holding every home directory")
+		}
 		switch {
 		case (strings.EqualFold(parts[0], "home") || strings.EqualFold(parts[0], "users")) && len(parts) >= 2:
 			home, rest = true, parts[2:]
@@ -81,6 +84,9 @@ func CheckSharePath(path string) error {
 				return refuse("a system folder")
 			}
 		}
+		if strings.EqualFold(parts[1], "users") && len(parts) == 2 {
+			return refuse("the folder holding every home directory")
+		}
 		if strings.EqualFold(parts[1], "users") && len(parts) >= 3 {
 			home, rest = true, parts[3:]
 			if len(rest) == 0 {
@@ -88,8 +94,8 @@ func CheckSharePath(path string) error {
 			}
 		}
 	}
-	if home && len(rest) > 0 && (strings.HasPrefix(rest[0], ".") || strings.EqualFold(rest[0], "appdata")) {
-		return refuse("a hidden folder in a home directory")
+	if home && len(rest) > 0 && (strings.HasPrefix(rest[0], ".") || strings.EqualFold(rest[0], "appdata") || strings.EqualFold(rest[0], "library") || strings.EqualFold(rest[0], "bin")) {
+		return refuse("a hidden, settings or programs folder in a home directory")
 	}
 	return nil
 }

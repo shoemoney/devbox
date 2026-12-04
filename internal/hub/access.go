@@ -49,7 +49,8 @@ func (c *chunkIndex) sync(heads map[string]string, load func(string) ([]byte, er
 		if _, ok := c.heads[share]; ok || head == "" {
 			continue
 		}
-		c.heads[share] = head
+		// Record the head only after a successful load, so a transient read
+		// failure is retried on the next request instead of leaving it unindexed.
 		b, err := load(head)
 		if err != nil {
 			continue
@@ -58,6 +59,7 @@ func (c *chunkIndex) sync(heads map[string]string, load func(string) ([]byte, er
 		if err != nil {
 			continue
 		}
+		c.heads[share] = head
 		seen := map[string]bool{}
 		for _, e := range mf.Entries {
 			for _, h := range e.Chunks {

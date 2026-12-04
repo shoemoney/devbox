@@ -65,3 +65,16 @@ func TestAdoptionCoversPullOnlyBoxes(t *testing.T) {
 		t.Fatal("legacy rw lost")
 	}
 }
+
+func TestSharePathRefusesParentsOfHomesAndProgramFolders(t *testing.T) {
+	for _, p := range []string{"/home", "/Users", `C:\Users`, "~/Library/LaunchAgents", "~/bin", "/Users/bob/Library/LaunchAgents", "/home/u/bin"} {
+		if CheckSharePath(p) == nil {
+			t.Errorf("%s accepted", p)
+		}
+	}
+	for _, p := range []string{"~/projects/app", "/home/u/code/app", "~/devbox/app", `C:\Users\u\code\app`} {
+		if e := CheckSharePath(p); e != nil {
+			t.Errorf("%s refused: %v", p, e)
+		}
+	}
+}

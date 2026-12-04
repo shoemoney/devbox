@@ -602,7 +602,7 @@ func (s *Server) handlePush(w http.ResponseWriter, r *http.Request, deviceID str
 			writeErr(w, http.StatusInternalServerError, "could not check access")
 			return
 		}
-		if ok, err := s.mayHoldIndexed(deviceID, req.ManifestHash, req.Share, true); err != nil {
+		if ok, err := s.mayHoldIndexed(deviceID, req.ManifestHash, "", true); err != nil {
 			writeErr(w, http.StatusInternalServerError, "could not check access")
 			return
 		} else if !ok {
@@ -674,7 +674,7 @@ func (s *Server) handlePush(w http.ResponseWriter, r *http.Request, deviceID str
 				writeErr(w, http.StatusConflict, "missing chunk blob "+h)
 				return
 			}
-			if ok, err := s.mayHoldIndexed(deviceID, h, req.Share, true); err != nil {
+			if ok, err := s.mayHoldIndexed(deviceID, h, "", true); err != nil {
 				writeErr(w, http.StatusInternalServerError, "could not check access")
 				return
 			} else if !ok {

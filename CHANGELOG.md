@@ -34,6 +34,8 @@ All notable changes to devbox. Newest first. Dates are release dates.
 
 - Switching a box between read-write and read-only from the dashboard keeps its folder and the share's source instead of being refused as a new folder.
 
+- A box can always push files it pulled from its own share, even when the same content also lives in another share it cannot read.
+
 ### Security
 - 🔒 Publish sources may live outside `~/devbox`, but never a folder that contains the home directory, `/home`, `/Users`, `C:\Users`, `~/Library`, `~/bin`, `AppData`, dot-folders or system directories, and hub content is never written into dot-folders inside a publish source.
 - Hub: closed the share-laundering route. `/v1/peers`, `/v1/peer-report` and `/v1/members` need share access, LAN rosters list only assigned boxes, a push may not claim a manifest or chunks of a protected share the box cannot read (unless it uploads the bytes itself), `/v1/have` answers "missing" for such content, and downloads never use the uploader exemption. A chunk-to-share index keeps the checks cheap.
