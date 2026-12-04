@@ -33,19 +33,22 @@ if ! curl -fsS "http://127.0.0.1:$DASH/api/state" >/dev/null; then
   echo 'Options: [1 default] choose free PORT and DASH ports and rerun; [2] inspect the startup error above; [Ctrl-C] exit.' >&2
   exit 1
 fi
+names=(laptop desktop build-box)
 for client in 1 2 3; do
   mkdir -p "$TMP/client$client" "$TMP/tree$client"
   token="$("$TMP/devbox-hub" token --data "$TMP/hub")"
-  XDG_CONFIG_HOME="$TMP/client$client" "$TMP/devbox" join "http://127.0.0.1:$PORT" "$token" >/dev/null
+  XDG_CONFIG_HOME="$TMP/client$client" "$TMP/devbox" join --name "${names[$((client-1))]}" "http://127.0.0.1:$PORT" "$token" >/dev/null
   if [ "$client" = 1 ]; then
     mkdir -p "$TMP/tree1/docs"
     echo '# Product roadmap' >"$TMP/tree1/docs/roadmap.md"
     XDG_CONFIG_HOME="$TMP/client1" "$TMP/devbox" publish "$TMP/tree1" studio >/dev/null
   fi
   XDG_CONFIG_HOME="$TMP/client$client" "$TMP/devbox" mount studio "$TMP/tree$client" >/dev/null
-  XDG_CONFIG_HOME="$TMP/client$client" "$TMP/devbox" start >"$TMP/client$client.log" 2>&1 &
+  XDG_CONFIG_HOME="$TMP/client$client" "$TMP/devbox" service run "$TMP/client$client" >"$TMP/client$client.log" 2>&1 &
   pids+=("$!")
 done
+# The demo supervises the same service entrypoint in its own process group,
+# avoiding persistent OS registrations for temporary demo data.
 echo "Dashboard: http://127.0.0.1:$DASH"
 echo 'Options: [1 default] leave running to watch live transfers; [open URL] view dashboard; [Ctrl-C] stop and remove all demo data.'
 round=0

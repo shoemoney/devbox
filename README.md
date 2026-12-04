@@ -276,7 +276,8 @@ probes the host-network API, so it must be replaced for tailnet-only mode.
 |---|---|
 | `devbox mcp` | Serve structured agent tools over local stdio |
 | `devbox setup` | Interactive first-run setup |
-| `devbox join <hub> <token>` | Enroll this device |
+| `devbox join <hub> <token> [--name laptop]` | Enroll this device (or set `DEVBOX_DEVICE_NAME`; defaults to hostname) |
+| `devbox service install` / `uninstall` | Start sync in the background at login; remove the current config’s service |
 | `devbox publish <localdir> <share>` | Create a share and push its files |
 | `devbox mount <share[/subpath]> <localdir>` | Mount and pull a share |
 | `devbox unmount <share>` | Remove a local mount |
@@ -334,12 +335,34 @@ clipboard access may be unavailable over that HTTP URL. Hub startup continues.
 | Any connection with `--dashboard-admin=false` | As above | Disabled |
 
 Use **Add client** to choose a hub URL and copy a Linux, macOS, or Windows command.
-The command installs the client if missing, then runs `devbox join`. Enrollment
+Choose an existing share (the most recently updated share is recommended) and an
+optional local directory. The command installs the client if missing, joins the
+hub, mounts the share into `~/devbox/<share>` by default, and installs and starts
+a background service. The new client is connected only once its daemon opens the
+hub event stream. Without a share, the command only installs and joins. Enrollment
 tokens expire after ten minutes, work once, and can be cancelled while pending.
 Only the mint response contains the token; viewers, logs and events never receive
 it. Tailnet hub addresses are recommended first. `--dashboard-public-url` adds a
 public **hub API** URL for reverse-proxy deployments. Loopback hub URLs are labelled
 “This machine only”; they cannot enroll a different machine.
+
+The background service runs as the current user, without root. Linux uses a
+config-specific systemd user unit and enables linger, so it can sync after logout
+and reboot. A working user session bus and permission to enable linger are
+required; failures stop the command and show recovery options. macOS uses a
+LaunchAgent; Windows uses a Scheduled Task with no execution time limit. These
+resume at login after a reboot; continuous sync while logged out on macOS/Windows
+requires an administrator-managed system service. Those OS service paths need
+runtime validation on their respective platforms. Publish a client release that
+includes `devbox service` before deploying this dashboard; an older installed
+client is upgraded through the release installer. Remove a service with
+`devbox service uninstall` using the same config environment. Linux uninstall
+leaves linger enabled because other user services may depend on it.
+
+To distinguish machines, use `devbox join --name laptop <hub> <token>` or set
+`DEVBOX_DEVICE_NAME=laptop`. Names allow 1–63 ASCII letters, digits, spaces, dots,
+underscores and hyphens, starting with a letter or digit. The flag overrides the
+environment; otherwise the hostname is used.
 
 Use a client's **Delete** action to revoke its bearer immediately and close all of
 its live event streams. This keeps its history and share configuration for audit;
