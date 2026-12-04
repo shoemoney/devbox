@@ -2971,7 +2971,7 @@ const wiz={w:null,step:0,info:null,hub:"",custom:"",os:"linux",res:null,tick:0,w
 function radioGroup(o){
   const g=h("div",{role:"radiogroup","aria-label":o.label,class:"rg","data-tour":o.tour,style:"display:flex;flex-direction:column;gap:8px"});
   const btns=[];
-  const paint=()=>btns.forEach(b=>{ const on=b._v===o.get(); b.setAttribute("aria-checked",on?"true":"false"); b.tabIndex=on?0:-1; });
+  const paint=()=>{ const value=o.get(), selected=btns.some(b=>b._v===value); btns.forEach((b,i)=>{ const on=b._v===value; b.setAttribute("aria-checked",on?"true":"false"); b.tabIndex=on||(!selected&&i===0)?0:-1; }); };
   o.items.forEach(it=>{
     const b=h("button",{type:"button",class:"radio",role:"radio"},h("span",{class:"rd"}),h("span",{class:"ot"},h("b",{text:it.title}),it.sub?h("small",{class:it.mono?"mono":"",text:it.sub}):null),it.tag?h("span",{class:"tag",text:it.tag}):null);
     b._v=it.value; b.addEventListener("click",()=>{ o.set(it.value); paint(); });
@@ -3013,7 +3013,7 @@ function manualPanel(){
 function wizRender(){
   const m=wiz.w; if(!m||m.closed) return; const b=m.body; clear(b);
   const view=wiz.state+":"+wiz.step+":"+!!wiz.joined;
-  if(m._wizView!==view){ m._wizView=view; b.scrollTop=0; requestAnimationFrame(()=>{ if(!m.closed&&m._wizView===view) b.scrollTop=0; }); }
+  if(m._wizView!==view){ m._wizView=view; m._wizHeadingPending=true; b.scrollTop=0; requestAnimationFrame(()=>{ if(!m.closed&&m._wizView===view) b.scrollTop=0; }); }
   const st=wiz.state;
   if(st==="loading"){ m.setTitle("Add a box"); b.append(h("div",{class:"note"},"Checking what this hub allows…"),optionsList([{label:"Cancel",icon:"x",rec:true,run:()=>m.close()}])); return; }
   if(st==="unavailable"){ m.setTitle("Adding boxes from here isn't available");
@@ -3028,12 +3028,17 @@ function wizRender(){
   const titles=["Where will it connect?","Which system is it?","Copy this one line","Waiting for it to connect"];
   m.setTitle(wiz.joined?(wiz.joined.syncing?"Syncing":"Joined"):"Add a box");
   const sp=h("div",{class:"stepper","aria-hidden":"true"}); for(let i=0;i<4;i++) sp.append(h("i",{class:i<=wiz.step?"on":""}));
-  b.append(sp,h("div",{class:"eyebrow",role:"status",text:wiz.joined?"Done":"Step "+(wiz.step+1)+" of 4 · "+titles[wiz.step]}));
+  b.append(sp,h("div",{class:"eyebrow",role:"status",tabindex:"-1","data-wiz-heading":"true",text:wiz.joined?"Done":"Step "+(wiz.step+1)+" of 4 · "+titles[wiz.step]}));
   if(MOCKENROLL) b.append(h("div",{class:"note warn"},"Demo mode: this token and command are fake, and a pretend box joins after a few seconds."));
   [wizStep1,wizStep2,wizStep3,wizStep4][wiz.step](b);
   wizFocus();
 }
-function wizFocus(){ const m=wiz.w; if(!m||m.closed) return; setTimeout(()=>{ const root=m.body; const ae=document.activeElement; if(ae&&ae.tagName==="INPUT"&&root.contains(ae)) return; const t=$('[role=radio][aria-checked=true]',root)||$('.btn.pri',root)||$('.opt.rec',root)||$('input',root); if(t) try{ t.focus({preventScroll:true}); }catch(_){} },40); }
+function wizFocus(){ const m=wiz.w; if(!m||m.closed) return; setTimeout(()=>{
+  if(m.closed) return; const root=m.body, ae=document.activeElement;
+  if(ae&&ae.tagName==="INPUT"&&root.contains(ae)){ m._wizHeadingPending=false; return; }
+  if(m._wizHeadingPending){ const heading=$('[data-wiz-heading]',root); if(heading){ m._wizHeadingPending=false; heading.focus({preventScroll:true}); root.scrollTop=0; return; } }
+  const t=$('[role=radio][aria-checked=true]',root)||$('input',root)||$('.btn.pri',root)||$('.opt.rec',root); if(t) try{ t.focus({preventScroll:true}); }catch(_){}
+},40); }
 function wizStep1(b){
   const info=wiz.info;
   b.append(h("p",{style:"color:var(--ink2)",text:"The new machine has to reach this hub at the address you pick. "+(loopOnly(info.hub_urls)?"":"The recommended one is already selected. ")+"You choose its shares later, from the Shares page."}));

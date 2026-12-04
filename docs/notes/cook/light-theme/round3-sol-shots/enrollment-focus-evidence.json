@@ -1,0 +1,21 @@
+{
+  "url": "http://localhost:18899/?review=9287c34#/setup/add",
+  "step": "STEP 1 OF 4 · WHERE WILL IT CONNECT?\n\nThe new machine has to reach thi",
+  "focused": "Continue",
+  "focusVisible": true,
+  "rect": {
+    "x": 17.5,
+    "y": 1571.546875,
+    "width": 355,
+    "height": 66,
+    "top": 1571.546875,
+    "right": 372.5,
+    "bottom": 1637.546875,
+    "left": 17.5
+  },
+  "sheetScrollTop": 0,
+  "viewport": [
+    390,
+    844
+  ]
+}

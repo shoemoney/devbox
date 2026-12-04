@@ -1,0 +1,115 @@
+{
+  "commit": "9287c34",
+  "reviewed_at": "2026-12-04T20:56:00Z",
+  "production_binary_version": "v2.5.0 (brief identification; independently verified delivered HTML, not binary provenance)",
+  "delivered_html_sha256": "0b2b6fc0cfd4f54a9e0f425dbcc42c0b0c309b13ba9cc361920479e2325bb1af",
+  "method": {
+    "approach": "Blind browser review; read assigned brief, fixed rubric and graphics evidence only. Did not read prior reviews, ledger, responses, implementation edits or delegation history. No product edits.",
+    "url": "http://localhost:18899/?review=9287c34",
+    "pages": [
+      "Live",
+      "Boxes",
+      "Shares",
+      "Log",
+      "share details sheet",
+      "box drawer",
+      "Show me how menu and walkthrough",
+      "enrollment address/system steps"
+    ],
+    "widths": [
+      [
+        390,
+        844
+      ],
+      [
+        820,
+        1180
+      ],
+      [
+        1920,
+        1080
+      ]
+    ],
+    "presentation": "Presentation mode was already enabled on opening (html.present). Preserved it. Full top/bottom traversal of all four routes at every required size; document scrollWidth equalled viewport width in all 12 combinations.",
+    "real_interactions": [
+      "Created jury-sol3 from laptop ~/projects/jury-sol3; observed Pending then Syncing, 1 file / 14 B.",
+      "Gave jury-sol3 to desktop with Read only; observed Pending then Syncing and destination path.",
+      "Changed desktop to Read & write; observed pressed state and confirmation toast.",
+      "Cancelled removal via recommended Keep it, reopened and confirmed removal; observed desktop no longer assigned and files retained.",
+      "Opened deletion, inspected disabled name-confirm button and recommended Keep the share, cancelled; subsequently typed exact name and deleted.",
+      "Created jury-sol3-bad from nonexistent ~/projects/jury-sol3-missing; observed folder-not-found error and explicit Change folder / retry / open / done choices.",
+      "Changed bad folder to ~/projects/jury-sol3; safely rejected overlap with existing jury-sol3. After deletion of original share freed that path, observed jury-sol3-bad reach Syncing with 1 file / 14 B. Deleted it by exact-name confirmation.",
+      "Log search jury-sol3 produced share filter and matching audit/transfer rows; README.md produced file filter and matching transfer rows (including grouped manifests).",
+      "Observed log rate-limit recovery with explanatory wait, recommended Try again and Back to live; later searches succeeded.",
+      "Enrollment: disabled Continue with absent address, entered a LAN-form address, advanced to system choice, used Back/Continue and keyboard Tab/Enter, cancelled without generating a token.",
+      "Inspected primary, secondary, danger, icon, active navigation, disabled deletion/Continue/pagination, hover and visible keyboard-focus states."
+    ],
+    "demo_interactions": [
+      "Separate demo=1 session: populated Live, help menu and walkthrough, opened hueb drawer, filtered Uploads, scrolled drawer to bottom at phone size; Escape exit.",
+      "Recorded demo WebGL2 motion and viewed extracted contact sheet; forced Canvas 2D at phone size and observed advancing ambient frame counter."
+    ],
+    "actual_graphics_backends": {
+      "own_browser": "WebGL2 hero and ambient; dbxAtmos.info() reported ANGLE Vulkan SwiftShader, fallback note no WebGPU adapter. Ambient frames advanced 24 -> 62. Actual WebGPU unavailable here.",
+      "own_forced_fallback": "Canvas 2D label and ambient tier canvas; frames advanced 1 -> 157; zero failed resource responses observed.",
+      "supplied_hardware": "Inspected round2-hardware desktop/phone contact sheets, manifests, ambient-activity and temporal metrics; Apple metal-3 adapter, actual hero/ambient webgpu and advancing GPU counters. Reduced-motion transitions held counters then resumed. Round1 initial-reduced and Canvas provenance/metrics also inspected.",
+      "supplied_final_production": "Inspected production-proof-final summary, four manifests and phone/reduced contact sheets. Desktop/phone/reduced actual webgpu on Apple metal-3; Canvas fallback actual canvas. All four temporal gates passed, no page errors, injected white/black flash and frozen-animation checks rejected as intended. This is supplied hardware evidence, not a WebGPU run in my preview."
+    },
+    "checks": [
+      {
+        "command": "GOMAXPROCS=4 GOFLAGS=-p=4 /var/tmp/devbox-todo-20261128-evidence/toolchain/go/bin/go test ./internal/hub -run Dashboard -count=1",
+        "result": "PASS; github.com/shoemoney/devbox/internal/hub 0.071s",
+        "host": "dev3"
+      }
+    ],
+    "asset_verification": "Fetched delivered HTML through the actual browser and SHA-256 compared at beginning and end; both match assigned hash exactly. Shared working-tree HEAD changed to bf8eb53135a4d48da904c91dd34bf336f258f2c8 during the review; scores apply to the unchanged served asset hash, not a claim about that later source HEAD.",
+    "cleanup": "Deleted both own shares. Read-only GET /api/shares returned only myapp with all three original assignments. Source and destination README.md files both still existed. Cancelled enrollment without token. Closed own tab tab_a_37c88731-3ebd-4a7e-a5e4-2e52f2ede309."
+  },
+  "scores": {
+    "Readability": 10,
+    "Visual impact": 10,
+    "Buttons and controls": 9,
+    "Icons and hierarchy": 10,
+    "Responsive usability": 9,
+    "End-to-end clarity": 9,
+    "Motion and quality": 10
+  },
+  "reasons": {
+    "Readability": "Dark headings, metadata, paths and status labels remain crisp on white/light surfaces in phone, tablet and projector captures. Restrained blue/cyan depth does not obscure settled content.",
+    "Visual impact": "Distinct translucent cubes, layered topographic field and spatial hub topology compose a coherent 3D signature across the routes. Supplied hardware contact sheets and own fallback motion show its continuity without overwhelming content.",
+    "Buttons and controls": "Coherent gradients, borders, danger styling, selected radio/access states, disabled name-confirm deletion and large touch targets. Deduction: F1 leaves the active keyboard control outside the visible sheet after Back.",
+    "Icons and hierarchy": "Consistent labelled navigation and action icons; upload/download arrows, text direction, inferred labels, status words and share geometry distinguish meaning beyond color. Lists, summaries and danger zones have clear hierarchy.",
+    "Responsive usability": "All required routes fit all three widths, long paths wrap and sheet contents are scrollable; drawer and modal exits remain usable. Deduction: F1 breaks visible focus on the 390x844 enrollment Back transition.",
+    "End-to-end clarity": "Real create/give/access/remove/delete and error recovery work with safe defaults and explicit next actions. Original files survive cleanup. Deduction: F1 gives keyboard users no visible indication of where focus moved after Back.",
+    "Motion and quality": "Own WebGL2 and Canvas counters advance and motion contact sheet shows continuous topology/background and help transitions. Supplied actual Metal WebGPU evidence, reduced/static/resume behavior and final temporal/self-test checks pass. Expected no-adapter fallback warnings observed; no application exception observed."
+  },
+  "overall": 9.57,
+  "assessment": "One material accessibility defect remains; no blocker, major defect or additional material visual issue found.",
+  "findings": [
+    {
+      "id": "F1",
+      "criterion": "Responsive usability",
+      "related_criteria": [
+        "Buttons and controls",
+        "End-to-end clarity"
+      ],
+      "severity": "minor",
+      "where": "Phone 390x844, Boxes > Add a box, system step Back to address step; presentation mode already enabled",
+      "problem": "Back resets the sheet body to scrollTop=0 but focuses Continue using a position below the viewport. Reproduced using keyboard Tab/Tab from selected Linux to Back, then Enter: document.activeElement is Continue, :focus-visible is true, rect y=1571.546875 height=66 while viewport height=844. The focused action is invisible. Enter still advances to the system step.",
+      "fix": "On Back, focus a visible step heading/status or address control and reveal it within the sheet; alternatively scroll the intended Continue focus target into view. Ensure the settled scroll and focus positions agree.",
+      "verify": "At 390x844, enter a reachable-format address, Continue to system, Tab twice from Linux to Back, Enter. After animation/RAF settles, active focus must intersect the visible sheet body and its focus indicator be visible. Repeat touch Back and keyboard Back/Continue without creating a token.",
+      "evidence": [
+        "round3-sol-shots/phone-back-hidden-focus-keyboard.png",
+        "round3-sol-shots/enrollment-focus-evidence.json",
+        "round3-sol-shots/phone-system.png"
+      ]
+    }
+  ],
+  "not_assessed": [
+    "Token generation, command execution, actual new-machine enrollment and service installation intentionally not attempted per brief.",
+    "WebGPU could not run in this preview (no available adapter); hardware behavior assessed from supplied actual Metal evidence, not inferred from navigator.gpu or still images.",
+    "Independent deployment binary/source attestation for supplied hardware capture at port 19899: manifests expose actual backend and counters but no source commit or HTML SHA. Parent's assigned provenance is retained as a limit.",
+    "Full repository suite, security contracts and native phone/tablet hardware were not independently exercised; targeted existing dashboard tests passed, responsive testing used CSS viewport sizes."
+  ],
+  "artifacts": "round3-sol-shots/ contains own screenshots of each route at each required width, sheets/drawer/focus evidence, own demo WebGL2 MP4 and contact sheets. demo-* is simulated data; numbered-width route captures are real fixture.",
+  "outcome": "verified"
+}
