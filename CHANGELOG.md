@@ -2,6 +2,11 @@
 
 All notable changes to devbox. Newest first. Dates are release dates.
 
+## [2.4.5] — 2026-12-04
+### Fixed
+- Map labels never clip on phones; the quiet Live screen offers one recommended next step (Add a box, Make a share or Open Shares).
+- Relative times on the Boxes page keep ticking; the delete-share sheet focuses the safe "Keep the share"; file transfers lead Latest files with admin events capped; "boxes" plural fixed.
+
 ## [2.4.4] — 2026-12-04
 ### Fixed
 - The Live map keeps every box and share inside the frame on phones, tablets and projectors, including after leaving Present mode by resizing.
