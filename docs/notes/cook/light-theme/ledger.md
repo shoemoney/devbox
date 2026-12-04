@@ -1,4 +1,4 @@
-Status: validating
+Status: complete
 
 # Light-theme run
 
@@ -68,3 +68,10 @@ Pending implementation and harness.
 ## Final production gate
 - All four corrected3e0b10a production cases pass against real clients: desktop/phone Apple Metal WebGPU, reduced-motion static and explicit Canvas for both layers. All11 mutation tests pass; manifests, actual timestamps, clips, contact sheets and ambient-only captures retained in production-proof-caption.
 - A mislabeled Canvas invocation was rejected after provenance review and replaced; collector now enforces both layers use Canvas. The route-only first check found no transients but used a phone animation ROI outside the visible cube; corrected source-pixel ROI is being checked, with original metrics preserved.
+
+## Released and verified
+- Main merged; annotated v2.5.0 tag matches immutable binary source3e0b10a. Both v2.5.0 and latest have21assets. Matching ARM64 pair deployed successfully, previous pair retained. Real API healthokv2.5.0 and exact dashboard SHA confirmed.
+- Cloud E2E with two fresh Ubuntu machines used the generated command and expectedv2.5.0. Receipt0.9s, reverse edit1.1s; ignore and file-retention assertions pass. Own share/boxes/containers cleaned; existing Shared and zero active clients preserved.
+- All four deployed HTTPS temporal cases pass (explicitdemo=1 for populated scene), with actual Apple Metal WebGPU or explicit Canvas, no page errors, all11 detector self-tests, live preference changes and atmosphere-only motion. See deployed-proof and deployment. Independent real3client production cases are separate.
+- Route-only hardware check passes; no transients. Rejected wrong-ROI activity metrics retained; measured visible-cube ROI and unchanged thresholds pass.
+- All owned hueb tools/source/bundles/captures/logs removed, reverse-forward child explicitly terminated and18399/19899 clear. Local fixture listeners/data removed; own preview tabs closed. No pre-existing models/services/LaunchAgents/user Chrome sessions changed. Current outcome verified; Safari/physical iPhone unassessed.
