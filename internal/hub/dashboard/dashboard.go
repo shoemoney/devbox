@@ -152,6 +152,7 @@ type histBucket struct {
 // Dashboard holds the live state broker and the read handles into the metadata DB.
 type Dashboard struct {
 	shareManifest    func(string) ([]byte, error)
+	totals           shareTotals
 	assignmentNotify func(string)
 
 	logDB      *meta.DB

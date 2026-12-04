@@ -9,6 +9,12 @@ type Enrollment struct {
 
 // CreateEnrollment atomically creates a normal token and its dashboard metadata.
 func (d *DB) CreateEnrollment(id, hash string, createdMS, expiresSec int64) error {
+	return d.CreateEnrollmentShare(id, hash, createdMS, expiresSec, "", "")
+}
+
+// CreateEnrollmentShare also records the share and local path the enrollment line
+// carries, so the joining box gets a managed assignment when it redeems the token.
+func (d *DB) CreateEnrollmentShare(id, hash string, createdMS, expiresSec int64, share, path string) error {
 	tx, err := d.sql.Begin()
 	if err != nil {
 		return err
@@ -17,7 +23,7 @@ func (d *DB) CreateEnrollment(id, hash string, createdMS, expiresSec int64) erro
 	if _, err = tx.Exec(`INSERT INTO tokens(hash,expires_at) VALUES(?,?)`, hash, expiresSec); err != nil {
 		return err
 	}
-	if _, err = tx.Exec(`INSERT INTO dashboard_enroll VALUES(?,?,?)`, id, hash, createdMS); err != nil {
+	if _, err = tx.Exec(`INSERT INTO dashboard_enroll(id,token_hash,created_at,share,path) VALUES(?,?,?,?,?)`, id, hash, createdMS, share, path); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -82,4 +88,11 @@ func (d *DB) DeviceShares() (map[string][]DeviceShare, error) {
 		out[id] = append(out[id], DeviceShare{Name: name, Role: RoleName(role), Writable: w != 0 && role >= RoleEditor})
 	}
 	return out, rows.Err()
+}
+
+// EnrollmentShare returns the share and path an enrollment token was minted for
+// (share is empty for a plain enrollment or any other token).
+func (d *DB) EnrollmentShare(hash string) (share, path string) {
+	_ = d.sql.QueryRow(`SELECT share,path FROM dashboard_enroll WHERE token_hash=?`, hash).Scan(&share, &path)
+	return share, path
 }

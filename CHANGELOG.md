@@ -22,10 +22,17 @@ All notable changes to devbox. Newest first. Dates are release dates.
 - 🪶 **Much lighter on big trees:** push reads only the chunks the hub is missing, unchanged files are not re-read on rescans (cached hashes with racy-timestamp protection), and pulls write up to 8 files at a time with durable fsyncs. Measured on one machine with 50,000 files (3 GiB): sender peak memory 174 MiB (was 5.3 GiB) and a full first sync in 227 s (the previous build had about 750 files across after 17 minutes).
 
 ### Fixed
+- Hub: assigning a legacy share adopts every box already syncing it (pushes, manual mount reports, pulls, access rows) as an access-only assignment, so no box loses access; the dashboard response reports how many were adopted.
+- Hub: `GET /api/shares` caches file and byte totals per manifest hash and skips an unreadable file list instead of returning 500.
+- Hub: share create/assign errors are plain messages; database errors are never returned to the dashboard.
+- Hub: an enrollment line that picks a share now creates a managed assignment when the box joins (the line no longer runs `devbox mount`), so the dashboard can manage it.
 - Push conflicts retry with peer edits preserved; hub push acceptance is atomic; the shell installer keeps literal bin directory paths.
 - Removing an ignore rule can no longer cause a file to be deleted on other devices; a file/directory name clash no longer stops every pull.
 
 ### Security
+- Hub: shares with assignments are per-device and deny-by-default. Push needs an active rw assignment, and head, log, manifest, chunk and event reads need an active assignment; removing it revokes access at once. Shares without assignments keep the old behaviour.
+- Hub: `from_path` and `path` that point at dot-folders under a home directory, whole home folders, filesystem roots or system folders (`/etc`, `/usr`, `/var`, `C:\Windows` ...) are refused with a message listing options.
+- Hub: `manual` assignment status reports are stored only for boxes that can reach the share.
 - Dashboard admin requests check Origin, Host, fetch-site and JSON content type; join-key minting is rate-limited; keys never appear in views, events or logs.
 - A reverse proxy on the hub machine no longer inherits admin without the dashboard token.
 - `/v1/peer-report` is rate-limited, membership-checked and pruned; LAN discovery broadcasts rotating keyed tokens instead of stable IDs.

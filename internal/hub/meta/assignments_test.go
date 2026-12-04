@@ -18,7 +18,7 @@ func TestAssignmentMigrationAndRoles(t *testing.T) {
 	if _, e = raw.Exec(baselineSchema); e != nil {
 		t.Fatal(e)
 	}
-	for i, m := range migrations[:len(migrations)-1] {
+	for i, m := range migrations[:5] {
 		if _, e = raw.Exec(m + fmt.Sprintf(";PRAGMA user_version=%d", i+1)); e != nil {
 			t.Fatal(e)
 		}
