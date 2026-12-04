@@ -47,12 +47,12 @@ func (s *Server) handleAssignmentStatus(w http.ResponseWriter, r *http.Request, 
 			return
 		}
 	}
-	ok, e := s.db.ReportAssignment(device, a)
+	ok, changed, e := s.db.ReportAssignmentChanged(device, a)
 	if e != nil {
 		writeErr(w, 500, "Could not save status")
 		return
 	}
-	if ok && s.dash != nil {
+	if changed && s.dash != nil {
 		name := ""
 		devs, _ := s.db.Devices()
 		for _, d := range devs {

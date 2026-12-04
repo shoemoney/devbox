@@ -364,4 +364,91 @@ func TestDeleteShareBoxesKeepFiles(t *testing.T) {
 	if _, out := call("GET", "/api/shares", ""); strings.Contains(out, `"project"`) {
 		t.Fatal("deleted share still listed: " + out)
 	}
+	// Reuse the deleted publisher's source for a new share via the dashboard.
+	body, _ = json.Marshal(map[string]string{"name": "replacement", "from_device": ids["A"], "from_path": source})
+	if st, out := call("POST", "/api/shares", string(body)); st != 200 {
+		t.Fatal(st, out)
+	}
+	deadline = time.Now().Add(8 * time.Second)
+	for {
+		as, _ := db.Assignments(ids["A"])
+		ready := false
+		for _, a := range as {
+			if a.Share == "replacement" {
+				if a.State == "error" {
+					t.Fatalf("replacement publisher failed: %s", a.Error)
+				}
+				ready = a.State == "syncing"
+			}
+		}
+		if ready {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("replacement never synced: %+v", as)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	retired, _ := filepath.Glob(filepath.Join(source, ".devbox", "managed.json.retired-*"))
+	if len(retired) != 1 {
+		t.Fatalf("retired markers: %v", retired)
+	}
+	old, err := os.ReadFile(retired[0])
+	if err != nil || !strings.Contains(string(old), `"Share":"project"`) {
+		t.Fatalf("old marker: %s %v", old, err)
+	}
+	if !waitFor(filepath.Join(source, "hello.txt"), "from A", time.Second) || !waitFor(filepath.Join(source, "after.txt"), "must not sync", time.Second) {
+		t.Fatal("source files changed during reuse")
+	}
+
+}
+
+func TestManagedMarkerReuseSafety(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		marker string
+		active bool
+		wantOK bool
+	}{
+		{"retired", `{"Hub":"http://hub","Share":"old"}`, false, true},
+		{"active", `{"Hub":"http://hub","Share":"old"}`, true, false},
+		{"foreign", `{"Hub":"http://other-hub","Share":"old"}`, false, false},
+		{"unmarked", "", false, false},
+		{"invalid", "garbage", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeF(t, root, "keep.txt", "original")
+			if tc.marker != "" {
+				if err := os.Mkdir(filepath.Join(root, ".devbox"), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(root, ".devbox", "managed.json"), []byte(tc.marker), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cfg := config.Daemon{Hub: "http://hub", AllowAnyPath: true}
+			// A marker's share remains active even if its mount now uses a different folder.
+			if tc.active {
+				cfg.Mounts = []config.Mount{{Hub: cfg.Hub, Share: "old", Managed: true, Local: t.TempDir()}}
+			}
+			d, err := New(t.TempDir(), cfg, "test", t.Logf)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = d.prepareManaged(proto.Assignment{Share: "new", Path: root, Mode: "rw", Revision: 1})
+			if (err == nil) != tc.wantOK {
+				t.Fatalf("prepareManaged error: %v, wantOK=%v", err, tc.wantOK)
+			}
+			if b, err := os.ReadFile(filepath.Join(root, "keep.txt")); err != nil || string(b) != "original" {
+				t.Fatalf("file changed: %q %v", b, err)
+			}
+			if !tc.wantOK && tc.marker != "" {
+				b, err := os.ReadFile(filepath.Join(root, ".devbox", "managed.json"))
+				if err != nil || string(b) != tc.marker {
+					t.Fatalf("marker changed: %q %v", b, err)
+				}
+			}
+		})
+	}
 }

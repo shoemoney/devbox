@@ -2,6 +2,11 @@
 
 All notable changes to devbox. Newest first. Dates are release dates.
 
+## [Unreleased]
+### Fixed
+- A deleted share's publish folder can be reused for a new share; stale ownership markers are retired while every local file is kept. Active assignments still prevent conflicting reuse.
+- Repeated identical assignment status reports no longer emit duplicate dashboard activity events.
+
 ## [2.4.2] — 2026-12-04
 ### Changed
 - The Boxes page folds revoked boxes into one "N revoked boxes · Show" row (tap the revoked tile to open it); log search no longer suggests revoked boxes.
