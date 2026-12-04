@@ -2,8 +2,10 @@
 
 All notable changes to devbox. Newest first. Dates are release dates.
 
-## [Unreleased]
-- 📝 Managed-shares review log (rubric, harness, cloud end-to-end script, scores) in `docs/notes/cook/managed-shares/`.
+## [2.4.2] — 2026-12-04
+### Changed
+- The Boxes page folds revoked boxes into one "N revoked boxes · Show" row (tap the revoked tile to open it); log search no longer suggests revoked boxes.
+- 📝 Managed-shares review log (rubric, harness, cloud end-to-end script, scores, real-GPU WebGPU check) in `docs/notes/cook/managed-shares/`.
 
 ## [2.4.1] — 2026-12-04
 ### Fixed
