@@ -35,7 +35,7 @@ func (w *budgetResponse) WriteHeader(n int)           { w.code = n }
 func (w *budgetResponse) Write(p []byte) (int, error) { w.code = 200; return len(p), nil }
 
 func BenchmarkBlobBudget(b *testing.B) {
-	for _, size := range []int{4096, 1 << 20} {
+	for _, size := range []int{4096, 16 << 10, 64 << 10, 1 << 20} {
 		body := bytes.Repeat([]byte("source payload\n"), (size+14)/15)[:size]
 		hash := chunk.Hash(body)
 		for _, disk := range []bool{false, true} {

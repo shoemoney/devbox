@@ -23,11 +23,14 @@ import urllib.request
 
 ROOT = Path(__file__).resolve().parent.parent
 parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--no-wakeups', action='store_true', help='disable optional privileged BPF scheduler wakeup counting')
 parser.add_argument('--quick', action='store_true', help='reduced fixtures, ~2-minute warm smoke')
 parser.add_argument('--max-rss-mib', type=int, default=16000, help='stop this run if measured daemons exceed this combined RSS (default 16000 MiB)')
 parser.add_argument('--output', type=Path, default=Path('/var/tmp') / ('devbox-perf-' + time.strftime('%Y%m%d-%H%M%S')))
 args = parser.parse_args()
 OUT = args.output.resolve()
+if OUT.exists() and any(OUT.iterdir()):
+    parser.error('output directory is not empty. Options: [1 default] choose a new --output; [2] inspect existing evidence; [Ctrl-C] exit.')
 OUT.mkdir(parents=True, exist_ok=True)
 TMP = Path(tempfile.mkdtemp(prefix='dbperf-', dir='/var/tmp'))
 PROCS = []
@@ -37,6 +40,10 @@ STOP = threading.Event()
 LOCK = threading.Lock()
 ACTIVE = {}
 SAMPLES = []
+WAKES = {}
+TRACE_READY = threading.Event()
+TRACE_PROCESS = None
+PHASE = "setup"
 HZ = os.sysconf('SC_CLK_TCK')
 QUICK = args.quick
 IDLE = 8 if QUICK else 300
@@ -49,13 +56,13 @@ BURST = 5 if QUICK else 60
 
 def run(argv, env=None, timeout=1800):
     p = subprocess.Popen([str(x) for x in argv], env=env, cwd=ROOT, text=True,
-                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
     p.required = False
     PROCS.append(p)
     try:
         output, _ = p.communicate(timeout=timeout)
     except BaseException:
-        p.kill()
+        os.killpg(p.pid, signal.SIGKILL)
         p.wait()
         raise
     if p.returncode:
@@ -94,7 +101,7 @@ def wait_for(fn, label, timeout=1800):
 def spawn(argv, name, env=None, probe=False):
     log = open(OUT / (name + '.log'), 'ab')
     LOGS.append(log)
-    p = subprocess.Popen([str(x) for x in argv], env=env, cwd=ROOT, stdout=log, stderr=log)
+    p = subprocess.Popen([str(x) for x in argv], env=env, cwd=ROOT, stdout=log, stderr=log, start_new_session=True)
     p.required = True
     p.probe = None
     PROCS.append(p)
@@ -106,11 +113,17 @@ def spawn(argv, name, env=None, probe=False):
 def stop(p):
     p.required = False
     if p.poll() is None:
-        p.terminate()
+        try:
+            os.killpg(p.pid, signal.SIGTERM)
+        except PermissionError:
+            subprocess.run(['sudo', '-n', 'kill', '-TERM', '--', '-' + str(p.pid)], check=True)
         try:
             p.wait(15)
         except subprocess.TimeoutExpired:
-            p.kill()
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except PermissionError:
+                subprocess.run(['sudo', '-n', 'kill', '-KILL', '--', '-' + str(p.pid)], check=True)
             p.wait()
 
 
@@ -152,6 +165,47 @@ def sample(p, runtime_probe=False):
     return d
 
 
+def start_wakeup_trace():
+    global TRACE_PROCESS
+    if args.no_wakeups or not shutil.which('bpftrace'):
+        return False
+    prefix = [] if os.geteuid() == 0 else ['sudo', '-n']
+    program = ('BEGIN { printf("PERF_WAKE_READY\\n"); } '
+               'rawtracepoint:sched_wakeup { $task = (struct task_struct *)arg0; '
+               'if ($task->group_leader->real_parent->tgid == ' + str(os.getpid()) + ') '
+               '{ @wakes[$task->tgid] = count(); } } '
+               'interval:s:1 { print(@wakes); clear(@wakes); }')
+    err = open(OUT / 'wakeups-stderr.log', 'w')
+    LOGS.append(err)
+    p = subprocess.Popen(prefix + ['bpftrace', '-q', '-B', 'line', '-f', 'json', '-e', program],
+                         stdout=subprocess.PIPE, stderr=err, text=True, start_new_session=True)
+    p.required = False
+    PROCS.append(p)
+    TRACE_PROCESS = p
+    def read():
+        with open(OUT / 'wakeups.jsonl', 'w') as raw:
+            for line in p.stdout:
+                try:
+                    item = json.loads(line)
+                    if item.get('type') == 'printf' and 'PERF_WAKE_READY' in item.get('data', ''):
+                        TRACE_READY.set()
+                    counts = item.get('data', {}).get('@wakes', {}) if item.get('type') == 'map' else {}
+                    if counts:
+                        now = time.monotonic()
+                        with LOCK:
+                            for pid, count in counts.items():
+                                WAKES[int(pid)] = WAKES.get(int(pid), 0) + count
+                            raw.write(json.dumps(dict(t=now, scenario=PHASE, counts=counts)) + '\n')
+                        raw.flush()
+                except (ValueError, AttributeError):
+                    pass
+    threading.Thread(target=read, daemon=True).start()
+    if not TRACE_READY.wait(15):
+        stop(p)
+        return False
+    return True
+
+
 def sampler():
     tick = 0
     with open(OUT / 'samples.jsonl', 'w') as raw:
@@ -164,11 +218,12 @@ def sampler():
                     d = sample(p, tick % 5 == 0)
                     total_rss += d['rss_kib']
                     d['process'] = name
+                    d['scenario'] = PHASE
                     with LOCK:
                         SAMPLES.append(d)
                     raw.write(json.dumps(d) + '\n')
                     raw.flush()
-                except (OSError, ValueError):
+                except (OSError, ValueError, StopIteration):
                     pass
             if total_rss > args.max_rss_mib * 1024:
                 (OUT / 'resource-limit.json').write_text(json.dumps(dict(rss_mib=total_rss/1024, limit_mib=args.max_rss_mib)))
@@ -179,19 +234,25 @@ def sampler():
 
 
 def measure(label, action):
+    global PHASE
     print('Measuring ' + label, flush=True)
     with LOCK:
         active = dict(ACTIVE)
+        PHASE = label
+        wake_begin = dict(WAKES)
     begin = {name: sample(p, True) for name, p in active.items()}
     started = time.monotonic()
     action()
     elapsed = time.monotonic() - started
+    with LOCK:
+        wake_end = dict(WAKES)
     for name, p in active.items():
         end = sample(p, True)
         with LOCK:
             window = [begin[name]] + [s for s in SAMPLES if s['pid'] == p.pid and started <= s['t'] <= end['t']] + [end]
         switches = sum(sum(max(0, s['switches'].get(t, 0) - prev['switches'].get(t, s['switches'].get(t, 0))) for t in s['switches']) for prev, s in zip(window, window[1:]))
-        row = dict(scenario=label, process=name, seconds=round(elapsed, 3),
+        row = dict(scenario=label, process=name, pid=p.pid, started=started, ended=started+elapsed, seconds=round(elapsed, 3),
+                   wakeups_s=round((wake_end.get(p.pid, 0)-wake_begin.get(p.pid, 0))/elapsed, 2) if TRACE_READY.is_set() and TRACE_PROCESS.poll() is None else None,
                    cpu_s=round(end['cpu_s']-begin[name]['cpu_s'], 3),
                    rss_mean_mib=round(sum(s['rss_kib'] for s in window)/len(window)/1024, 2),
                    rss_peak_mib=round(max(s['rss_kib'] for s in window)/1024, 2),
@@ -202,7 +263,7 @@ def measure(label, action):
                    heap_end_mib=round(end.get('heap_alloc', 0)/1024**2, 2),
                    allocated_mib=round((end.get('total_alloc', 0)-begin[name].get('total_alloc', 0))/1024**2, 2))
         ROWS.append(row)
-        print(f"{label:24} {name:7} {elapsed:7.1f}s CPU {row['cpu_s']:7.2f}s RSS mean/peak {row['rss_mean_mib']:8.1f}/{row['rss_peak_mib']:8.1f} MiB G {row['goroutines']:3} FD {row['fds']:3} ctx/s {row['context_switches_s']:7.1f}", flush=True)
+        print(f"{label:24} {name:7} {elapsed:7.1f}s CPU {row['cpu_s']:7.2f}s RSS mean/peak {row['rss_mean_mib']:8.1f}/{row['rss_peak_mib']:8.1f} MiB G {row['goroutines']:3} FD {row['fds']:3} ctx/s {row['context_switches_s']:7.1f} wake/s {str(row['wakeups_s']):>7}", flush=True)
     (OUT / 'results.json').write_text(json.dumps(ROWS, indent=2) + '\n')
 
 
@@ -218,6 +279,8 @@ def main():
                        'GOMAXPROCS=' + os.environ.get('GOMAXPROCS', 'unset')])
     (OUT / 'metadata.json').write_text(json.dumps(meta, indent=2) + '\n')
     print(f'Results: {OUT}; isolated scratch: {TMP}', flush=True)
+    meta['bpf_wakeups'] = start_wakeup_trace()
+    (OUT / 'metadata.json').write_text(json.dumps(meta, indent=2) + '\n')
     print('Building production CLI binaries and test-only profiling launchers…', flush=True)
     for binary in ['devbox', 'devbox-hub']:
         run(['go', 'build', '-o', TMP / binary, './cmd/' + binary])
