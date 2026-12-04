@@ -1,4 +1,4 @@
-Status: waiting
+Status: reviewing
 
 # Light-theme run
 
@@ -52,3 +52,8 @@ Pending implementation and harness.
 - Kimi CLI2.9.0 has no configured providers or model aliases (safe metadata-only provider-list inspection). The exact requested model could not run; no substitute/model configuration was made. The user has a pending3-path choice: fresh Sonnet (recommended cross-company), second Codex, or finish with current Codex coverage. Neither silence nor runtime-completion notifications authorize replacement.
 - hueb cleanup complete: owned source/tools/bundles/capture directories removed, capture processes absent, owned18899/19899 forwards closed and ports checked clear. No model/server/LaunchAgent or user Chrome session was stopped or changed. Local isolated test listeners and parent preview tab are closed. Retained source/proof/release assets stay on dev3.
 - Remaining authorized pipeline after jury-path choice: run requested second seat if any, address material findings, publish matching source/release/latest, deploy matching pair with rollback, cloud E2E and deployed temporal gate, record proof and final cleanup. Existing AWS post-demo teardown is separate and is not a blocker for this theme.
+
+## Sonnet second seat authorized
+- Jeremy selected the fresh Sonnet reviewer alongside Codex. Independent Sonnet5.5/high review launched against unchanged3aeb297 production binaries with a fresh isolated3client fixture; no prior jury findings supplied.
+- Source/main baseline still3f74423; live hub healthv2.4.6. AWS SSM reports Online. Exact source/binary release worktree remains3aeb297.
+- Post-deploy Chrome tools/source staged on hueb in /tmp/devbox-light-deployed-src and /tmp/devbox-light-deployed-tools, bundle /tmp/devbox-light-deployed.bundle. No existing services/models/Chrome sessions stopped. Remove only these owned paths after deployed capture.
