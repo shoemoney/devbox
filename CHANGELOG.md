@@ -5,6 +5,8 @@ All notable changes to devbox. Newest first. Dates are release dates.
 ## [2.4.1] — 2026-12-04
 ### Fixed
 - Boxes running as root (containers, servers, Raspberry Pis) can share folders from their home again: `/root/projects/x` was refused as a system directory. Found by the real two-machine cloud test of the pasted add-a-box line.
+- The Boxes page lists only the shares each box really has (it used to show every share the box's sign-in could reach), with each share's folder and live state.
+- New share no longer recommends an arbitrary source box; the Give picker shows what is ticked; the Live page's box chips wrap on phones; the Boxes page reads cleanly on a projector.
 
 ## [2.4.0] — 2026-12-04 "Live Hub"
 
