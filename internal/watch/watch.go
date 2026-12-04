@@ -9,11 +9,14 @@ import (
 	"time"
 
 	"github.com/fsnotify/fsnotify"
+	"github.com/shoemoney/devbox/internal/ignore"
 )
 
 // Watcher emits a coalesced signal on Events() after the tree has been quiet for
 // the debounce interval following one or more filesystem changes.
 type Watcher struct {
+	root     string
+	ig       *ignore.Matcher
 	fsw      *fsnotify.Watcher
 	events   chan struct{}
 	done     chan struct{}
@@ -22,11 +25,27 @@ type Watcher struct {
 
 // New starts watching root (recursively) with the given debounce interval.
 func New(root string, debounce time.Duration) (*Watcher, error) {
+	return NewWithIgnore(root, debounce, nil)
+}
+
+// NewWithIgnore skips excluded directories and events using the same shared
+// rules and device-local layering as sync. Rule edits rebuild subscriptions,
+// so newly included existing directories start being watched without restart.
+func NewWithIgnore(root string, debounce time.Duration, extra []string) (*Watcher, error) {
+	root, err := filepath.Abs(root)
+	if err != nil {
+		return nil, err
+	}
+	ig, err := ignore.Load(root, extra)
+	if err != nil {
+		return nil, err
+	}
 	fsw, err := fsnotify.NewWatcher()
 	if err != nil {
 		return nil, err
 	}
 	w := &Watcher{
+		root: root, ig: ig,
 		fsw:      fsw,
 		events:   make(chan struct{}, 1),
 		done:     make(chan struct{}),
@@ -57,6 +76,10 @@ func (w *Watcher) addTree(root string) error {
 			return nil // ponytail: skip unreadable dirs rather than abort the whole add
 		}
 		if d.IsDir() {
+			rel, _ := filepath.Rel(w.root, p)
+			if rel != "." && w.ig.Match(filepath.ToSlash(rel), true) {
+				return filepath.SkipDir
+			}
 			_ = w.fsw.Add(p)
 		}
 		return nil
@@ -73,6 +96,26 @@ func (w *Watcher) loop() {
 		case ev, ok := <-w.fsw.Events:
 			if !ok {
 				return
+			}
+			rel, err := filepath.Rel(w.root, ev.Name)
+			if err != nil {
+				continue
+			}
+			rel = filepath.ToSlash(rel)
+			if ignore.IsFile(rel) {
+				w.ig.Refresh()
+				for _, dir := range w.fsw.WatchList() {
+					r, _ := filepath.Rel(w.root, dir)
+					if r != "." && w.ig.Match(filepath.ToSlash(r), true) {
+						_ = w.fsw.Remove(dir)
+					}
+				}
+				_ = w.addTree(w.root)
+			} else {
+				info, _ := os.Stat(ev.Name)
+				if w.ig.Match(rel, info != nil && info.IsDir()) {
+					continue
+				}
 			}
 			if ev.Op&fsnotify.Create != 0 {
 				if info, err := os.Stat(ev.Name); err == nil && info.IsDir() {

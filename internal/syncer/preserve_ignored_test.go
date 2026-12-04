@@ -2,7 +2,6 @@ package syncer
 
 import (
 	"net/http/httptest"
-	"strings"
 	"testing"
 
 	"github.com/shoemoney/devbox/internal/hub"
@@ -13,7 +12,7 @@ import (
 
 // Regression for the critical data-loss bug: a hub edit to a path that the local
 // device .devignore's (so it's filtered out of `ours`) must NOT silently clobber
-// the on-disk file — its bytes are preserved as a conflict copy first.
+// the on-disk file. Ignored paths and their bytes remain untouched.
 func TestPullPreservesIgnoredLocalFile(t *testing.T) {
 	db, _ := meta.Open(":memory:")
 	defer db.Close()
@@ -58,16 +57,12 @@ func TestPullPreservesIgnoredLocalFile(t *testing.T) {
 		t.Fatalf("B pull: %v", err)
 	}
 
-	// The local bytes must survive as a conflict copy (no byte lost). The copy is
-	// named with the conflict marker inserted before the extension, e.g.
-	// "ignored.conflict-bob-3.dat".
-	var conflict string
-	for _, c := range pr.Conflicts {
-		if strings.Contains(c, ".conflict-") && read(t, rootB, c) == "mine-local\n" {
-			conflict = c
-		}
+	// Ignored paths are outside the device's view: preserve the original path
+	// as well as its bytes, without creating a conflict or applying hub edits.
+	if got := read(t, rootB, "ignored.dat"); got != "mine-local\n" {
+		t.Fatalf("ignored local file changed: %q", got)
 	}
-	if conflict == "" {
-		t.Fatalf("ignored file's local bytes were clobbered (no conflict copy preserved them). conflicts=%v", pr.Conflicts)
+	if len(pr.Conflicts) != 0 {
+		t.Fatalf("ignored path produced conflicts: %v", pr.Conflicts)
 	}
 }

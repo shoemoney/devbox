@@ -84,3 +84,43 @@ func TestWatchCoalesces(t *testing.T) {
 		}
 	}
 }
+
+func TestNestedIgnoreWatchRefresh(t *testing.T) {
+	root := t.TempDir()
+	sub := filepath.Join(root, "sub")
+	if err := os.MkdirAll(filepath.Join(sub, "closed"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	rules := filepath.Join(sub, ".devignore")
+	if err := os.WriteFile(rules, []byte("closed/\n*.log\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	w, err := New(root, 30*time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	for _, p := range w.fsw.WatchList() {
+		if p == filepath.Join(sub, "closed") {
+			t.Fatal("watch descended excluded directory")
+		}
+	}
+	if err := os.WriteFile(filepath.Join(sub, "drop.log"), []byte("x"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if waitSignal(t, w, 150*time.Millisecond) {
+		t.Fatal("ignored file triggered sync")
+	}
+	if err := os.WriteFile(rules, []byte(""), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if !waitSignal(t, w, 2*time.Second) {
+		t.Fatal("rule edit did not trigger sync")
+	}
+	if err := os.WriteFile(filepath.Join(sub, "closed", "new.txt"), []byte("x"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if !waitSignal(t, w, 2*time.Second) {
+		t.Fatal("newly included directory not watched")
+	}
+}

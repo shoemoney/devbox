@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 
@@ -70,7 +71,29 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 	}
 
 	bi, oi, ti := indexEntries(baseM), indexEntries(ours), indexEntries(theirs)
+	paths := make([]string, 0)
 	for p := range unionKeys(bi, oi, ti) {
+		paths = append(paths, p)
+	}
+	// Apply rule files before data, parents before children. Rules arriving from
+	// another device must protect local data in this very pull, not one scan later.
+	sort.Slice(paths, func(i, j int) bool {
+		a, b := ignore.IsFile(paths[i]), ignore.IsFile(paths[j])
+		if a != b {
+			return a
+		}
+		if a && strings.Count(paths[i], "/") != strings.Count(paths[j], "/") {
+			return strings.Count(paths[i], "/") < strings.Count(paths[j], "/")
+		}
+		return paths[i] < paths[j]
+	})
+	for _, p := range paths {
+		if ig != nil && ig.Match(p, false) {
+			continue
+		}
+		if err := ig.Err(); err != nil {
+			return PullResult{}, err
+		}
 		be, bOK := bi[p]
 		oe, oOK := oi[p]
 		te, tOK := ti[p]
@@ -166,6 +189,9 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 		default:
 			// Hub deleted, ours edited (!tOK && oOK): the edit wins — keep ours,
 			// it will be re-pushed. Or both deleted — nothing to do.
+		}
+		if ignore.IsFile(p) {
+			ig.Refresh()
 		}
 	}
 

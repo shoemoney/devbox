@@ -173,7 +173,11 @@ func (d *Daemon) runMount(ctx context.Context, m config.Mount) {
 
 	// Local filesystem changes -> sync. If the watcher can't start (e.g. inotify
 	// limit), we don't bail: the periodic rescan below keeps the mount syncing.
-	if w, err := watch.New(m.Local, 300*time.Millisecond); err != nil {
+	watchExcludes := m.Exclude
+	if d.ignoreDefaults {
+		watchExcludes = append(append([]string{}, m.Exclude...), ignore.Defaults...)
+	}
+	if w, err := watch.NewWithIgnore(m.Local, 300*time.Millisecond, watchExcludes); err != nil {
 		d.logf("watch %s: %v — falling back to %s rescans (run: devbox doctor)", m.Local, err, d.rescanInterval)
 	} else {
 		defer w.Close()
