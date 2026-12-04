@@ -16,10 +16,11 @@ const renderer=arg('--renderer','webgpu'),reduced=args.includes('--reduced');
  const p=await context.newPage(),errors=[];p.on('pageerror',e=>errors.push(e.message));
  const u=new URL(url);u.searchParams.set('renderer',renderer);await p.goto(u.href,{waitUntil:'load'});
  await p.waitForFunction(()=>document.documentElement.dataset.renderer&&document.documentElement.dataset.renderer!=='none');
+ await p.waitForFunction(()=>document.querySelector('#atmos.on'));
  await p.waitForTimeout(1800);
- const provenance=await p.evaluate(async()=>{const a=await navigator.gpu?.requestAdapter();return {url:location.href,backend:document.documentElement.dataset.renderer,ambient:document.documentElement.dataset.ambient||null,adapter:a?{info:a.info||null}:null,reduced:matchMedia('(prefers-reduced-motion: reduce)').matches,width:innerWidth,height:innerHeight,scrollWidth:document.documentElement.scrollWidth,canvases:[...document.querySelectorAll('canvas')].map(c=>{const r=c.getBoundingClientRect();return {id:c.id,width:c.width,height:c.height,rect:{x:r.x,y:r.y,width:r.width,height:r.height}}})}});
+ const provenance=await p.evaluate(async()=>{const a=await navigator.gpu?.requestAdapter();return {url:location.href,backend:document.documentElement.dataset.renderer,ambient:document.documentElement.dataset.atmos||null,atmosInfo:window.__dbxAtmos||null,adapter:a?{info:a.info||null}:null,reduced:matchMedia('(prefers-reduced-motion: reduce)').matches,width:innerWidth,height:innerHeight,scrollWidth:document.documentElement.scrollWidth,canvases:[...document.querySelectorAll('canvas')].map(c=>{const r=c.getBoundingClientRect();return {id:c.id,width:c.width,height:c.height,rect:{x:r.x,y:r.y,width:r.width,height:r.height}}})}});
  if(provenance.backend!==renderer)throw new Error('Requested '+renderer+' but got '+provenance.backend);
- if(renderer==='webgpu'&&!provenance.adapter)throw new Error('WebGPU adapter absent');
+ if(renderer==='webgpu'&&(!provenance.adapter||provenance.ambient!=='webgpu'))throw new Error('WebGPU adapter/atmosphere absent');
  if(provenance.scrollWidth>width)throw new Error('Horizontal overflow');
  const frames=[],start=Date.now();
  for(let i=0;i<80;i++){
@@ -33,7 +34,9 @@ const renderer=arg('--renderer','webgpu'),reduced=args.includes('--reduced');
   frames.push({index:i,seconds:(Date.now()-start)/1000,phase});
   await p.waitForTimeout(90);
  }
- fs.writeFileSync(path.join(out,'manifest.json'),JSON.stringify({provenance,errors,frames},null,2));
+ const finalState=await p.evaluate(()=>({atmos:window.__dbxAtmos,hero:window.__dbxStats}));
+ fs.writeFileSync(path.join(out,'manifest.json'),JSON.stringify({provenance,finalState,errors,frames},null,2));
+ if(renderer==='webgpu'&&finalState.atmos.gpuFrames<1)throw new Error('No completed WebGPU atmosphere submissions');
  if(errors.length)throw new Error(errors.join('\n'));
  console.log(JSON.stringify({out,provenance,frameCount:frames.length,duration:frames.at(-1).seconds,errors}));
  await context.close();
