@@ -1,0 +1,19 @@
+16:19:06 hub ok v2.5.1
+16:19:15 box a pasted the line in 0.4s; 1 joined line(s); version devbox v2.5.1
+16:19:23 box b pasted the line in 0.4s; 1 joined line(s); version devbox v2.5.1
+16:19:26 both boxes on the dashboard: ed9185c49d119fcc 18ecc6394dded248
+16:19:26 New share: {"name":"e2e161906","ok":true}
+16:19:26 Give to box B: {"adopted":0,"ok":true}
+16:19:27 box B has src/app.py after 0.9s: print("hello from the cloud demo")
+16:19:27 build/ ignored on B: yes-good
+16:19:28 edit on B reached A after 1.1s: 1
+e2e161906 [('e2e161906-a', 'rw', 'syncing'), ('e2e161906-b', 'rw', 'syncing')]
+e2e161906-a syncing  /root/projects/myapp
+e2e161906-b syncing  /root/devbox/e2e161906
+16:19:29 remove B: {"message":"Assignment removed. Every file stays on the box and hub.","ok":true}
+16:19:29 B files retained after removal: verified
+16:19:29 delete share: {"message":"Deleted e2e161906. 1 box(es) stopped syncing it and kept every file.","ok":true,"removed_from":1}
+16:19:29 Both source and recipient files retained after share deletion: verified
+16:19:29 delete box ed9185c49d119fcc: {"ok":true}
+16:19:29 delete box 18ecc6394dded248: {"ok":true}
+16:19:30 Cloud E2E passed; test share removed and both test boxes revoked. Next: keep this build (default), inspect evidence, or exit.

@@ -1,0 +1,104 @@
+[
+  {
+    "width": 320,
+    "overflow": false,
+    "overlap": false,
+    "labels": [
+      {
+        "client": 132,
+        "scroll": 132
+      },
+      {
+        "client": 132,
+        "scroll": 132
+      }
+    ],
+    "starHref": "https://github.com/shoemoney/devbox",
+    "starHeight": 45
+  },
+  {
+    "width": 390,
+    "overflow": false,
+    "overlap": false,
+    "labels": [
+      {
+        "client": 163,
+        "scroll": 163
+      },
+      {
+        "client": 163,
+        "scroll": 163
+      }
+    ],
+    "starHref": "https://github.com/shoemoney/devbox",
+    "starHeight": 45
+  },
+  {
+    "width": 430,
+    "overflow": false,
+    "overlap": false,
+    "labels": [
+      {
+        "client": 183,
+        "scroll": 183
+      },
+      {
+        "client": 183,
+        "scroll": 183
+      }
+    ],
+    "starHref": "https://github.com/shoemoney/devbox",
+    "starHeight": 45
+  },
+  {
+    "width": 820,
+    "overflow": false,
+    "overlap": false,
+    "labels": [
+      {
+        "client": 378,
+        "scroll": 378
+      },
+      {
+        "client": 378,
+        "scroll": 378
+      }
+    ],
+    "starHref": "https://github.com/shoemoney/devbox",
+    "starHeight": 45
+  },
+  {
+    "width": 1280,
+    "overflow": false,
+    "overlap": false,
+    "labels": [
+      {
+        "client": 365,
+        "scroll": 365
+      },
+      {
+        "client": 365,
+        "scroll": 365
+      }
+    ],
+    "starHref": "https://github.com/shoemoney/devbox",
+    "starHeight": 45
+  },
+  {
+    "width": 1920,
+    "overflow": false,
+    "overlap": false,
+    "labels": [
+      {
+        "client": 566,
+        "scroll": 566
+      },
+      {
+        "client": 566,
+        "scroll": 566
+      }
+    ],
+    "starHref": "https://github.com/shoemoney/devbox",
+    "starHeight": 45
+  }
+]

@@ -1,0 +1,52 @@
+[
+  {
+    "width": 320,
+    "overflow": false,
+    "name": "build-boxRecommended",
+    "nb": {
+      "x": 77,
+      "y": 590.90625,
+      "width": 208,
+      "height": 61.8984375,
+      "top": 590.90625,
+      "right": 285,
+      "bottom": 652.8046875,
+      "left": 77
+    },
+    "status": {
+      "x": 77,
+      "y": 660.8046875,
+      "width": 134.2421875,
+      "height": 35,
+      "top": 660.8046875,
+      "right": 211.2421875,
+      "bottom": 695.8046875,
+      "left": 77
+    }
+  },
+  {
+    "width": 390,
+    "overflow": false,
+    "name": "build-boxRecommended",
+    "nb": {
+      "x": 77,
+      "y": 516.7813110351562,
+      "width": 278,
+      "height": 61.8984375,
+      "top": 516.7813110351562,
+      "right": 355,
+      "bottom": 578.6797485351562,
+      "left": 77
+    },
+    "status": {
+      "x": 77,
+      "y": 586.6797485351562,
+      "width": 134.2421875,
+      "height": 35,
+      "top": 586.6797485351562,
+      "right": 211.2421875,
+      "bottom": 621.6797485351562,
+      "left": 77
+    }
+  }
+]
