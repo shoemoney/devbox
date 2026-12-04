@@ -69,12 +69,14 @@ func (b *broker) publish(ev proto.Event) {
 // client daemon holds one). Wire it via http.Server.RegisterOnShutdown.
 func (s *Server) CloseEventStreams() { s.broker.shutdown() }
 
-func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request, _ string) {
+func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request, deviceID string) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		writeErr(w, http.StatusInternalServerError, "streaming unsupported")
 		return
 	}
+	disconnect := s.dash.Connection(deviceID, r.RemoteAddr)
+	defer disconnect()
 	ch := s.broker.sub(r.URL.Query().Get("share"))
 	defer s.broker.unsub(ch)
 

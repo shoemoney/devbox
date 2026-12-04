@@ -146,6 +146,22 @@ CREATE TABLE invites (
   can_reshare  INTEGER NOT NULL DEFAULT 0
 );
 `,
+	// 4: optional dashboard activity; independent of sync metadata and backups
+	// automatically include it through the existing SQLite backup mechanism.
+	`
+CREATE TABLE dashboard_activity (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ ts INTEGER NOT NULL, device TEXT NOT NULL, share TEXT NOT NULL,
+ type TEXT NOT NULL, payload TEXT NOT NULL
+);
+CREATE INDEX dashboard_activity_device ON dashboard_activity(device,id);
+CREATE INDEX dashboard_activity_share ON dashboard_activity(share,id);
+CREATE TABLE dashboard_known (
+ device TEXT NOT NULL, share TEXT NOT NULL, snapshot TEXT NOT NULL,
+ PRIMARY KEY(device,share)
+);
+CREATE INDEX snapshots_manifest ON snapshots(manifest_hash);
+`,
 }
 
 // Role levels on a share (higher = more authority). A device's effective write

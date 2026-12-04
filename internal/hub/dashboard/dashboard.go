@@ -1,8 +1,53 @@
-// Package dashboard is the hub's OPTIONAL live dashboard: an embedded web UI
-// plus a JSON state snapshot (/api/state) and a Server-Sent-Events flow stream
-// (/api/events) that animates devices pushing/joining in real time. It is read-
-// only and served on its own address (localhost by default) so it never widens
-// the hub's API surface; a nil *Dashboard means "disabled" and is safe to Emit to.
+// Package dashboard serves the optional, token-gated read-only hub dashboard.
+// A nil *Dashboard disables activity instrumentation. Directions are from the
+// device perspective: up = blob PUT to hub, down = blob GET from hub.
+//
+// JSON contract (all timestamps are Unix milliseconds except Rate.ts, which is
+// Unix seconds; existing state device.last_seen/share.updated_at remain seconds):
+//
+// GET /api/state preserves hub, totals, devices, shares, history unchanged and
+// adds live: Rate, rate_history: [Rate] (60 one-second samples), log_errors: int.
+// Rate = {ts,bytes_up,bytes_down,up_bps,down_bps}. Byte totals and rates count
+// actual blob body reads/writes below gzip (excluding HTTP/TLS headers), including
+// partial/failed transfers. Totals and rate windows reset on hub restart.
+//
+// GET /api/clients returns [{id,name,connected,stream_count,remote_address,
+// connected_since,ts,bytes_up,bytes_down,up_bps,down_bps,history:[Rate],
+// last_transfer:Activity|null}]. Connected means one or more live /v1/events
+// streams; remote_address/connected_since describe the oldest remaining stream.
+// Last transfer survives restart through the retained log; online in /api/state
+// keeps its original activity-within-two-minutes meaning.
+//
+// GET /api/log?cursor=ID&limit=50&device=ID&share=NAME&type=TYPE&path=TEXT
+// returns {entries:[Activity],next_cursor:"ID"|""}, descending by monotonic id.
+// Cursor is exclusive; limit is 1..200, default 50. Filters combine with AND;
+// path is a case-insensitive literal substring of retained file paths only.
+// Invalid cursors behave like the first page. Path search cannot match omitted
+// paths when lists are capped or filename recording is disabled.
+//
+// Activity = {id,ts,type,device,share?,direction?,snapshot?,inferred,bytes,
+// file_count,files:[{path,change,size}],representative_path?,stream_count?,
+// remote_address?,connected_since?}. Type = transfer|connect|disconnect;
+// direction = up|down; change = added|modified|deleted. Files cap at 300;
+// file_count always includes all changes. Bytes is logical added/modified file
+// size, not wire traffic; deleted files retain their previous size in files.
+// File privacy off yields files:[], no representative_path, with counts and
+// sizes intact. Transfer up is an accepted head advance against its parent.
+// Transfer down is INFERRED from fetching a known snapshot manifest, compared
+// with that device's last observed pushed/fetched snapshot for the share. It is
+// not proof of complete download or application; repeated fetches are deduped.
+// One hash shared by multiple shares yields a record per matching share. Missing
+// GC'd baseline manifests cause inference to be skipped and log_errors to rise.
+//
+// GET /api/events retains data-only SSE envelopes (JSON type discriminator),
+// including join,push,pull,conflict,gc. New envelopes:
+// {ts,type:"rate",device:"",device_name:"",rate:Rate,rates:{device_id:Rate}};
+// {ts,type:"transfer"|"connect"|"disconnect",device,device_name:"",share?,
+// activity:Activity}. Rate ticks are coalesced once per second. Slow subscribers
+// drop events and should refresh APIs. Durable activity writes use a bounded
+// asynchronous queue; errors/dropped jobs increment log_errors and never fail
+// a sync request. Default retention is seven days / 10,000 rows, pruned every
+// minute and every 100 inserts; the temporary overshoot is at most 99 rows.
 package dashboard
 
 import (
@@ -26,16 +71,19 @@ const onlineWindow = 2 * time.Minute
 // Event is one live activity event streamed to the dashboard UI. It is NOT wire-
 // versioned (UI feed only), so it can change freely without breaking clients.
 type Event struct {
-	TS         int64  `json:"ts"`   // unix millis
-	Type       string `json:"type"` // "join" | "push" | "pull" | "conflict" | "gc"
-	Device     string `json:"device"`
-	DeviceName string `json:"device_name"`
-	Share      string `json:"share,omitempty"`
-	Bytes      int64  `json:"bytes,omitempty"`
-	Chunks     int    `json:"chunks,omitempty"`
-	Pruned     int    `json:"pruned,omitempty"` // gc: snapshots pruned
-	Snapshot   string `json:"snapshot,omitempty"`
-	NewHead    bool   `json:"new_head,omitempty"`
+	Rate       *Rate           `json:"rate,omitempty"`
+	Rates      map[string]Rate `json:"rates,omitempty"`
+	Activity   *Activity       `json:"activity,omitempty"`
+	TS         int64           `json:"ts"`   // unix millis
+	Type       string          `json:"type"` // "join" | "push" | "pull" | "conflict" | "gc"
+	Device     string          `json:"device"`
+	DeviceName string          `json:"device_name"`
+	Share      string          `json:"share,omitempty"`
+	Bytes      int64           `json:"bytes,omitempty"`
+	Chunks     int             `json:"chunks,omitempty"`
+	Pruned     int             `json:"pruned,omitempty"` // gc: snapshots pruned
+	Snapshot   string          `json:"snapshot,omitempty"`
+	NewHead    bool            `json:"new_head,omitempty"`
 }
 
 // histWindow is how many one-minute activity buckets the dashboard retains so the
@@ -55,6 +103,7 @@ type histBucket struct {
 
 // Dashboard holds the live state broker and the read handles into the metadata DB.
 type Dashboard struct {
+	live    *liveState
 	db      *meta.DB
 	version string
 	started time.Time
@@ -68,7 +117,9 @@ type Dashboard struct {
 
 // New builds a dashboard over the hub's metadata DB.
 func New(db *meta.DB, version string) *Dashboard {
-	return &Dashboard{db: db, version: version, started: time.Now(), broker: newBroker(), lastSeen: map[string]int64{}}
+	d := &Dashboard{db: db, version: version, started: time.Now(), broker: newBroker(), lastSeen: map[string]int64{}}
+	d.initLive()
+	return d
 }
 
 // SetToken requires callers to present the token (so a non-loopback dashboard
@@ -148,6 +199,8 @@ func (d *Dashboard) Handler() http.Handler {
 		w.Write(indexHTML)
 	})
 	mux.HandleFunc("GET /api/state", d.handleState)
+	mux.HandleFunc("GET /api/clients", d.handleClients)
+	mux.HandleFunc("GET /api/log", d.handleLog)
 	mux.HandleFunc("GET /api/events", d.handleEvents)
 	return d.withAuth(mux)
 }
@@ -193,11 +246,14 @@ func tokenEqual(a, b string) bool {
 }
 
 type stateResp struct {
-	Hub     hubInfo      `json:"hub"`
-	Totals  totalsInfo   `json:"totals"`
-	Devices []deviceJSON `json:"devices"`
-	Shares  []shareJSON  `json:"shares"`
-	History []histBucket `json:"history"` // rolling per-minute activity for the sparkline
+	Live        Rate         `json:"live"`
+	RateHistory []Rate       `json:"rate_history"`
+	LogErrors   int64        `json:"log_errors"`
+	Hub         hubInfo      `json:"hub"`
+	Totals      totalsInfo   `json:"totals"`
+	Devices     []deviceJSON `json:"devices"`
+	Shares      []shareJSON  `json:"shares"`
+	History     []histBucket `json:"history"` // rolling per-minute activity for the sparkline
 }
 type hubInfo struct {
 	Version string `json:"version"`
@@ -256,7 +312,14 @@ func (d *Dashboard) handleState(w http.ResponseWriter, _ *http.Request) {
 	}
 	bytes, _ := d.db.SumChunkBytes()
 	count := func(t string) int64 { n, _ := d.db.Count(t); return n }
+	d.live.mu.Lock()
+	live := d.live.total.rate
+	live.BytesUp = d.live.total.up.Load()
+	live.BytesDown = d.live.total.down.Load()
+	history := append([]Rate{}, d.live.total.history...)
+	d.live.mu.Unlock()
 	resp := stateResp{
+		Live: live, RateHistory: history, LogErrors: d.live.errors.Load(),
 		Hub:     hubInfo{Version: d.version, UptimeS: int64(time.Since(d.started).Seconds())},
 		Totals:  totalsInfo{count("devices"), online, count("shares"), count("snapshots"), count("chunks"), bytes},
 		Devices: devices, Shares: shares, History: d.history(),

@@ -86,6 +86,9 @@ func openDB(data string) (*meta.DB, error) {
 func serveCmd() *cobra.Command {
 	var data, listen, dashAddr, dashToken, metricsToken string
 	var dash, accessLog bool
+	var dashRetention time.Duration
+	var dashRows int
+	var dashFiles bool
 	var gcEvery time.Duration
 	var gcKeep int
 	var tailnet tailnetOptions
@@ -95,6 +98,9 @@ func serveCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
+			if dashRetention <= 0 || dashRows < 1 {
+				return fmt.Errorf("dashboard retention and row limit must be positive")
+			}
 			// Validate before opening the database or starting background work.
 			if tailnet.Enabled {
 				if _, err := tailnetPort(listen); err != nil {
@@ -125,6 +131,8 @@ func serveCmd() *cobra.Command {
 			var ds *http.Server // hoisted so graceful shutdown can reach it
 			if dash {
 				d = dashboard.New(db, version)
+				d.Configure(dashRetention, dashRows, dashFiles)
+				defer d.Close()
 				if dashToken != "" {
 					d.SetToken(dashToken)
 				}
@@ -229,6 +237,9 @@ func serveCmd() *cobra.Command {
 	cmd.Flags().StringVar(&tailnet.Hostname, "tailscale-hostname", "devbox-hub", "embedded Tailscale node name")
 	cmd.Flags().StringVar(&tailnet.StateDir, "tailscale-state-dir", "", "Tailscale identity directory (default: <data>/tailscale)")
 	cmd.Flags().DurationVar(&tailnet.StartupTimeout, "tailscale-start-timeout", 2*time.Minute, "maximum time to join the tailnet, including first-run authentication")
+	cmd.Flags().DurationVar(&dashRetention, "dashboard-log-retention", 7*24*time.Hour, "dashboard activity retention age")
+	cmd.Flags().IntVar(&dashRows, "dashboard-log-max-rows", 10000, "maximum retained dashboard activity rows")
+	cmd.Flags().BoolVar(&dashFiles, "dashboard-record-files", true, "record file names in dashboard activity")
 	cmd.Flags().BoolVar(&dash, "dashboard", false, "serve the live web dashboard")
 	cmd.Flags().StringVar(&dashAddr, "dashboard-addr", "127.0.0.1:8099", "dashboard listen address (loopback by default — unauthenticated)")
 	cmd.Flags().StringVar(&dashToken, "dashboard-token", "", "require this token to view the dashboard (recommended for non-loopback binds)")

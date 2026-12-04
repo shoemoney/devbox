@@ -1,0 +1,442 @@
+package dashboard
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"strconv"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/shoemoney/devbox/internal/hub/meta"
+	"github.com/shoemoney/devbox/internal/manifest"
+)
+
+const FileLimit = 300
+
+// File describes a changed file; deletion size is its previous size.
+type File struct {
+	Path   string `json:"path"`
+	Change string `json:"change"`
+	Size   int64  `json:"size"`
+}
+type Activity struct {
+	ID                 int64  `json:"id"`
+	TS                 int64  `json:"ts"`
+	Type               string `json:"type"`
+	Device             string `json:"device"`
+	Share              string `json:"share,omitempty"`
+	Direction          string `json:"direction,omitempty"`
+	Snapshot           string `json:"snapshot,omitempty"`
+	Inferred           bool   `json:"inferred"`
+	Bytes              int64  `json:"bytes"`
+	FileCount          int    `json:"file_count"`
+	Files              []File `json:"files"`
+	RepresentativePath string `json:"representative_path,omitempty"`
+	StreamCount        int    `json:"stream_count,omitempty"`
+	RemoteAddress      string `json:"remote_address,omitempty"`
+	ConnectedSince     int64  `json:"connected_since,omitempty"`
+}
+type Rate struct {
+	TS        int64 `json:"ts"`
+	BytesUp   int64 `json:"bytes_up"`
+	BytesDown int64 `json:"bytes_down"`
+	UpBPS     int64 `json:"up_bps"`
+	DownBPS   int64 `json:"down_bps"`
+}
+type counters struct {
+	up, down         atomic.Int64
+	prevUp, prevDown int64
+	rate             Rate
+	history          []Rate
+	streams          map[uint64]stream
+	last             *Activity
+}
+type stream struct {
+	remote string
+	since  int64
+}
+type liveState struct {
+	devices   sync.Map
+	mu        sync.Mutex
+	total     counters
+	jobs      chan func()
+	stop      chan struct{}
+	done      chan struct{}
+	once      sync.Once
+	errors    atomic.Int64
+	sequence  atomic.Uint64
+	retention time.Duration
+	maxRows   int
+	filenames bool
+}
+
+func (d *Dashboard) initLive() {
+	d.live = &liveState{jobs: make(chan func(), 1024), stop: make(chan struct{}), done: make(chan struct{}), retention: 7 * 24 * time.Hour, maxRows: 10000, filenames: true}
+	go d.runLive()
+}
+
+// Configure must be called before serving requests.
+func (d *Dashboard) Configure(retention time.Duration, maxRows int, filenames bool) {
+	d.live.mu.Lock()
+	defer d.live.mu.Unlock()
+	d.live.retention = retention
+	d.live.maxRows = maxRows
+	d.live.filenames = filenames
+}
+func (d *Dashboard) Close() {
+	if d == nil {
+		return
+	}
+	d.live.once.Do(func() { close(d.live.stop) })
+	<-d.live.done
+}
+func (d *Dashboard) counter(id string) *counters {
+	if v, ok := d.live.devices.Load(id); ok {
+		return v.(*counters)
+	}
+	v, _ := d.live.devices.LoadOrStore(id, &counters{})
+	return v.(*counters)
+}
+func (d *Dashboard) enqueue(f func()) {
+	select {
+	case d.live.jobs <- f:
+	default:
+		d.live.errors.Add(1)
+	}
+}
+func (d *Dashboard) runLive() {
+	defer close(d.live.done)
+	tick := time.NewTicker(time.Second)
+	defer tick.Stop()
+	prune := time.NewTicker(time.Minute)
+	defer prune.Stop()
+	for {
+		select {
+		case f := <-d.live.jobs:
+			f()
+		case <-tick.C:
+			d.tick()
+		case <-prune.C:
+			d.prune()
+		case <-d.live.stop:
+			for {
+				select {
+				case f := <-d.live.jobs:
+					f()
+				default:
+					return
+				}
+			}
+		}
+	}
+}
+func (d *Dashboard) prune() {
+	d.live.mu.Lock()
+	age, max := d.live.retention, d.live.maxRows
+	d.live.mu.Unlock()
+	if e := d.db.PruneActivity(time.Now().Add(-age).UnixMilli(), max); e != nil {
+		d.live.errors.Add(1)
+	}
+}
+func updateRate(c *counters, ts int64) {
+	u, v := c.up.Load(), c.down.Load()
+	c.rate = Rate{ts, u, v, u - c.prevUp, v - c.prevDown}
+	c.prevUp, c.prevDown = u, v
+	c.history = append(c.history, c.rate)
+	if len(c.history) > 60 {
+		c.history = c.history[len(c.history)-60:]
+	}
+}
+func (d *Dashboard) tick() {
+	d.live.mu.Lock()
+	ts := time.Now().Unix()
+	updateRate(&d.live.total, ts)
+	rates := map[string]Rate{}
+	d.live.devices.Range(func(k, v any) bool { c := v.(*counters); updateRate(c, ts); rates[k.(string)] = c.rate; return true })
+	r := d.live.total.rate
+	d.live.mu.Unlock()
+	// Includes the final zero tick so a stopped transfer never leaves a stale rate.
+	d.broker.publish(Event{TS: ts * 1000, Type: "rate", Rate: &r, Rates: rates})
+}
+func (d *Dashboard) addBytes(id string, n int, up bool) {
+	if n <= 0 {
+		return
+	}
+	c := d.counter(id)
+	if up {
+		c.up.Add(int64(n))
+		d.live.total.up.Add(int64(n))
+	} else {
+		c.down.Add(int64(n))
+		d.live.total.down.Add(int64(n))
+	}
+}
+
+type wireReader struct {
+	io.Reader
+	d  *Dashboard
+	id string
+}
+
+func (r wireReader) Read(b []byte) (int, error) {
+	n, e := r.Reader.Read(b)
+	r.d.addBytes(r.id, n, true)
+	return n, e
+}
+
+type wireWriter struct {
+	io.Writer
+	d  *Dashboard
+	id string
+}
+
+func (w wireWriter) Write(b []byte) (int, error) {
+	n, e := w.Writer.Write(b)
+	w.d.addBytes(w.id, n, false)
+	return n, e
+}
+func (d *Dashboard) Reader(id string, r io.Reader) io.Reader { return wireReader{r, d, id} }
+func (d *Dashboard) Writer(id string, w io.Writer) io.Writer { return wireWriter{w, d, id} }
+func (d *Dashboard) Connection(id, remote string) func() {
+	if d == nil {
+		return func() {}
+	}
+	key := d.live.sequence.Add(1)
+	now := time.Now().UnixMilli()
+	c := d.counter(id)
+	d.live.mu.Lock()
+	if c.streams == nil {
+		c.streams = map[uint64]stream{}
+	}
+	c.streams[key] = stream{remote, now}
+	n := len(c.streams)
+	d.live.mu.Unlock()
+	d.activity(Activity{TS: now, Type: "connect", Device: id, StreamCount: n, RemoteAddress: remote, ConnectedSince: now})
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			d.live.mu.Lock()
+			delete(c.streams, key)
+			n := len(c.streams)
+			d.live.mu.Unlock()
+			d.activity(Activity{Type: "disconnect", Device: id, StreamCount: n, RemoteAddress: remote})
+		})
+	}
+}
+func (d *Dashboard) activity(a Activity) {
+	if a.TS == 0 {
+		a.TS = time.Now().UnixMilli()
+	}
+	if a.Files == nil {
+		a.Files = []File{}
+	}
+	d.enqueue(func() { d.storeActivity(a) })
+}
+func (d *Dashboard) storeActivity(a Activity) {
+	b, e := json.Marshal(a)
+	if e != nil {
+		d.live.errors.Add(1)
+		return
+	}
+	id, e := d.db.AddActivity(meta.Activity{TS: a.TS, Device: a.Device, Share: a.Share, Type: a.Type, Payload: b})
+	if e != nil {
+		d.live.errors.Add(1)
+	}
+	a.ID = id
+	if a.Type == "transfer" {
+		d.live.mu.Lock()
+		d.counter(a.Device).last = &a
+		d.live.mu.Unlock()
+	}
+	d.broker.publish(Event{TS: a.TS, Type: a.Type, Device: a.Device, Share: a.Share, Activity: &a})
+	// Bound rows even during sustained activity, without touching the request path.
+	if id%100 == 0 {
+		d.prune()
+	}
+}
+
+// Transfer derives file changes asynchronously. get must remain safe after the request returns.
+func (d *Dashboard) Transfer(device, share, snapshot, parent string, inferred bool, get func(string) ([]byte, error)) {
+	if d == nil {
+		return
+	}
+	ts := time.Now().UnixMilli()
+	d.enqueue(func() { d.transfer(device, share, snapshot, parent, inferred, ts, get) })
+}
+func (d *Dashboard) transfer(device, share, snapshot, parent string, inferred bool, ts int64, get func(string) ([]byte, error)) {
+	if inferred {
+		parent = d.db.KnownSnapshot(device, share)
+		if parent == snapshot {
+			return
+		}
+	}
+	read := func(id string) (manifest.Manifest, error) {
+		if id == "" {
+			return manifest.Manifest{}, nil
+		}
+		b, e := get(id)
+		if e != nil {
+			return manifest.Manifest{}, e
+		}
+		return manifest.Unmarshal(b)
+	}
+	cur, e := read(snapshot)
+	if e != nil {
+		d.live.errors.Add(1)
+		return
+	}
+	old, e := read(parent)
+	if e != nil {
+		d.live.errors.Add(1)
+		return
+	}
+	d.live.mu.Lock()
+	names := d.live.filenames
+	d.live.mu.Unlock()
+	a := DiffActivity(old, cur, names)
+	a.TS = ts
+	a.Type = "transfer"
+	a.Device = device
+	a.Share = share
+	a.Snapshot = snapshot
+	a.Inferred = inferred
+	a.Direction = "up"
+	if inferred {
+		a.Direction = "down"
+	}
+	if e = d.db.SetKnownSnapshot(device, share, snapshot); e != nil {
+		d.live.errors.Add(1)
+	}
+	d.storeActivity(a)
+}
+
+// DiffActivity caps names while retaining full logical counts and sizes.
+func DiffActivity(old, cur manifest.Manifest, names bool) Activity {
+	ch := manifest.Diff(old, cur)
+	a := Activity{Files: []File{}, FileCount: len(ch.Added) + len(ch.Modified) + len(ch.Deleted)}
+	om, cm := map[string]int64{}, map[string]int64{}
+	for _, e := range old.Entries {
+		om[e.Path] = e.Size
+	}
+	for _, e := range cur.Entries {
+		cm[e.Path] = e.Size
+	}
+	for _, group := range []struct {
+		kind  string
+		paths []string
+		sizes map[string]int64
+	}{{"added", ch.Added, cm}, {"modified", ch.Modified, cm}, {"deleted", ch.Deleted, om}} {
+		for _, p := range group.paths {
+			size := group.sizes[p]
+			if group.kind != "deleted" {
+				a.Bytes += size
+			}
+			if names && len(a.Files) < FileLimit {
+				a.Files = append(a.Files, File{p, group.kind, size})
+			}
+		}
+	}
+	if len(a.Files) > 0 {
+		a.RepresentativePath = a.Files[0].Path
+	}
+	return a
+}
+
+// FetchedManifest checks known snapshot hashes off the download request path.
+func (d *Dashboard) FetchedManifest(device, hash string, get func(string) ([]byte, error)) {
+	if d == nil {
+		return
+	}
+	ts := time.Now().UnixMilli()
+	d.enqueue(func() {
+		refs, e := d.db.ManifestSnapshots(hash)
+		if e != nil {
+			d.live.errors.Add(1)
+			return
+		}
+		for _, r := range refs {
+			d.transfer(device, r.Share, r.ID, "", true, ts, get)
+		}
+	})
+}
+
+type Client struct {
+	ID             string `json:"id"`
+	Name           string `json:"name"`
+	Connected      bool   `json:"connected"`
+	StreamCount    int    `json:"stream_count"`
+	RemoteAddress  string `json:"remote_address"`
+	ConnectedSince int64  `json:"connected_since"`
+	Rate
+	History      []Rate    `json:"history"`
+	LastTransfer *Activity `json:"last_transfer"`
+}
+
+func (d *Dashboard) handleClients(w http.ResponseWriter, r *http.Request) {
+	devs, e := d.db.Devices()
+	if e != nil {
+		http.Error(w, e.Error(), 500)
+		return
+	}
+	out := []Client{}
+	for _, dv := range devs {
+		c := d.counter(dv.ID)
+		d.live.mu.Lock()
+		x := Client{ID: dv.ID, Name: dv.Name, Rate: c.rate, History: append([]Rate{}, c.history...), LastTransfer: c.last}
+		x.BytesUp = c.up.Load()
+		x.BytesDown = c.down.Load()
+		x.StreamCount = len(c.streams)
+		x.Connected = x.StreamCount > 0
+		for _, s := range c.streams {
+			if x.ConnectedSince == 0 || s.since < x.ConnectedSince {
+				x.ConnectedSince = s.since
+				x.RemoteAddress = s.remote
+			}
+		}
+		d.live.mu.Unlock()
+		if x.LastTransfer == nil {
+			rows, _ := d.db.ActivityLog(meta.ActivityFilter{Device: dv.ID, Type: "transfer", Limit: 1})
+			if len(rows) > 0 {
+				var a Activity
+				_ = json.Unmarshal(rows[0].Payload, &a)
+				a.ID = rows[0].ID
+				x.LastTransfer = &a
+			}
+		}
+		out = append(out, x)
+	}
+	writeLiveJSON(w, out)
+}
+func (d *Dashboard) handleLog(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	before, _ := strconv.ParseInt(q.Get("cursor"), 10, 64)
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	if limit < 1 || limit > 200 {
+		limit = 50
+	}
+	rows, e := d.db.ActivityLog(meta.ActivityFilter{Before: before, Limit: limit + 1, Device: q.Get("device"), Share: q.Get("share"), Type: q.Get("type"), Path: q.Get("path")})
+	if e != nil {
+		http.Error(w, e.Error(), 500)
+		return
+	}
+	next := ""
+	if len(rows) > limit {
+		rows = rows[:limit]
+		next = strconv.FormatInt(rows[len(rows)-1].ID, 10)
+	}
+	entries := []Activity{}
+	for _, row := range rows {
+		var a Activity
+		if json.Unmarshal(row.Payload, &a) == nil {
+			a.ID = row.ID
+			entries = append(entries, a)
+		}
+	}
+	writeLiveJSON(w, map[string]any{"entries": entries, "next_cursor": next})
+}
+func writeLiveJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(v)
+}

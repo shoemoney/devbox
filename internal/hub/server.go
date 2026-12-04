@@ -409,7 +409,7 @@ func (s *Server) handleHave(w http.ResponseWriter, r *http.Request, _ string) {
 }
 
 // handleGetBlob serves a blob's bytes for download (pull fetches manifests + chunks).
-func (s *Server) handleGetBlob(w http.ResponseWriter, r *http.Request, _ string) {
+func (s *Server) handleGetBlob(w http.ResponseWriter, r *http.Request, deviceID string) {
 	hash := r.PathValue("hash")
 	if !validHash(hash) {
 		// ServeMux URL-decodes %2f/%2e in the {hash} wildcard, so an unvalidated
@@ -428,6 +428,10 @@ func (s *Server) handleGetBlob(w http.ResponseWriter, r *http.Request, _ string)
 		return
 	}
 	s.bytesOut.Add(int64(len(b)))
+	var dst io.Writer = w
+	if s.dash != nil {
+		dst = s.dash.Writer(deviceID, dst)
+	}
 	w.Header().Set("Content-Type", "application/octet-stream")
 	// Gzip the response when the client negotiated it (settings.transfer.compress on
 	// the device → WAN). The blob is already in memory, so this just streams it
@@ -436,18 +440,27 @@ func (s *Server) handleGetBlob(w http.ResponseWriter, r *http.Request, _ string)
 	// noise next to the WAN round-trip it's trying to save.
 	if strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
 		w.Header().Set("Content-Encoding", "gzip")
-		gz := gzip.NewWriter(w)
-		defer gz.Close()
-		gz.Write(b)
+		gz := gzip.NewWriter(dst)
+		_, writeErr := gz.Write(b)
+		closeErr := gz.Close()
+		if writeErr == nil && closeErr == nil {
+			s.dash.FetchedManifest(deviceID, hash, s.store.Get)
+		}
 		return
 	}
-	w.Write(b)
+	n, writeErr := dst.Write(b)
+	if writeErr == nil && n == len(b) {
+		s.dash.FetchedManifest(deviceID, hash, s.store.Get)
+	}
 }
 
-func (s *Server) handleBlob(w http.ResponseWriter, r *http.Request, _ string) {
+func (s *Server) handleBlob(w http.ResponseWriter, r *http.Request, deviceID string) {
 	hash := r.PathValue("hash")
 	// MaxBytesReader caps the COMPRESSED stream (wire DoS bound).
 	var src io.Reader = http.MaxBytesReader(w, r.Body, maxBlobBytes)
+	if s.dash != nil {
+		src = s.dash.Reader(deviceID, src)
+	}
 	if r.Header.Get("Content-Encoding") == "gzip" {
 		gz, err := gzip.NewReader(src)
 		if err != nil {
@@ -597,6 +610,7 @@ func (s *Server) handlePush(w http.ResponseWriter, r *http.Request, deviceID str
 	// the same state -> broadcast -> pull -> ... forever.
 	advanced := accepted.Advanced
 	if advanced {
+		s.dash.Transfer(deviceID, req.Share, snapshotID, req.Parent, false, s.store.Get)
 		s.broker.publish(proto.Event{Share: req.Share, Snapshot: snapshotID})
 	}
 	var bytes int64
