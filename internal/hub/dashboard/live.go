@@ -81,9 +81,12 @@ type liveState struct {
 func (d *Dashboard) initLive() {
 	d.live = &liveState{jobs: make(chan func(), 1024), stop: make(chan struct{}), done: make(chan struct{}), retention: 7 * 24 * time.Hour, maxRows: 10000, filenames: true}
 	d.live.manifests = make(map[string]struct{})
-	hashes, err := d.db.RecentManifestHashes(manifestCacheLimit)
-	if err != nil {
-		d.live.errors.Add(1)
+	var hashes []string
+	if d.db != nil {
+		var err error
+		if hashes, err = d.db.RecentManifestHashes(manifestCacheLimit); err != nil {
+			d.live.errors.Add(1)
+		}
 	}
 	for i := len(hashes) - 1; i >= 0; i-- {
 		d.RememberManifest(hashes[i])
