@@ -1,0 +1,1731 @@
+{
+  "provenance": {
+    "url": "http://localhost:19899/?demo=1&renderer=webgpu#/",
+    "backend": "webgpu",
+    "ambient": "webgpu",
+    "atmosInfo": {
+      "tier": "webgpu",
+      "frames": 134,
+      "gpuFrames": 12,
+      "running": true,
+      "hidden": false,
+      "reduced": false,
+      "w": 1440,
+      "h": 1000,
+      "scale": 1,
+      "t": 9.69809999998811,
+      "fpsCap": 60,
+      "notes": [],
+      "gpu": "",
+      "config": {
+        "intensity": 1,
+        "speed": 1,
+        "density": 1,
+        "resolution": 1,
+        "parallax": 1,
+        "boxes": 7,
+        "fps": {
+          "webgpu": 60,
+          "webgl2": 40,
+          "canvas": 24
+        },
+        "dprCap": 1.5,
+        "maxPixels": 2600000
+      }
+    },
+    "adapter": {
+      "info": {
+        "vendor": "apple",
+        "architecture": "metal-3",
+        "device": "",
+        "description": ""
+      }
+    },
+    "reduced": false,
+    "width": 1440,
+    "height": 1000,
+    "scrollWidth": 1440,
+    "canvases": [
+      {
+        "id": "atmos",
+        "width": 1440,
+        "height": 1000,
+        "rect": {
+          "x": 0,
+          "y": 0,
+          "width": 1440,
+          "height": 1000
+        }
+      },
+      {
+        "id": "gl",
+        "width": 868,
+        "height": 870,
+        "rect": {
+          "x": 23,
+          "y": 90,
+          "width": 865.625,
+          "height": 868
+        }
+      },
+      {
+        "id": "lbl",
+        "width": 868,
+        "height": 870,
+        "rect": {
+          "x": 23,
+          "y": 90,
+          "width": 865.625,
+          "height": 868
+        }
+      },
+      {
+        "id": "rchart",
+        "width": 866,
+        "height": 92,
+        "rect": {
+          "x": 23,
+          "y": 866,
+          "width": 865.625,
+          "height": 92
+        }
+      }
+    ]
+  },
+  "preferenceTransitions": {
+    "reducedBefore": {
+      "tier": "webgpu",
+      "frames": 111,
+      "gpuFrames": 10,
+      "running": false,
+      "hidden": false,
+      "reduced": true,
+      "w": 1440,
+      "h": 1000,
+      "scale": 1,
+      "t": 9.316600000000024,
+      "fpsCap": 60,
+      "notes": [],
+      "gpu": "",
+      "config": {
+        "intensity": 1,
+        "speed": 1,
+        "density": 1,
+        "resolution": 1,
+        "parallax": 1,
+        "boxes": 7,
+        "fps": {
+          "webgpu": 60,
+          "webgl2": 40,
+          "canvas": 24
+        },
+        "dprCap": 1.5,
+        "maxPixels": 2600000
+      }
+    },
+    "reducedAfter": {
+      "tier": "webgpu",
+      "frames": 111,
+      "gpuFrames": 10,
+      "running": false,
+      "hidden": false,
+      "reduced": true,
+      "w": 1440,
+      "h": 1000,
+      "scale": 1,
+      "t": 9.316600000000024,
+      "fpsCap": 60,
+      "notes": [],
+      "gpu": "",
+      "config": {
+        "intensity": 1,
+        "speed": 1,
+        "density": 1,
+        "resolution": 1,
+        "parallax": 1,
+        "boxes": 7,
+        "fps": {
+          "webgpu": 60,
+          "webgl2": 40,
+          "canvas": 24
+        },
+        "dprCap": 1.5,
+        "maxPixels": 2600000
+      }
+    },
+    "resumed": {
+      "tier": "webgpu",
+      "frames": 134,
+      "gpuFrames": 12,
+      "running": true,
+      "hidden": false,
+      "reduced": false,
+      "w": 1440,
+      "h": 1000,
+      "scale": 1,
+      "t": 9.69809999998811,
+      "fpsCap": 60,
+      "notes": [],
+      "gpu": "",
+      "config": {
+        "intensity": 1,
+        "speed": 1,
+        "density": 1,
+        "resolution": 1,
+        "parallax": 1,
+        "boxes": 7,
+        "fps": {
+          "webgpu": 60,
+          "webgl2": 40,
+          "canvas": 24
+        },
+        "dprCap": 1.5,
+        "maxPixels": 2600000
+      }
+    }
+  },
+  "finalState": {
+    "atmos": {
+      "tier": "webgpu",
+      "frames": 842,
+      "gpuFrames": 71,
+      "running": true,
+      "hidden": false,
+      "reduced": false,
+      "w": 1440,
+      "h": 1000,
+      "scale": 1,
+      "t": 21.49769999998811,
+      "fpsCap": 60,
+      "notes": [],
+      "gpu": "",
+      "config": {
+        "intensity": 1,
+        "speed": 1,
+        "density": 1,
+        "resolution": 1,
+        "parallax": 1,
+        "boxes": 7,
+        "fps": {
+          "webgpu": 60,
+          "webgl2": 40,
+          "canvas": 24
+        },
+        "dprCap": 1.5,
+        "maxPixels": 2600000
+      }
+    },
+    "hero": {
+      "frames": 843,
+      "tier": "webgpu",
+      "hidden": false,
+      "reduced": false,
+      "particles": 923,
+      "running": true,
+      "interval": 16
+    }
+  },
+  "errors": [],
+  "frames": [
+    {
+      "index": 0,
+      "seconds": 0.055,
+      "phase": "stationary",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417227.213694,
+        "monotonicTimestamp": 141216.798941
+      }
+    },
+    {
+      "index": 1,
+      "seconds": 0.17,
+      "phase": "stationary",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417227.330356,
+        "monotonicTimestamp": 141216.915603
+      }
+    },
+    {
+      "index": 2,
+      "seconds": 0.294,
+      "phase": "stationary",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417227.463684,
+        "monotonicTimestamp": 141217.048931
+      }
+    },
+    {
+      "index": 3,
+      "seconds": 0.412,
+      "phase": "stationary",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417227.580346,
+        "monotonicTimestamp": 141217.165593
+      }
+    },
+    {
+      "index": 4,
+      "seconds": 0.527,
+      "phase": "stationary",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417227.697008,
+        "monotonicTimestamp": 141217.282255
+      }
+    },
+    {
+      "index": 5,
+      "seconds": 0.644,
+      "phase": "stationary",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417227.81367,
+        "monotonicTimestamp": 141217.398917
+      }
+    },
+    {
+      "index": 6,
+      "seconds": 0.762,
+      "phase": "stationary",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417227.930332,
+        "monotonicTimestamp": 141217.515579
+      }
+    },
+    {
+      "index": 7,
+      "seconds": 0.887,
+      "phase": "stationary",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417228.046993,
+        "monotonicTimestamp": 141217.632241
+      }
+    },
+    {
+      "index": 8,
+      "seconds": 1.011,
+      "phase": "stationary",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417228.180322,
+        "monotonicTimestamp": 141217.765569
+      }
+    },
+    {
+      "index": 9,
+      "seconds": 1.127,
+      "phase": "stationary",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417228.296983,
+        "monotonicTimestamp": 141217.882231
+      }
+    },
+    {
+      "index": 10,
+      "seconds": 1.244,
+      "phase": "stationary",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417228.413645,
+        "monotonicTimestamp": 141217.998893
+      }
+    },
+    {
+      "index": 11,
+      "seconds": 1.37,
+      "phase": "stationary",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417228.530308,
+        "monotonicTimestamp": 141218.115555
+      }
+    },
+    {
+      "index": 12,
+      "seconds": 1.503,
+      "phase": "stationary",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417228.663635,
+        "monotonicTimestamp": 141218.248883
+      }
+    },
+    {
+      "index": 13,
+      "seconds": 1.619,
+      "phase": "stationary",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417228.780297,
+        "monotonicTimestamp": 141218.365545
+      }
+    },
+    {
+      "index": 14,
+      "seconds": 1.746,
+      "phase": "stationary",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417228.913625,
+        "monotonicTimestamp": 141218.498873
+      }
+    },
+    {
+      "index": 15,
+      "seconds": 1.861,
+      "phase": "stationary",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417229.030287,
+        "monotonicTimestamp": 141218.615535
+      }
+    },
+    {
+      "index": 16,
+      "seconds": 1.977,
+      "phase": "stationary",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417229.146949,
+        "monotonicTimestamp": 141218.732197
+      }
+    },
+    {
+      "index": 17,
+      "seconds": 2.095,
+      "phase": "stationary",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417229.263611,
+        "monotonicTimestamp": 141218.848859
+      }
+    },
+    {
+      "index": 18,
+      "seconds": 2.211,
+      "phase": "stationary",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417229.380272,
+        "monotonicTimestamp": 141218.965521
+      }
+    },
+    {
+      "index": 19,
+      "seconds": 2.331,
+      "phase": "stationary",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417229.496935,
+        "monotonicTimestamp": 141219.082183
+      }
+    },
+    {
+      "index": 20,
+      "seconds": 2.444,
+      "phase": "stationary",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417229.613597,
+        "monotonicTimestamp": 141219.198845
+      }
+    },
+    {
+      "index": 21,
+      "seconds": 2.561,
+      "phase": "stationary",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417229.730258,
+        "monotonicTimestamp": 141219.315507
+      }
+    },
+    {
+      "index": 22,
+      "seconds": 2.677,
+      "phase": "stationary",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417229.846921,
+        "monotonicTimestamp": 141219.432169
+      }
+    },
+    {
+      "index": 23,
+      "seconds": 2.794,
+      "phase": "stationary",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417229.963582,
+        "monotonicTimestamp": 141219.548831
+      }
+    },
+    {
+      "index": 24,
+      "seconds": 2.915,
+      "phase": "pointer",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417230.080244,
+        "monotonicTimestamp": 141219.665493
+      }
+    },
+    {
+      "index": 25,
+      "seconds": 3.028,
+      "phase": "pointer",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417230.196906,
+        "monotonicTimestamp": 141219.782155
+      }
+    },
+    {
+      "index": 26,
+      "seconds": 3.144,
+      "phase": "pointer",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417230.313568,
+        "monotonicTimestamp": 141219.898817
+      }
+    },
+    {
+      "index": 27,
+      "seconds": 3.261,
+      "phase": "pointer",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417230.43023,
+        "monotonicTimestamp": 141220.015479
+      }
+    },
+    {
+      "index": 28,
+      "seconds": 3.377,
+      "phase": "pointer",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417230.546892,
+        "monotonicTimestamp": 141220.132141
+      }
+    },
+    {
+      "index": 29,
+      "seconds": 3.495,
+      "phase": "pointer",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417230.663554,
+        "monotonicTimestamp": 141220.248803
+      }
+    },
+    {
+      "index": 30,
+      "seconds": 3.612,
+      "phase": "pointer",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417230.780215,
+        "monotonicTimestamp": 141220.365465
+      }
+    },
+    {
+      "index": 31,
+      "seconds": 3.728,
+      "phase": "pointer",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417230.896877,
+        "monotonicTimestamp": 141220.482127
+      }
+    },
+    {
+      "index": 32,
+      "seconds": 3.846,
+      "phase": "pointer",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417231.01354,
+        "monotonicTimestamp": 141220.598789
+      }
+    },
+    {
+      "index": 33,
+      "seconds": 3.961,
+      "phase": "pointer",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417231.130201,
+        "monotonicTimestamp": 141220.715451
+      }
+    },
+    {
+      "index": 34,
+      "seconds": 4.078,
+      "phase": "pointer",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417231.246864,
+        "monotonicTimestamp": 141220.832113
+      }
+    },
+    {
+      "index": 35,
+      "seconds": 4.195,
+      "phase": "pointer",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417231.363525,
+        "monotonicTimestamp": 141220.948775
+      }
+    },
+    {
+      "index": 36,
+      "seconds": 4.31,
+      "phase": "pointer",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417231.480186,
+        "monotonicTimestamp": 141221.065437
+      }
+    },
+    {
+      "index": 37,
+      "seconds": 4.427,
+      "phase": "pointer",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417231.596849,
+        "monotonicTimestamp": 141221.182099
+      }
+    },
+    {
+      "index": 38,
+      "seconds": 4.545,
+      "phase": "scroll-down",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417231.713511,
+        "monotonicTimestamp": 141221.298761
+      }
+    },
+    {
+      "index": 39,
+      "seconds": 4.658,
+      "phase": "scroll-down",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 450,
+        "timestamp": 1796417231.830173,
+        "monotonicTimestamp": 141221.415423
+      }
+    },
+    {
+      "index": 40,
+      "seconds": 4.774,
+      "phase": "scroll-down",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 450,
+        "timestamp": 1796417231.946835,
+        "monotonicTimestamp": 141221.532085
+      }
+    },
+    {
+      "index": 41,
+      "seconds": 4.89,
+      "phase": "scroll-down",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 450,
+        "timestamp": 1796417232.063497,
+        "monotonicTimestamp": 141221.648747
+      }
+    },
+    {
+      "index": 42,
+      "seconds": 5.008,
+      "phase": "scroll-down",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 450,
+        "timestamp": 1796417232.180159,
+        "monotonicTimestamp": 141221.765409
+      }
+    },
+    {
+      "index": 43,
+      "seconds": 5.129,
+      "phase": "scroll-down",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 450,
+        "timestamp": 1796417232.296821,
+        "monotonicTimestamp": 141221.882071
+      }
+    },
+    {
+      "index": 44,
+      "seconds": 5.257,
+      "phase": "scroll-down",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 900,
+        "timestamp": 1796417232.430148,
+        "monotonicTimestamp": 141222.015399
+      }
+    },
+    {
+      "index": 45,
+      "seconds": 5.37,
+      "phase": "scroll-down",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 900,
+        "timestamp": 1796417232.546811,
+        "monotonicTimestamp": 141222.132061
+      }
+    },
+    {
+      "index": 46,
+      "seconds": 5.489,
+      "phase": "scroll-down",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 900,
+        "timestamp": 1796417232.663472,
+        "monotonicTimestamp": 141222.248723
+      }
+    },
+    {
+      "index": 47,
+      "seconds": 5.609,
+      "phase": "scroll-down",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 900,
+        "timestamp": 1796417232.780134,
+        "monotonicTimestamp": 141222.365385
+      }
+    },
+    {
+      "index": 48,
+      "seconds": 5.72,
+      "phase": "scroll-down",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 900,
+        "timestamp": 1796417232.896797,
+        "monotonicTimestamp": 141222.482047
+      }
+    },
+    {
+      "index": 49,
+      "seconds": 5.841,
+      "phase": "scroll-down",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 900,
+        "timestamp": 1796417233.013458,
+        "monotonicTimestamp": 141222.598709
+      }
+    },
+    {
+      "index": 50,
+      "seconds": 5.954,
+      "phase": "scroll-down",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 900,
+        "timestamp": 1796417233.130119,
+        "monotonicTimestamp": 141222.715371
+      }
+    },
+    {
+      "index": 51,
+      "seconds": 6.069,
+      "phase": "scroll-up",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 450,
+        "timestamp": 1796417233.246781,
+        "monotonicTimestamp": 141222.832033
+      }
+    },
+    {
+      "index": 52,
+      "seconds": 6.189,
+      "phase": "scroll-up",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 450,
+        "timestamp": 1796417233.363444,
+        "monotonicTimestamp": 141222.948695
+      }
+    },
+    {
+      "index": 53,
+      "seconds": 6.309,
+      "phase": "scroll-up",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 450,
+        "timestamp": 1796417233.480106,
+        "monotonicTimestamp": 141223.065357
+      }
+    },
+    {
+      "index": 54,
+      "seconds": 6.424,
+      "phase": "scroll-up",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 450,
+        "timestamp": 1796417233.596768,
+        "monotonicTimestamp": 141223.182019
+      }
+    },
+    {
+      "index": 55,
+      "seconds": 6.541,
+      "phase": "scroll-up",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 450,
+        "timestamp": 1796417233.713429,
+        "monotonicTimestamp": 141223.298681
+      }
+    },
+    {
+      "index": 56,
+      "seconds": 6.657,
+      "phase": "scroll-up",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417233.830091,
+        "monotonicTimestamp": 141223.415343
+      }
+    },
+    {
+      "index": 57,
+      "seconds": 6.777,
+      "phase": "scroll-up",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417233.946752,
+        "monotonicTimestamp": 141223.532005
+      }
+    },
+    {
+      "index": 58,
+      "seconds": 6.895,
+      "phase": "scroll-up",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417234.063415,
+        "monotonicTimestamp": 141223.648667
+      }
+    },
+    {
+      "index": 59,
+      "seconds": 7.01,
+      "phase": "scroll-up",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417234.180077,
+        "monotonicTimestamp": 141223.765329
+      }
+    },
+    {
+      "index": 60,
+      "seconds": 7.13,
+      "phase": "scroll-up",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417234.296739,
+        "monotonicTimestamp": 141223.881991
+      }
+    },
+    {
+      "index": 61,
+      "seconds": 7.244,
+      "phase": "scroll-up",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417234.413401,
+        "monotonicTimestamp": 141223.998653
+      }
+    },
+    {
+      "index": 62,
+      "seconds": 7.361,
+      "phase": "scroll-up",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417234.530063,
+        "monotonicTimestamp": 141224.115315
+      }
+    },
+    {
+      "index": 63,
+      "seconds": 7.477,
+      "phase": "menu",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417234.646724,
+        "monotonicTimestamp": 141224.231977
+      }
+    },
+    {
+      "index": 64,
+      "seconds": 7.604,
+      "phase": "menu",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417234.780053,
+        "monotonicTimestamp": 141224.365305
+      }
+    },
+    {
+      "index": 65,
+      "seconds": 7.716,
+      "phase": "menu",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417234.896714,
+        "monotonicTimestamp": 141224.481967
+      }
+    },
+    {
+      "index": 66,
+      "seconds": 7.837,
+      "phase": "menu",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417235.013376,
+        "monotonicTimestamp": 141224.598629
+      }
+    },
+    {
+      "index": 67,
+      "seconds": 7.951,
+      "phase": "menu",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417235.130038,
+        "monotonicTimestamp": 141224.715291
+      }
+    },
+    {
+      "index": 68,
+      "seconds": 8.068,
+      "phase": "menu",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417235.2467,
+        "monotonicTimestamp": 141224.831953
+      }
+    },
+    {
+      "index": 69,
+      "seconds": 8.185,
+      "phase": "menu",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417235.363361,
+        "monotonicTimestamp": 141224.948615
+      }
+    },
+    {
+      "index": 70,
+      "seconds": 8.3,
+      "phase": "menu",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417235.480025,
+        "monotonicTimestamp": 141225.065277
+      }
+    },
+    {
+      "index": 71,
+      "seconds": 8.418,
+      "phase": "menu",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417235.596686,
+        "monotonicTimestamp": 141225.181939
+      }
+    },
+    {
+      "index": 72,
+      "seconds": 8.534,
+      "phase": "menu",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417235.713348,
+        "monotonicTimestamp": 141225.298601
+      }
+    },
+    {
+      "index": 73,
+      "seconds": 8.65,
+      "phase": "menu",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417235.83001,
+        "monotonicTimestamp": 141225.415263
+      }
+    },
+    {
+      "index": 74,
+      "seconds": 8.766,
+      "phase": "menu",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417235.946672,
+        "monotonicTimestamp": 141225.531925
+      }
+    },
+    {
+      "index": 75,
+      "seconds": 8.884,
+      "phase": "menu",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417236.063334,
+        "monotonicTimestamp": 141225.648587
+      }
+    },
+    {
+      "index": 76,
+      "seconds": 9.002,
+      "phase": "menu",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417236.179996,
+        "monotonicTimestamp": 141225.765249
+      }
+    },
+    {
+      "index": 77,
+      "seconds": 9.119,
+      "phase": "menu",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417236.296658,
+        "monotonicTimestamp": 141225.881911
+      }
+    },
+    {
+      "index": 78,
+      "seconds": 9.238,
+      "phase": "menu",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417236.413319,
+        "monotonicTimestamp": 141225.998573
+      }
+    },
+    {
+      "index": 79,
+      "seconds": 9.351,
+      "phase": "menu",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417236.529982,
+        "monotonicTimestamp": 141226.115235
+      }
+    },
+    {
+      "index": 80,
+      "seconds": 9.47,
+      "phase": "menu",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417236.646643,
+        "monotonicTimestamp": 141226.231897
+      }
+    },
+    {
+      "index": 81,
+      "seconds": 9.587,
+      "phase": "menu",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417236.763306,
+        "monotonicTimestamp": 141226.348559
+      }
+    },
+    {
+      "index": 82,
+      "seconds": 9.7,
+      "phase": "closed",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417236.863301,
+        "monotonicTimestamp": 141226.448555
+      }
+    },
+    {
+      "index": 83,
+      "seconds": 9.816,
+      "phase": "closed",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417236.979963,
+        "monotonicTimestamp": 141226.565217
+      }
+    },
+    {
+      "index": 84,
+      "seconds": 9.931,
+      "phase": "closed",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417237.096625,
+        "monotonicTimestamp": 141226.681879
+      }
+    },
+    {
+      "index": 85,
+      "seconds": 10.045,
+      "phase": "closed",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417237.213287,
+        "monotonicTimestamp": 141226.798541
+      }
+    },
+    {
+      "index": 86,
+      "seconds": 10.162,
+      "phase": "closed",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417237.329949,
+        "monotonicTimestamp": 141226.915203
+      }
+    },
+    {
+      "index": 87,
+      "seconds": 10.278,
+      "phase": "closed",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417237.446611,
+        "monotonicTimestamp": 141227.031865
+      }
+    },
+    {
+      "index": 88,
+      "seconds": 10.395,
+      "phase": "closed",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417237.563272,
+        "monotonicTimestamp": 141227.148527
+      }
+    },
+    {
+      "index": 89,
+      "seconds": 10.512,
+      "phase": "closed",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417237.679935,
+        "monotonicTimestamp": 141227.265189
+      }
+    },
+    {
+      "index": 90,
+      "seconds": 10.629,
+      "phase": "closed",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417237.796597,
+        "monotonicTimestamp": 141227.381851
+      }
+    },
+    {
+      "index": 91,
+      "seconds": 10.746,
+      "phase": "closed",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417237.913259,
+        "monotonicTimestamp": 141227.498513
+      }
+    },
+    {
+      "index": 92,
+      "seconds": 10.86,
+      "phase": "closed",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417238.02992,
+        "monotonicTimestamp": 141227.615175
+      }
+    },
+    {
+      "index": 93,
+      "seconds": 10.978,
+      "phase": "closed",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417238.146582,
+        "monotonicTimestamp": 141227.731837
+      }
+    },
+    {
+      "index": 94,
+      "seconds": 11.095,
+      "phase": "closed",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417238.263244,
+        "monotonicTimestamp": 141227.848499
+      }
+    },
+    {
+      "index": 95,
+      "seconds": 11.211,
+      "phase": "closed",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417238.379906,
+        "monotonicTimestamp": 141227.965161
+      }
+    },
+    {
+      "index": 96,
+      "seconds": 11.337,
+      "phase": "closed",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417238.496568,
+        "monotonicTimestamp": 141228.081823
+      }
+    },
+    {
+      "index": 97,
+      "seconds": 11.461,
+      "phase": "closed",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417238.629895,
+        "monotonicTimestamp": 141228.215151
+      }
+    },
+    {
+      "index": 98,
+      "seconds": 11.579,
+      "phase": "closed",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417238.746557,
+        "monotonicTimestamp": 141228.331813
+      }
+    },
+    {
+      "index": 99,
+      "seconds": 11.695,
+      "phase": "closed",
+      "metadata": {
+        "offsetTop": 0,
+        "pageScaleFactor": 1,
+        "deviceWidth": 1440,
+        "deviceHeight": 1000,
+        "scrollOffsetX": 0,
+        "scrollOffsetY": 0,
+        "timestamp": 1796417238.86322,
+        "monotonicTimestamp": 141228.448475
+      }
+    }
+  ]
+}

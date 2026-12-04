@@ -16,7 +16,11 @@ log() { printf '%s %s\n' "$(date +%T.%3N)" "$*" | tee -a "$OUT/transcript.txt"; 
 : >"$OUT/transcript.txt"
 log "commit $(git -C "$SRC" rev-parse --short HEAD)"
 printf '%s\n' "$TMP" >"$OUT/fixture-root.txt"
-(cd "$SRC" && go build -o "$TMP/devbox" ./cmd/devbox && go build -o "$TMP/devbox-hub" ./cmd/devbox-hub)
+if [ -n "${DEVBOX_TEST_CLIENT:-}" ] && [ -n "${DEVBOX_TEST_HUB:-}" ]; then
+  cp "$DEVBOX_TEST_CLIENT" "$TMP/devbox"; cp "$DEVBOX_TEST_HUB" "$TMP/devbox-hub"
+else
+  (cd "$SRC" && go build -o "$TMP/devbox" ./cmd/devbox && go build -o "$TMP/devbox-hub" ./cmd/devbox-hub)
+fi
 "$TMP/devbox-hub" serve --data "$TMP/hub" --listen "127.0.0.1:$PORT" --dashboard --dashboard-addr "127.0.0.1:$DASH" >"$TMP/hub.log" 2>&1 &
 pids+=("$!")
 for _ in $(seq 100); do curl -fsS "http://127.0.0.1:$PORT/healthz" >/dev/null 2>&1 && break; sleep .1; done

@@ -1,0 +1,305 @@
+{
+  "commit": "1bfd74395988f7124768d06c91a28b30407f28fe",
+  "round": 2,
+  "reviewer": "sol",
+  "method": {
+    "blind": true,
+    "excluded": "Did not read earlier review, ledger or response files; did not inspect implementation to derive UX verdicts; no product edits or delegation.",
+    "target": "http://localhost:18899/?review=1bfd743",
+    "verified_document_sha256": "63337a190a56a7780a68a59bad39f4b02c99c21d76b6765f264415fedfdcb1d6",
+    "pages": [
+      "Live",
+      "Boxes",
+      "Shares",
+      "Log",
+      "Share details",
+      "Box files/activity drawer",
+      "Help job picker",
+      "Enrollment address and system steps"
+    ],
+    "widths": [
+      {
+        "width": 390,
+        "height": 844
+      },
+      {
+        "width": 820,
+        "height": 1180
+      },
+      {
+        "width": 1920,
+        "height": 1080
+      }
+    ],
+    "scrolling": "All four routes scrolled to bottom at each width with real data and separately demo=1. Top and bottom full viewport screenshots saved; PNG pixel dimensions are twice CSS viewport dimensions.",
+    "geometry": [
+      {
+        "page": "live",
+        "width": 390,
+        "geometry": {
+          "w": 390,
+          "h": 844,
+          "sw": 390,
+          "sh": 2391
+        }
+      },
+      {
+        "page": "boxes",
+        "width": 390,
+        "geometry": {
+          "w": 390,
+          "h": 844,
+          "sw": 390,
+          "sh": 2823
+        }
+      },
+      {
+        "page": "shares",
+        "width": 390,
+        "geometry": {
+          "w": 390,
+          "h": 844,
+          "sw": 390,
+          "sh": 1279
+        }
+      },
+      {
+        "page": "log",
+        "width": 390,
+        "geometry": {
+          "w": 390,
+          "h": 844,
+          "sw": 390,
+          "sh": 2972
+        }
+      },
+      {
+        "page": "live",
+        "width": 820,
+        "geometry": {
+          "w": 820,
+          "h": 1180,
+          "sw": 820,
+          "sh": 2186
+        }
+      },
+      {
+        "page": "boxes",
+        "width": 820,
+        "geometry": {
+          "w": 820,
+          "h": 1180,
+          "sw": 820,
+          "sh": 2217
+        }
+      },
+      {
+        "page": "shares",
+        "width": 820,
+        "geometry": {
+          "w": 820,
+          "h": 1180,
+          "sw": 820,
+          "sh": 1180
+        }
+      },
+      {
+        "page": "log",
+        "width": 820,
+        "geometry": {
+          "w": 820,
+          "h": 1180,
+          "sw": 820,
+          "sh": 2283
+        }
+      },
+      {
+        "page": "live",
+        "width": 1920,
+        "geometry": {
+          "w": 1920,
+          "h": 1080,
+          "sw": 1920,
+          "sh": 1585
+        }
+      },
+      {
+        "page": "boxes",
+        "width": 1920,
+        "geometry": {
+          "w": 1920,
+          "h": 1080,
+          "sw": 1920,
+          "sh": 1550
+        }
+      },
+      {
+        "page": "shares",
+        "width": 1920,
+        "geometry": {
+          "w": 1920,
+          "h": 1080,
+          "sw": 1920,
+          "sh": 1080
+        }
+      },
+      {
+        "page": "log",
+        "width": 1920,
+        "geometry": {
+          "w": 1920,
+          "h": 1080,
+          "sw": 1920,
+          "sh": 2539
+        }
+      }
+    ],
+    "demo_geometry": [
+      {
+        "page": "live",
+        "w": 390,
+        "sw": 390
+      },
+      {
+        "page": "boxes",
+        "w": 390,
+        "sw": 390
+      },
+      {
+        "page": "shares",
+        "w": 390,
+        "sw": 390
+      },
+      {
+        "page": "log",
+        "w": 390,
+        "sw": 390
+      },
+      {
+        "page": "live",
+        "w": 820,
+        "sw": 820
+      },
+      {
+        "page": "boxes",
+        "w": 820,
+        "sw": 820
+      },
+      {
+        "page": "shares",
+        "w": 820,
+        "sw": 820
+      },
+      {
+        "page": "log",
+        "w": 820,
+        "sw": 820
+      },
+      {
+        "page": "live",
+        "w": 1920,
+        "sw": 1920
+      },
+      {
+        "page": "boxes",
+        "w": 1920,
+        "sw": 1920
+      },
+      {
+        "page": "shares",
+        "w": 1920,
+        "sw": 1920
+      },
+      {
+        "page": "log",
+        "w": 1920,
+        "sw": 1920
+      }
+    ],
+    "interactions": [
+      "Own T3 preview tab opened with reuseExistingTab:false and closed at completion.",
+      "Created jury-sol2 from deliberately missing ~/projects/jury-sol2-missing on laptop; observed Creating, explicit existing-directory failure and safe recovery choices.",
+      "Used recommended Change folder to ~/projects/jury-sol2; observed ready, 1 file / 15 B and Syncing.",
+      "Gave jury-sol2 to desktop through checkbox picker with nothing initially selected; observed pending/on-its-way and eventual Syncing with resolved folder.",
+      "Read desktop received README.md (round2 fixture); cmp against source succeeded after removal and deletion.",
+      "Switched desktop to Read only; observed selected pressed state, updated path/mode and success toast.",
+      "Opened Remove confirmation, chose Keep it; reopened and confirmed Stop syncing. Desktop disappeared from assignment list and local files remained.",
+      "Opened Delete confirmation; observed disabled destructive action until matching typed name; chose Keep the share. Reopened, typed jury-sol2 and confirmed deletion.",
+      "Final read-only GET /api/shares contained only original myapp; no other reviewer's share touched.",
+      "Searched Log for README.md using autocomplete and Enter; observed explicit file chip, filtered results and upload/download events. Bundled events also matched files within their +2 entries.",
+      "Opened laptop drawer, inspected transfer totals and switched to Downloads filter; exited with Escape.",
+      "Opened Show me how with its four labeled jobs and close choices; exited with Escape.",
+      "Enrollment: inspected disabled Continue and loopback warning, selected This machine only, advanced to system choices, inspected Linux/macOS/Windows, then canceled without generating a token or running installation.",
+      "Inspected primary, secondary, danger, icon, active navigation, pressed access toggles, disabled deletion/pagination, hover, and keyboard focus. Tab focus on primary command button had visible rgb(20,80,245) 3px outline."
+    ],
+    "actual_graphics_backends": {
+      "own_preview": {
+        "default": "WebGL2",
+        "renderer": "ANGLE / Vulkan SwiftShader",
+        "webgpu": "No adapter; explicit fallback warnings, not a successful WebGPU run",
+        "canvas": "Forced Canvas fallback rendered; atmosphere frames advanced from 3 to 100."
+      },
+      "supplied_round2": {
+        "desktop": "Apple metal-3; hero and ambient webgpu; completed ambient gpuFrames 11 -> 71, hero frames 738 final; errors [].",
+        "phone": "Apple metal-3; hero and ambient webgpu; completed ambient gpuFrames 6 -> 35, hero frames 392 final; errors []."
+      },
+      "supplied_round1": {
+        "reduced": "webgpu; reduced=true; ambient frames=1 and gpuFrames=1 unchanged, running=false; hero particles=0; errors [].",
+        "canvas": "canvas hero and ambient; ambient frames 26 -> 207, gpuFrames=0; errors []."
+      },
+      "temporal": "Viewed round1 desktop/phone/reduced/canvas contact sheets and round2 desktop/phone contact sheets. Their metrics report passed=true, no transient_events/failures; round2 desktop 100 sampled frames / 12.5s, phone 94 / 11.75s. These are supplied motion/provenance evidence, not an own hardware execution."
+    },
+    "checks": [
+      {
+        "command": "/var/tmp/devbox-todo-20261128-evidence/toolchain/go/bin/go test ./internal/hub/dashboard",
+        "result": "PASS, 0.318s"
+      },
+      {
+        "command": "cmp source/README.md desktop/README.md",
+        "result": "PASS after unassign and delete"
+      }
+    ]
+  },
+  "scores": {
+    "Readability": 10,
+    "Visual impact": 10,
+    "Buttons and controls": 10,
+    "Icons and hierarchy": 10,
+    "Responsive usability": 9,
+    "End-to-end clarity": 9,
+    "Motion and quality": 10
+  },
+  "reasons": {
+    "Readability": "Dark navy copy and readable metadata remain crisp on white translucent surfaces across the route captures, including 390px and presentation mode at 1920px. Blue focus rings are conspicuous; background geometry remains beneath the content.",
+    "Visual impact": "The contour plane, transparent floating cubes and hub orbital diagram form a recognizable dimensional signature. Supplied WebGPU contact sheets show changing poses; the same motif continues on Boxes, Shares and Log without replacing their hierarchy.",
+    "Buttons and controls": "Consistent blue/cyan primary actions, outlined secondary and red danger controls; clear pressed/disabled/focus treatments. Real confirmation cancellation and typed-name enablement behaved correctly. Sampled actionable targets were generally 44–66px or larger, with 48px access toggles.",
+    "Icons and hierarchy": "Labeled navigation, cloud upload/down arrow distinction, folder/share/lock/trash/help icons and explicit textual status make meaning independent of hue. Real Syncing/Error/read-only and inferred-download explanations remain distinct.",
+    "Responsive usability": "All route scrollWidths equaled 390, 820 or 1920 in both real and demo data; lower-page controls remained reachable. Deduction: enrollment step 2 retains scrollTop=137 in its 683px body on 390x844; the step marker at y=45 and start of instruction at y=104 are clipped above the body's y=161 top. See enrollment-system-phone-repro.png.",
+    "End-to-end clarity": "Real create/recover/give/read-only/unassign/delete flows had concrete feedback, recommended choices, safe defaults and exits, and real file delivery was verified. Deduction: phone address-to-system transition hides the new step heading and initial instruction, requiring the user to scroll upward to recover context.",
+    "Motion and quality": "Own WebGL2 and Canvas renders remained intact through navigation, drawers and scrolling. Supplied Apple WebGPU evidence records completed GPU frames and coherent changing scenes with no reported errors; reduced-motion evidence deliberately freezes ambient geometry with no particles. Temporal metrics for supplied clips pass with no transient flashes. No console errors observed, only expected no-adapter fallback warnings in this preview."
+  },
+  "overall": 9.71,
+  "findings": [
+    {
+      "criterion": "Responsive usability / End-to-end clarity",
+      "severity": "minor",
+      "where": "Boxes > Add a box > address step -> system step, 390x844",
+      "problem": "Advancing the scrolled address step retains body scroll position in the shorter system step. Reproduced twice: .sb scrollTop=137, clientHeight=683, scrollHeight=820. The step marker and beginning of the system instruction sit above the visible scroll body; the screenshot begins with the fragment 'your browser.' below the fixed dialog header.",
+      "fix": "Reset the enrollment scroll body's scrollTop on step changes, and move focus to the new step heading or first field without scrolling that heading out of view.",
+      "verify": "At 390x844 open Add a box, select This machine only and activate Continue after scrolling to it. Step 2 of 4 and the complete instruction should appear immediately below the dialog header; test Back and Continue and keyboard navigation. Do not generate a token.",
+      "evidence": [
+        "round2-sol-shots/enrollment-system-phone.png",
+        "round2-sol-shots/enrollment-system-phone-repro.png"
+      ]
+    }
+  ],
+  "not_assessed": [
+    "Actual new-machine enrollment/installation and token command generation intentionally excluded by brief; canceled at system step.",
+    "Read-only enforcement against attempted writes was not independently tested; UI mutation, state and feedback were exercised.",
+    "Own preview has no WebGPU adapter. Actual WebGPU and reduced-motion assessment relies on supplied manifests, contact sheets and temporal metrics; no hardware run was initiated by this reviewer.",
+    "Production/deployed temporal checks and injected-flash rejection were not independently executed; no release/deployment conclusion claimed.",
+    "Automated contrast measurement, screen reader testing and exhaustive keyboard traversal of every control were not performed."
+  ],
+  "assessment": "One minor phone onboarding transition defect remains. No blocker or major finding. White/light direction, visual identity, controls and tested real share lifecycle satisfy the rubric within the stated limits.",
+  "outcome": "verified"
+}

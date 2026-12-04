@@ -28,3 +28,18 @@ Pending implementation and harness.
 - Fix commit1bfd743 addresses skip-link routing/focus, resize framing, readable phone footer, access-change audit semantics, truthful renderer labels, reduced-motion live resume, and medium-width Present header.
 - Rebuild initially raced shutdown of the previous fixture and hit SQLITE_BUSY. That failed attempt is not verification; the old fixture is now fully stopped, ports are clear, and a fresh fixture is being started. Must compare served asset to current source before trusting browser checks.
 - Kimi seat unavailable; user replacement/path choice remains pending, no replacement dispatched.
+
+## Corrected candidate verification
+- Served HTML SHA25663337a190a56a7780a68a59bad39f4b02c99c21d76b6765f264415fedfdcb1d6 matches source. Force fresh document query review=1bfd743 after server replacement; a hash-only navigate preserves old JavaScript and is not a reload.
+- Keyboard Skip+Enter on Shares,Boxes,Log preserves each route and focuses main. Phone idle summary is fully readable at335px content width: "3 boxes connected · 1 share syncing" and Open Shares.
+- Header remains composed at1280×800 with Present enabled by using accessible icon buttons for help/presentation; nav labels keep their full type size.
+- Corrected hueb WebGPU desktop/phone compositor gates pass and all11 detector mutation checks pass. Adapter properties explicitly report vendorapple, architecturemetal-3. Both live reduced-motion transitions pass. Background-only captures visibly change (mean channel delta4.91 desktop,5.21 phone).
+- Final source vet/full race tests pass. Release binariesv2.5.0 built from8d478a1; standalone production hub health returns okv2.5.0 and serves the same HTML SHA. Production-binary temporal checks are running; no release/deployment claim yet.
+
+## Round2 and final candidate
+- Fresh Codex round2:10,10,10,10,9,9,10 (overall9.71, subjective); real lifecycle and file retention pass. Only minor enrollment step scroll carryover.
+- Commit9287c34 resets scroll only on wizard state/step changes and disables vertical root elastic overscroll to keep navigation stable. Parent real keyboard/touch check at390×844 confirms Step2 heading visible, scrollTop0, full instructions; token generation was not invoked.
+- Capture collector now uses original compositor timestamps instead of assuming8fps. Event-driven reduced-motion captures cannot be timed by frame count. Rejected earlier metrics/contact sheet retained in production-proof/rejected-reduced; detector thresholds unchanged.
+- All four exact production-build temporal gates passed in production-proof-final: desktop and phone WebGPU (Apple metal-3), reduced-motion static, Canvas fallback; both live preference transitions checked in each capture, all11 injected-flash/freeze/legitimate-transition self-tests passed.
+- Binariesv2.5.0 built from9287c34; served source SHA2560b2b6fc0cfd4f54a9e0f425dbcc42c0b0c309b13ba9cc361920479e2325bb1af. Production-build gates pass; deployed gates not yet run. Live demo remainsv2.4.6.
+- Final fresh Codex round is running on production binaries/current document. Second-seat choice remains unanswered and no replacement is authorized. Release assets and rollback deployment script are prepared; publishing/deployment await completing jury scope.
