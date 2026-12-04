@@ -22,23 +22,31 @@ const renderer=arg('--renderer','webgpu'),reduced=args.includes('--reduced');
  if(provenance.backend!==renderer)throw new Error('Requested '+renderer+' but got '+provenance.backend);
  if(renderer==='webgpu'&&(!provenance.adapter||provenance.ambient!=='webgpu'))throw new Error('WebGPU adapter/atmosphere absent');
  if(provenance.scrollWidth>width)throw new Error('Horizontal overflow');
- const frames=[],start=Date.now();
+ const frames=[],start=Date.now(); let phase='stationary', lastFrame=0;
+ const cdp=await context.newCDPSession(p);
+ cdp.on('Page.screencastFrame',async e=>{
+  await cdp.send('Page.screencastFrameAck',{sessionId:e.sessionId}).catch(()=>{});
+  if(Date.now()-lastFrame<110)return;lastFrame=Date.now();
+  const index=frames.length;
+  fs.writeFileSync(path.join(out,'frames',`frame-${String(index).padStart(4,'0')}.png`),Buffer.from(e.data,'base64'));
+  frames.push({index,seconds:(Date.now()-start)/1000,phase,metadata:e.metadata});
+ });
+ await cdp.send('Page.startScreencast',{format:'png',maxWidth:width,maxHeight:height,everyNthFrame:1});
  for(let i=0;i<80;i++){
-  let phase=i<20?'stationary':i<30?'pointer':i<40?'scroll-down':i<50?'scroll-up':i<65?'menu':'closed';
+  phase=i<20?'stationary':i<30?'pointer':i<40?'scroll-down':i<50?'scroll-up':i<65?'menu':'closed';
   if(i>=20&&i<30)await p.mouse.move(width*.15+(i-20)*width*.065,height*.42,{steps:2});
   if(i===30||i===34)await p.mouse.wheel(0,Math.min(height*.55,450));
   if(i===40||i===44)await p.mouse.wheel(0,-Math.min(height*.55,450));
   if(i===50){await p.evaluate(()=>window.scrollTo(0,0));await p.locator('#tourBtn').click();}
   if(i===65)await p.keyboard.press('Escape');
-  await p.screenshot({path:path.join(out,'frames',`frame-${String(i).padStart(4,'0')}.png`)});
-  frames.push({index:i,seconds:(Date.now()-start)/1000,phase});
-  await p.waitForTimeout(90);
+  await p.waitForTimeout(140);
  }
+ await cdp.send('Page.stopScreencast');
  const finalState=await p.evaluate(()=>({atmos:window.__dbxAtmos,hero:window.__dbxStats}));
  fs.writeFileSync(path.join(out,'manifest.json'),JSON.stringify({provenance,finalState,errors,frames},null,2));
  if(renderer==='webgpu'&&finalState.atmos.gpuFrames<1)throw new Error('No completed WebGPU atmosphere submissions');
  if(errors.length)throw new Error(errors.join('\n'));
- console.log(JSON.stringify({out,provenance,frameCount:frames.length,duration:frames.at(-1).seconds,errors}));
+ console.log(JSON.stringify({out,provenance,frameCount:frames.length,duration:frames.at(-1)?.seconds,errors}));
  await context.close();
  } finally {await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1});
