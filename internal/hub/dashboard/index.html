@@ -534,6 +534,11 @@ html.present .hbtn.pr span{display:inline}
 
 /* ===== phones: layout solves density, type stays large ===== */
 @media (max-width:719px){
+  .chk .top{display:grid;grid-template-columns:30px minmax(0,1fr);gap:8px 12px}
+  .chk .top .bx{grid-row:1/3}
+  .chk .top .pill{grid-column:2;justify-self:start}
+  .chk .top .nb b{white-space:normal;overflow-wrap:anywhere}
+
   .hero{min-height:520px;height:clamp(520px,67dvh,640px)}
   .hero-foot{height:auto;min-height:138px;display:grid;grid-template-columns:1fr auto;gap:8px;padding:10px 12px}
   .hero-foot .now{grid-column:1/-1;overflow:visible;max-height:none;align-self:start}
