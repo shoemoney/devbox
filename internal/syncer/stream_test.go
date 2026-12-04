@@ -178,3 +178,52 @@ func TestConcurrentAdditionDoesNotClobberNewLocalFile(t *testing.T) {
 		t.Fatalf("local edit clobbered: %q %v", b, err)
 	}
 }
+
+func TestUnchangedPushSkipsInventoryAndDetectsAdvancedHead(t *testing.T) {
+	db, err := meta.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	store, err := blobstore.NewDisk(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := hub.NewServer(db, store).Handler()
+	var posts atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "POST" {
+			posts.Add(1)
+		}
+		handler.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	c := joinDevice(t, db, srv.URL, "source")
+	if err := c.Publish("s"); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	writeFile(t, root, "file", "first")
+	first, err := Push(c, root, "s", "", nil, nil, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	posts.Store(0)
+	second, err := Push(c, root, "s", "", nil, nil, first.Snapshot, nil)
+	if err != nil || second.Snapshot != first.Snapshot || second.Conflict {
+		t.Fatalf("no-op push: %+v %v", second, err)
+	}
+	if posts.Load() != 0 {
+		t.Fatalf("unchanged push made %d inventory/commit POSTs", posts.Load())
+	}
+	newer := t.TempDir()
+	writeFile(t, newer, "file", "newer")
+	advanced, err := Push(c, newer, "s", "", nil, nil, first.Snapshot, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale, err := Push(c, root, "s", "", nil, nil, first.Snapshot, nil)
+	if err != nil || !stale.Conflict || stale.Head != advanced.Snapshot {
+		t.Fatalf("raced head not detected: %+v %v", stale, err)
+	}
+}

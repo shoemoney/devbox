@@ -50,11 +50,6 @@ func Push(c *transport.Client, root, share, subpath string, ig *ignore.Matcher, 
 		return Result{Vetoed: true}, nil // pre-push hook vetoed; skip this push
 	}
 
-	refs := make(map[string]int64, len(sources))
-	for h, src := range sources {
-		refs[h] = src.Size
-	}
-
 	// Splice the local subtree into the full share manifest, carrying forward any
 	// parent-head entry this device can't see because of its own ignore rules (a
 	// device-local exclude must never delete a path from the shared head).
@@ -75,6 +70,20 @@ func Push(c *transport.Client, root, share, subpath string, ig *ignore.Matcher, 
 	}
 	manHash := fullM.ID()
 
+	// An unchanged snapshot needs no chunk inventory or refcount transaction.
+	// Recheck the head so Sync still retries an advance that raced with Pull.
+	if manHash == parent {
+		head, err := c.Head(share)
+		if err != nil {
+			return Result{}, err
+		}
+		if head != parent {
+			return Result{Head: head, Conflict: true, Files: len(localM.Entries), Blocked: blocked}, nil
+		}
+		_ = hk.Run(hooks.PostPush, paths, parent)
+		return Result{Snapshot: parent, Head: parent, Files: len(localM.Entries), Blocked: blocked}, nil
+	}
+
 	// Upload only what the hub lacks.
 	all := make([]string, 0, len(sources)+1)
 	for h := range sources {
@@ -92,6 +101,11 @@ func Push(c *transport.Client, root, share, subpath string, ig *ignore.Matcher, 
 		return readSource(sources[h], h)
 	}); err != nil {
 		return Result{}, err
+	}
+
+	refs := make(map[string]int64, len(sources))
+	for h, src := range sources {
+		refs[h] = src.Size
 	}
 
 	// Declare every distinct chunk the full manifest references so the hub's
