@@ -80,6 +80,8 @@ svg.i{width:1.25em;height:1.25em;flex:none;fill:none;stroke:currentColor;stroke-
 .hbtn:hover{border-color:var(--edge2);background:var(--plate2)}
 .hbtn span{display:none}
 .hbtn.pr{display:none}
+html.present .hbtn.pr{display:inline-flex}
+html.present .hbtn.pr span{display:inline}
 .hbtn[aria-pressed=true]{border-color:var(--up);background:rgba(39,232,255,.12)}
 
 /* nav: bottom tab bar on phones, inline tabs on wide screens */
@@ -141,14 +143,17 @@ svg.i{width:1.25em;height:1.25em;flex:none;fill:none;stroke:currentColor;stroke-
 .rate.down .rn b{color:#ffe3f8;text-shadow:0 0 24px rgba(255,79,216,.8)}
 .rate .rn i{font-style:normal;font-size:clamp(.95rem,3.4vw,1.35rem);font-weight:700;color:var(--ink2)}
 .rate .rs{font-size:.9375rem;color:var(--ink2);font-variant-numeric:tabular-nums}
-.hero-foot{position:absolute;left:0;right:0;bottom:0;display:flex;align-items:center;gap:10px;padding:8px 12px;min-height:58px;background:linear-gradient(0deg,rgba(3,5,11,.94),rgba(3,5,11,.55) 70%,rgba(3,5,11,0));isolation:isolate}
+.hero-foot{position:absolute;left:0;right:0;bottom:0;display:flex;align-items:center;gap:10px;padding:6px 12px;height:62px;min-height:62px;overflow:hidden;background:linear-gradient(0deg,rgba(3,5,11,.94),rgba(3,5,11,.55) 70%,rgba(3,5,11,0));isolation:isolate}
 .hero-foot canvas.rchart{position:absolute;inset:0;width:100%;height:100%;opacity:.38;pointer-events:none;z-index:-1}
 .lg{display:none;gap:12px;font-size:.875rem;font-weight:600;color:var(--ink2);flex-wrap:nowrap;flex:none}
 .lg span{display:inline-flex;align-items:center;gap:6px}
 .lg i{width:10px;height:10px;border-radius:50%}
 .tier{flex:none;font:600 .8125rem/1 var(--mono);color:var(--ink3);padding:8px 10px;min-height:36px;border-radius:999px;border:1px dashed var(--edge2);background:rgba(3,5,11,.6)}
 .tier:hover{color:var(--ink)}
-.now{flex:1;min-width:0;font-size:1rem;line-height:1.3;color:var(--ink);animation:nowIn .5s var(--ease)}
+.now{flex:1;min-width:0;max-height:100%;overflow:hidden;font-size:1rem;line-height:1.3;color:var(--ink);animation:nowIn .5s var(--ease)}
+.now .route{flex-wrap:nowrap!important;overflow:hidden;white-space:nowrap}
+.now .route>*{flex:none}
+.now .route>b.bx{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .now .route{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 7px;font-weight:700}
 .now .route .arr,.frow .route .arr{color:var(--ink3);font-weight:500}
 .route .hubw{color:var(--ink2);font-weight:600}
@@ -519,6 +524,7 @@ html.present{font-size:22px}
 html.present #v-front .stats,html.present .crow .lt{display:none}
 html.present .rate .rn b{font-size:clamp(4rem,6vw,8rem)}
 html.present .now{font-size:1.35rem}
+html.present .hero-foot{height:92px;min-height:92px}
 html.present .now .nf{font-size:1.1rem}
 html.present #v-front .hero{height:calc(100dvh - 120px)}
 @media (prefers-reduced-motion:reduce){
@@ -1196,7 +1202,7 @@ const scene=(function(){
     const {W:w,H:hh}=sc; const top=sc.padT, bot=sc.padB;
     let uh=hh-top-bot; if(uh<180) uh=hh*0.8;
     sc.cx=w/2; sc.cy=(uh<hh*0.8?hh/2:top+uh/2);
-    const m=Math.min(w*0.5,uh*0.5); sc.R=m; sc.sizeK=clamp(m/150,0.8,1.6);
+    const m=Math.max(60,Math.min(w*0.5,uh*0.5)-18); sc.R=m; sc.sizeK=clamp(m/150,0.8,1.6);
     const devs=sc.nodes.filter(n=>n.kind==="dev"), shs=sc.nodes.filter(n=>n.kind==="share");
     const per=10, tiers=Math.max(1,Math.min(3,Math.ceil(devs.length/per)));
     devs.forEach((n,i)=>{
@@ -1500,7 +1506,7 @@ const hero=(function(){
     const dpr=Math.min(window.devicePixelRatio||1,COARSE?1.5:2)*resScale;
     if(!force&&w===W&&hh===H&&dpr===ldpr) return;
     W=w; H=hh; ldpr=dpr;
-    const top=($(".hero-top")?$(".hero-top").offsetHeight:90)-14, bot=($(".hero-foot")?$(".hero-foot").offsetHeight:60)+6;
+    const top=($(".hero-top")?$(".hero-top").offsetHeight:90)-14, bot=($(".hero-foot")?$(".hero-foot").offsetHeight:62)+10;
     sc.layout(W,H,top,bot);
     if(be) be.resize(Math.max(1,Math.floor(W*dpr)),Math.max(1,Math.floor(H*dpr)));
     lbl.width=Math.floor(W*Math.min(dpr,2)); lbl.height=Math.floor(H*Math.min(dpr,2)); labelsDirty=true;
@@ -1864,6 +1870,7 @@ renderers.strip=function(){
 };
 /* ---- front: latest files feed ------------------------------------------- */
 function feedPush(it){
+  if(it.kind==="evt"){ const k=(it.device||"")+"|"+(it.share||"")+"|"+(it.text||""); const now=Date.now(); S.feedSeen=S.feedSeen||new Map(); const last=S.feedSeen.get(k); if(last&&now-last<6000) return; S.feedSeen.set(k,now); if(S.feedSeen.size>200){ for(const [kk,t] of S.feedSeen) if(now-t>6000) S.feedSeen.delete(kk); } }
   it.id=++S.feedSeq; S.feed.unshift(it); if(S.feed.length>FEED_MAX) S.feed.length=FEED_MAX; mark("feed");
 }
 /* names and sentences: every transfer reads "box -> hub -> share" or the reverse */
@@ -1891,7 +1898,7 @@ function setNow(a){
   if(a.type==="assignment"){ el.append(h("span",{class:"route"},h("span",{class:"sh",text:a.share}),h("span",{class:"arr","aria-hidden":"true",text:"→"}),boxSpan(a.device)),h("span",{class:"nf"},h("span",{class:"fn",text:a.state==="error"?(a.error||"could not sync"):a.state==="syncing"?"now syncing":a.state==="pending"?"given, waiting for the box":"stopped syncing"}))); return; }
   el.append(h("span",{class:"route"},boxSpan(a.device),h("span",{class:"hubw",text:a.type==="connect"?"connected":a.type==="disconnect"?"disconnected":str(a.type)})));
 }
-function setNowIdle(){ const el=$("#nowLine"); if(!el||el.classList.contains("idle")) return; clear(el); el.className="now idle"; el.append(h("span",{text:connectedClients().length?"Quiet for now. The next file shows up here the moment it moves.":"Waiting for a box to connect."})); }
+function setNowIdle(){ const el=$("#nowLine"); if(!el||el.classList.contains("idle")) return; clear(el); el.className="now idle"; el.append(h("span",{text:connectedClients().length?"Quiet. The next file appears here.":"Waiting for a box to connect."})); }
 
 function buildFrow(it){
   const el=h("button",{type:"button",class:"frow"}); el._r={};
@@ -1931,7 +1938,7 @@ renderers.feed=function(){
 /* ---- front: stats, hero empty -------------------------------------------- */
 renderers.stats=function(){
   $("#sOn").textContent=NF.format(connectedClients().length);
-  $("#sSh").textContent=NF.format(Math.max(S.sh.list.length,S.shares.length,num(S.totals.shares)));
+  $("#sSh").textContent=NF.format(S.sh.supported===true?S.sh.list.length:Math.max(S.shares.length,num(S.totals.shares)));
   $("#sSn").textContent=NF.format(num(S.totals.snapshots));
   $("#sBy").textContent=fmtB(S.totals.bytes);
   const up=S.hub.uptime_s+(Date.now()-S.upAt)/1000; $("#sUp").textContent=durShort(up).replace(/^(\d+)([smhd])$/,"$1$2");
@@ -1947,15 +1954,16 @@ renderers.stats=function(){
 /* ---- presentation layout: auto at 1600px and wider, or toggled with the button ---- */
 function applyPresent(){
   let pref=null; try{ pref=localStorage.getItem("dbx.present"); }catch(_){}
-  const on=pref==="1"||(pref===null&&window.innerWidth>=1600);
+  const wide=window.innerWidth>=1000;   // presentation type needs a projector-sized screen; phones and tablets never get it
+  const on=wide&&(pref==="1"||(pref===null&&window.innerWidth>=1600));
   const root=document.documentElement; if(root.classList.contains("present")!==on){ root.classList.toggle("present",on); hero.resize(); mark("feed","clients"); }
-  const b=$("#presentBtn"); if(b) b.setAttribute("aria-pressed",on?"true":"false");
+  const b=$("#presentBtn"); if(b){ b.setAttribute("aria-pressed",on?"true":"false"); const t=$("span",b); if(t) t.textContent=on?"Exit presentation":"Present"; b.setAttribute("aria-label",on?"Exit presentation":"Present: bigger text for a projector"); b.title=on?"Back to the normal layout":"Bigger text for a projector"; }
 }
 $("#presentBtn").addEventListener("click",()=>{ const on=!document.documentElement.classList.contains("present"); try{ localStorage.setItem("dbx.present",on?"1":"0"); }catch(_){} applyPresent(); });
 window.addEventListener("resize",applyPresent);
 /* ---- relative timestamps: one cheap timer, only while visible ------------ */
 setInterval(()=>{ if(document.hidden) return;
-  for(const el of document.querySelectorAll("[data-ago]")){ const t=num(el.dataset.ago); const s=ago(t); if(el.textContent!==s) el.textContent=s; }
+  for(const el of document.querySelectorAll("[data-ago]")){ const t=num(el.dataset.ago); let s=ago(t); if(el.dataset.bare) s=s.replace(" ago",""); if(el.textContent!==s) el.textContent=s; }
   if(S.nowAt&&Date.now()-S.nowAt>30000) setNowIdle();
   mark("stats");
 },5000);
@@ -2829,7 +2837,7 @@ function updateShCard(el,s){
   if(el._sig===sig) return; el._sig=sig; clear(el);
   const [k,t]=shSummary(s); const bx=liveBoxes(s); const lk=lockedState();
   el.append(h("div",{class:"chead"},h("span",{class:"shi","aria-hidden":"true"},icon("share")),h("h3",{title:s.name},h("a",{href:"#/s/"+encodeURIComponent(s.name),text:s.name})),h("span",{class:"pill "+k,text:t})));
-  el.append(h("div",{class:"mini"},h("div",null,h("b",{text:statsKnown(s)?fmtB(s.bytes):"counting…"}),h("span",{text:"size"})),h("div",null,h("b",{text:statsKnown(s)?NF.format(s.files):"counting…"}),h("span",{text:"files"})),h("div",null,h("b",{text:s.updated_at?ago(s.updated_at).replace(" ago",""):"never"}),h("span",{text:"last activity"}))));
+  el.append(h("div",{class:"mini"},h("div",null,h("b",{text:statsKnown(s)?fmtB(s.bytes):"counting…"}),h("span",{text:"size"})),h("div",null,h("b",{text:statsKnown(s)?NF.format(s.files):"counting…"}),h("span",{text:"files"})),h("div",null,h("b",{"data-ago":String(s.updated_at||0),"data-bare":"1",text:s.updated_at?ago(s.updated_at).replace(" ago",""):"never"}),h("span",{text:"last activity"}))));
   const rows=h("div",{class:"asgs",role:"list","aria-label":"Boxes that have "+s.name});
   if(!bx.length) rows.append(h("div",{class:"note",style:"margin-top:8px"},"Not on any box yet. Give it to one and it starts syncing."));
   bx.slice(0,4).forEach(b=>rows.append(asgRow({share:s.name,devId:b.device_id,devName:b.device_name,path:b.path,mode:b.mode,state:b.state,error:b.error})));
@@ -2937,14 +2945,23 @@ function nsRender(){
     { const fx=ns.pathErr&&$(".note.warn[role=alert] .btn",b); (fx||(ns.kind==="folder"?(ns.device?pathPick.input:boxPick.input):nameIn)).focus({preventScroll:true}); }
     return; }
   if(ns.step===2){ b.append(h("div",{class:"note",role:"status"},"Creating "+ns.name+"…")); return; }
-  if(ns.step===3){ const r=ns.res; m.setTitle("Share created");
-    const s=findShare(r.name); const bx=s&&r.device?s.boxes.find(x=>x.device_id===r.device):null;
+  if(ns.step===3){ const r=ns.res; const s=findShare(r.name); const bx=s&&r.device?s.boxes.find(x=>x.device_id===r.device):null;
+    const st=bx?bx.state:"empty"; const bn=r.device?nameOf(r.device):"";
+    const row=bx?h("div",{class:"asgs",role:"list","data-tour":"assign-state"},asgRow({share:r.name,devId:bx.device_id,devName:bx.device_name,path:bx.path,mode:bx.mode,state:bx.state,error:bx.error,byShare:false})):null;
+    const again={label:"Make another share",icon:"share",run:()=>{ Object.assign(ns,{step:0,kind:"",name:"",touched:false,path:"",res:null}); nsRender(); }};
+    const done={label:"Done",hint:"Stay on the Shares page.",icon:"check",run:()=>m.close()};
+    if(st==="error"){ m.setTitle("Could not start");
+      b.append(h("div",{class:"note bad",role:"alert"},h("b",{text:r.name+" couldn't start on "+bn+"."}),h("br"),"Nothing was lost: the files on "+bn+" are untouched, and nothing was removed anywhere."),row,
+        optionsList([{label:"Try again with the same folder",hint:"Asks "+bn+" to start "+r.name+" once more.",icon:"live",rec:true,run:()=>retryAssign(r.name,r.device,bx.device_name)},
+          {label:"Open the share to fix the folder",hint:"Switch the folder or remove it from "+bn+" there.",icon:"folder",run:()=>{ ns.m.close(true); nsOpen=null; ns.m=null; S.pushed=0; go("#/s/"+encodeURIComponent(r.name),true); }},
+          again,done])); return; }
+    if(st==="pending"||st==="manual"){ m.setTitle("Share created");
+      b.append(h("div",{class:"celebrate"},h("div",{class:"big",role:"status",text:r.name+" is created"}),h("p",{style:"color:var(--ink2)",text:bn+" is starting. It says Pending until it answers, then Syncing. You can give it to other boxes once "+bn+" is syncing."})),row,
+        optionsList([{label:"Wait for "+bn,hint:"This screen updates by itself.",icon:"live",rec:true,run:()=>toast("Still waiting for "+bn+". This screen updates when it answers.","ok")},again,done])); return; }
+    m.setTitle("Share created");
     b.append(h("div",{class:"celebrate"},h("div",{class:"big",role:"status",text:r.name+" is ready"}),
-      h("p",{style:"color:var(--ink2)",text:r.kind==="folder"?nameOf(r.device)+" will upload "+r.path+". The state below says Pending until it does, then Syncing. Nobody else has it yet.":"It is empty and on no box yet. Give it to a box to start syncing."})),
-      bx?h("div",{class:"asgs",role:"list","data-tour":"assign-state"},asgRow({share:r.name,devId:bx.device_id,devName:bx.device_name,path:bx.path,mode:bx.mode,state:bx.state,error:bx.error,byShare:false})):null,
-      optionsList([{label:"Give it to other boxes",hint:"Pick which boxes get "+r.name+".",icon:"plus",rec:true,tour:"ns-give",run:()=>{ ns.m.close(true); nsOpen=null; ns.m=null; S.shGive=true; S.pushed=0; go("#/s/"+encodeURIComponent(r.name),true); }},
-        {label:"Make another share",icon:"share",run:()=>{ Object.assign(ns,{step:0,kind:"",name:"",touched:false,path:"",res:null}); nsRender(); }},
-        {label:"Done",hint:"Stay on the Shares page.",icon:"check",run:()=>m.close()}])); return; }
+      h("p",{style:"color:var(--ink2)",text:r.kind==="folder"?bn+" is syncing "+r.path+". Nobody else has it yet.":"It is empty and on no box yet. Give it to a box to start syncing."})),row,
+      optionsList([{label:"Give it to other boxes",hint:"Pick which boxes get "+r.name+".",icon:"plus",rec:true,tour:"ns-give",run:()=>{ ns.m.close(true); nsOpen=null; ns.m=null; S.shGive=true; S.pushed=0; go("#/s/"+encodeURIComponent(r.name),true); }},again,done])); return; }
   if(ns.step===4){ const r=ns.err; m.setTitle("Not created");
     b.append(h("div",{class:"note bad"},h("b",{text:"No share was made."}),h("br"),r.err),
       optionsList([{label:"Try again",icon:"live",rec:true,run:()=>nsCreate()},{label:"Back to the form",icon:"back",run:()=>{ ns.step=1; nsRender(); }},{label:"Close",icon:"x",run:()=>m.close()}])); }
@@ -2981,7 +2998,7 @@ function renderShSheet(force){
   if(D.mode==="result") return resultView(D,s);
   D.api.setTitle(D.name);
   const bx=liveBoxes(s);
-  b.append(h("div",{class:"mini"},h("div",null,h("b",{text:statsKnown(s)?fmtB(s.bytes):"counting…"}),h("span",{text:"size"})),h("div",null,h("b",{text:statsKnown(s)?NF.format(s.files):"counting…"}),h("span",{text:"files"})),h("div",null,h("b",{text:s.updated_at?ago(s.updated_at).replace(" ago",""):"never"}),h("span",{text:"last activity"}))),
+  b.append(h("div",{class:"mini"},h("div",null,h("b",{text:statsKnown(s)?fmtB(s.bytes):"counting…"}),h("span",{text:"size"})),h("div",null,h("b",{text:statsKnown(s)?NF.format(s.files):"counting…"}),h("span",{text:"files"})),h("div",null,h("b",{"data-ago":String(s.updated_at||0),"data-bare":"1",text:s.updated_at?ago(s.updated_at).replace(" ago",""):"never"}),h("span",{text:"last activity"}))),
     h("div",{style:"display:flex;justify-content:space-between;align-items:center;gap:10px"},h("h3",{style:"font-size:1.1875rem",text:"On these boxes"}),h("span",{class:"pill viol",text:String(bx.length)})));
   const rows=h("div",{class:"asgs",role:"list","aria-label":"Boxes that have "+D.name,"data-tour":"share-boxes"});
   if(!bx.length) rows.append(h("div",{class:"note"},"No box has this share yet. Give it to one to start syncing."));
