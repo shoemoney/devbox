@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -148,6 +149,8 @@ func (d *Daemon) runManaged(ctx context.Context) {
 					d.logf("save retired assignments: %v", e)
 				}
 			}
+			// Retire removed workers before reusing their folders, regardless of share name order.
+			sort.SliceStable(assignments, func(i, j int) bool { return assignments[i].Desired == "removed" && assignments[j].Desired != "removed" })
 			for _, a := range assignments {
 				if ctx.Err() != nil {
 					return
@@ -473,6 +476,18 @@ func (d *Daemon) prepareManaged(a proto.Assignment) (config.Mount, error) {
 	identity, _ := json.Marshal(struct{ Hub, Share string }{d.cfg.Hub, a.Share})
 	b, _ := os.ReadFile(marker)
 	owned := string(b) == string(identity)
+	// Only a valid marker from this hub with no remaining managed assignment
+	// may be retired. Unknown or foreign ownership remains a conflict.
+	var previous struct{ Hub, Share string }
+	retire := false
+	if !owned && json.Unmarshal(b, &previous) == nil && previous.Hub == d.cfg.Hub && previous.Share != "" {
+		retire = true
+		for _, other := range d.cfg.Mounts {
+			if other.Managed && other.Hub == previous.Hub && other.Share == previous.Share {
+				retire = false
+			}
+		}
+	}
 	info, e := os.Stat(root)
 	if a.PublishFrom != "" {
 		if e != nil {
@@ -490,7 +505,7 @@ func (d *Daemon) prepareManaged(a proto.Assignment) (config.Mount, error) {
 		if e != nil {
 			return m, e
 		}
-		if len(entries) > 0 && !owned && a.PublishFrom == "" {
+		if len(entries) > 0 && !owned && !retire && a.PublishFrom == "" {
 			return m, fmt.Errorf("directory is non-empty and does not belong to this share; choose an empty folder (files were left untouched)")
 		}
 	} else if !os.IsNotExist(e) {
@@ -517,6 +532,25 @@ func (d *Daemon) prepareManaged(a proto.Assignment) (config.Mount, error) {
 	}
 	if md.Mode()&os.ModeSymlink != 0 {
 		return m, fmt.Errorf(".devbox must not be a symlink")
+	}
+	if retire {
+		mi, err := os.Lstat(marker)
+		if err != nil || !mi.Mode().IsRegular() {
+			return m, fmt.Errorf("cannot retire managed folder ownership: marker must be a regular file")
+		}
+		var retired string
+		for stamp := time.Now().Unix(); ; stamp++ {
+			retired = fmt.Sprintf("%s.retired-%d", marker, stamp)
+			if _, err := os.Lstat(retired); os.IsNotExist(err) {
+				break
+			} else if err != nil {
+				return m, err
+			}
+		}
+		if e = os.Rename(marker, retired); e != nil {
+			return m, fmt.Errorf("cannot retire managed folder ownership: %w", e)
+		}
+		d.logf("retired managed folder ownership for %s to %s; every file retained", previous.Share, retired)
 	}
 	f, e := os.OpenFile(marker, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if e == nil {

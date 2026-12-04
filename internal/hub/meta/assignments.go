@@ -273,20 +273,56 @@ func (d *DB) AssignmentWritable(device, share string) (bool, error) {
  WHERE a.share=? AND a.device<>? AND a.desired='present' AND a.publish_from<>'' AND COALESCE(s.head_snapshot,'')='')`, device, share, share, share, device).Scan(&writable)
 	return writable, e
 }
+
+// ReportAssignment reports whether a status was accepted, including unchanged reports.
 func (d *DB) ReportAssignment(device string, s proto.AssignmentStatus) (bool, error) {
+	ok, _, err := d.ReportAssignmentChanged(device, s)
+	return ok, err
+}
+
+// ReportAssignmentChanged atomically compares and stores status, so simultaneous
+// retries cannot emit duplicate activity. Path/mode updates are still persisted.
+func (d *DB) ReportAssignmentChanged(device string, s proto.AssignmentStatus) (accepted, changedStatus bool, err error) {
+	tx, e := d.sql.Begin()
+	if e != nil {
+		return false, false, e
+	}
+	defer tx.Rollback()
+	defer func() {
+		if err == nil {
+			err = tx.Commit()
+		}
+		if err != nil {
+			accepted, changedStatus = false, false
+		}
+	}()
+	// Acquire the write lock before reading the previous state.
+	if _, e = tx.Exec(`UPDATE assignments SET state=state WHERE 0`); e != nil {
+		return false, false, e
+	}
+	table := "manual_mounts"
 	if s.Managed {
-		r, e := d.sql.Exec(`UPDATE assignments SET state=?,error=?,actual_path=CASE WHEN ?='' THEN actual_path ELSE ? END WHERE device=? AND share=? AND revision=? AND ((desired='removed' AND ? IN ('removed','error')) OR (desired='present' AND ? IN ('syncing','error')))`, s.State, s.Error, s.Path, s.Path, device, s.Share, s.Revision, s.State, s.State)
+		table = "assignments"
+	}
+	var state, message string
+	e = tx.QueryRow(`SELECT state,error FROM `+table+` WHERE device=? AND share=?`, device, s.Share).Scan(&state, &message)
+	if e != nil && e != sql.ErrNoRows {
+		return false, false, e
+	}
+	changed := e == sql.ErrNoRows || state != s.State || message != s.Error
+	if s.Managed {
+		r, e := tx.Exec(`UPDATE assignments SET state=?,error=?,actual_path=CASE WHEN ?='' THEN actual_path ELSE ? END WHERE device=? AND share=? AND revision=? AND ((desired='removed' AND ? IN ('removed','error')) OR (desired='present' AND ? IN ('syncing','error')))`, s.State, s.Error, s.Path, s.Path, device, s.Share, s.Revision, s.State, s.State)
 		if e != nil {
-			return false, e
+			return false, false, e
 		}
 		n, e := r.RowsAffected()
-		return n > 0, e
+		return n > 0, n > 0 && changed, e
 	}
 	if s.State != "manual" {
-		return false, fmt.Errorf("manual mount state must be manual")
+		return false, false, fmt.Errorf("manual mount state must be manual")
 	}
-	_, e := d.sql.Exec(`INSERT INTO manual_mounts VALUES(?,?,?,?,?,?) ON CONFLICT(device,share) DO UPDATE SET path=excluded.path,mode=excluded.mode,state=excluded.state,error=excluded.error`, device, s.Share, s.Path, s.Mode, s.State, s.Error)
-	return e == nil, e
+	_, e = tx.Exec(`INSERT INTO manual_mounts VALUES(?,?,?,?,?,?) ON CONFLICT(device,share) DO UPDATE SET path=excluded.path,mode=excluded.mode,state=excluded.state,error=excluded.error`, device, s.Share, s.Path, s.Mode, s.State, s.Error)
+	return e == nil, e == nil && changed, e
 }
 
 type AssignmentBox struct {
