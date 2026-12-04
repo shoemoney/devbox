@@ -50,13 +50,16 @@ func TestManagedAssignmentsLive(t *testing.T) {
 	writeF(t, manual, "keep.txt", "manual")
 	db.CreateShare("manual", ids["B"], 1)
 	cfgA := config.Daemon{Hub: srv.URL, Bearer: bearerA, ManagedRoot: filepath.Join(base, "a")}
-	cfgB := config.Daemon{Hub: srv.URL, Bearer: bearerB, ManagedRoot: filepath.Join(base, "b"), Mounts: []config.Mount{{Hub: srv.URL, Share: "manual", Local: manual}}}
+	cfgB := config.Daemon{AllowAnyPath: true, Hub: srv.URL, Bearer: bearerB, ManagedRoot: filepath.Join(base, "b"), Mounts: []config.Mount{{Hub: srv.URL, Share: "manual", Local: manual}}}
 	da, e := New(t.TempDir(), cfgA, "A", t.Logf)
 	if e != nil {
 		t.Fatal(e)
 	}
 	dbb, e := New(t.TempDir(), cfgB, "B", t.Logf)
 	if e != nil {
+		t.Fatal(e)
+	}
+	if e = config.SaveDaemon(dbb.dir, cfgB); e != nil { // as `devbox join`/`mount` would have
 		t.Fatal(e)
 	}
 	stop := startDaemons(t, da, dbb)
@@ -216,7 +219,7 @@ func TestManagedRefetchOnReconnect(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	d, e := New(t.TempDir(), config.Daemon{Hub: srv.URL, Bearer: "test"}, "test", t.Logf)
+	d, e := New(t.TempDir(), config.Daemon{AllowAnyPath: true, Hub: srv.URL, Bearer: "test"}, "test", t.Logf)
 	if e != nil {
 		t.Fatal(e)
 	}

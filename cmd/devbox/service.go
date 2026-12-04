@@ -78,7 +78,7 @@ func planService(platform, home, dir, exe, username, uid string, install bool) (
 	switch platform {
 	case "linux":
 		p.path = filepath.Join(xdg, "systemd", "user", name+".service")
-		p.content = "[Unit]\nDescription=devbox sync daemon\nAfter=network-online.target\n\n[Service]\nExecStart=" + serviceSystemd(exe) + " service run " + serviceSystemd(xdg) + "\nRestart=always\nRestartSec=3\n\n[Install]\nWantedBy=default.target\n"
+		p.content = "[Unit]\nDescription=devbox sync daemon\nAfter=network-online.target\n\n[Service]\nExecStart=" + serviceSystemd(exe) + " service run " + serviceSystemd(xdg) + "\nRestart=always\nRestartSec=3\nRestartPreventExitStatus=75\n\n[Install]\nWantedBy=default.target\n"
 		if install {
 			p.commands = [][]string{{"loginctl", "--no-ask-password", "enable-linger", username}, {"systemctl", "--user", "daemon-reload"}, {"systemctl", "--user", "enable", "--now", p.path}, {"systemctl", "--user", "restart", name + ".service"}}
 		} else {
@@ -107,6 +107,64 @@ func planService(platform, home, dir, exe, username, uid string, install bool) (
 		return p, fmt.Errorf("background service unsupported on %s; run devbox start in a supervised session", platform)
 	}
 	return p, nil
+}
+
+// legacyService describes the unit/agent/task that install.sh and install.ps1
+// created before per-config services existed. It runs `devbox start` on the same
+// config dir, so leaving it next to devbox-<hash> makes the second one crash-loop
+// on the pidfile. Install retires it; uninstall leaves it alone.
+func planLegacyService(platform, home, dir, uid string) servicePlan {
+	var p servicePlan
+	switch platform {
+	case "linux":
+		p.path = filepath.Join(filepath.Dir(dir), "systemd", "user", "devbox.service")
+		p.commands = [][]string{{"systemctl", "--user", "disable", "--now", "devbox.service"}}
+	case "darwin":
+		label := "ai.shoemoney.devbox"
+		p.path = filepath.Join(home, "Library", "LaunchAgents", label+".plist")
+		p.commands = [][]string{{"launchctl", "bootout", "gui/" + uid + "/" + label}}
+	case "windows":
+		p.commands = [][]string{{"powershell.exe", "-NoProfile", "-NonInteractive", "-Command", `Stop-ScheduledTask -TaskName 'devbox' -ErrorAction SilentlyContinue; Unregister-ScheduledTask -TaskName 'devbox' -Confirm:$false -ErrorAction SilentlyContinue`}}
+	}
+	return p
+}
+
+// retireLegacyService removes the old single-name service, best effort: it is
+// only acted on when its file exists (linux/macOS) and failures never block install.
+func retireLegacyService(p servicePlan) {
+	if p.path != "" {
+		if _, err := os.Stat(p.path); err != nil {
+			return
+		}
+	}
+	for _, args := range p.commands {
+		_ = exec.Command(args[0], args[1:]...).Run()
+	}
+	if p.path != "" {
+		_ = os.Remove(p.path)
+	}
+}
+
+var noManagerPattern = regexp.MustCompile(`(?i)failed to connect to bus|not been booted with systemd|system has not been booted|XDG_RUNTIME_DIR|no medium found|executable file not found|no such file or directory|connection refused|could not find domain|bootstrap failed.*(input/output|domain does not support)`)
+
+// noUserManager reports whether this session has no user service manager to
+// install into (containers, WSL1, `sudo` root shells, bare SSH on a minimal box).
+func noUserManager(platform string, lookPath func(string) (string, error), getenv func(string) string) bool {
+	if platform != "linux" {
+		return false
+	}
+	if _, err := lookPath("systemctl"); err != nil {
+		return true
+	}
+	return getenv("XDG_RUNTIME_DIR") == ""
+}
+
+func noUserManagerError(detail string) error {
+	msg := "no user service manager is available in this session"
+	if d := strings.TrimSpace(detail); d != "" {
+		msg += " (" + d + ")"
+	}
+	return fmt.Errorf("%s\nOptions: [1 recommended] devbox start (run the sync in this session now); [2] log in with a desktop or systemd user session and retry devbox service install; [3] exit without a background service", msg)
 }
 
 func serviceCmd() *cobra.Command {
@@ -153,6 +211,12 @@ func serviceCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if install && noUserManager(runtime.GOOS, exec.LookPath, os.Getenv) {
+				return noUserManagerError("systemctl or XDG_RUNTIME_DIR missing")
+			}
+			if install {
+				retireLegacyService(planLegacyService(runtime.GOOS, home, dir, u.Uid))
+			}
 			if install && p.path != "" {
 				if err = os.MkdirAll(filepath.Dir(p.path), 0700); err != nil {
 					return err
@@ -173,6 +237,9 @@ func serviceCmd() *cobra.Command {
 				c := exec.Command(args[0], args[1:]...)
 				b, e := c.CombinedOutput()
 				if e != nil {
+					if install && noManagerPattern.Match(b) {
+						return noUserManagerError(strings.TrimSpace(string(b)))
+					}
 					return fmt.Errorf("%s: %w: %s\nOptions: [1 recommended] fix the user service/session and retry devbox service %s; [2] run devbox start in the foreground; [3] exit and inspect with devbox doctor", args[0], e, b, cmd.Name())
 				}
 			}
@@ -200,6 +267,16 @@ func serviceCmd() *cobra.Command {
 		}
 		if err := os.Setenv("XDG_CONFIG_HOME", args[0]); err != nil {
 			return err
+		}
+		dir, err := config.Dir()
+		if err != nil {
+			return err
+		}
+		if _, running := runningPid(dir); running {
+			// Another daemon owns this config. Exit 75 so the unit (which lists it in
+			// RestartPreventExitStatus) stays down instead of crash-looping.
+			fmt.Fprintln(cmd.ErrOrStderr(), "devbox is already running for this config; not starting a second copy")
+			os.Exit(75)
 		}
 		return startCmd().RunE(cmd, nil)
 	}})

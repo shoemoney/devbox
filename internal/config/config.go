@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"time"
 
 	"github.com/BurntSushi/toml"
 )
@@ -53,11 +54,14 @@ type Mount struct {
 // Daemon is daemon.toml: which hub this device joined (with its bearer token and
 // device id) and what it mounts.
 type Daemon struct {
-	ManagedRoot string  `toml:"managed_root,omitempty"`
-	Hub         string  `toml:"hub,omitempty"`
-	DeviceID    string  `toml:"device_id,omitempty"`
-	Bearer      string  `toml:"bearer,omitempty"`
-	Mounts      []Mount `toml:"mount"`
+	ManagedRoot string `toml:"managed_root,omitempty"`
+	// AllowAnyPath is the local opt-in that lets dashboard assignments place a
+	// share outside ManagedRoot. Only an edit of this file on the box sets it.
+	AllowAnyPath bool    `toml:"allow_any_path,omitempty"`
+	Hub          string  `toml:"hub,omitempty"`
+	DeviceID     string  `toml:"device_id,omitempty"`
+	Bearer       string  `toml:"bearer,omitempty"`
+	Mounts       []Mount `toml:"mount"`
 }
 
 func daemonPath(dir string) string { return filepath.Join(dir, "daemon.toml") }
@@ -167,4 +171,70 @@ func SaveState(dir string, m map[string]string) error {
 		return err
 	}
 	return os.Rename(tmp, statePath(dir))
+}
+
+// lockDaemon takes a cross-process lock next to daemon.toml (O_EXCL lock file,
+// portable to Windows). A lock older than 30s belongs to a crashed process and
+// is broken. The returned func releases it.
+func lockDaemon(dir string) (func(), error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	lock := filepath.Join(dir, ".daemon.lock")
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		f, err := os.OpenFile(lock, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err == nil {
+			f.Close()
+			return func() { os.Remove(lock) }, nil
+		}
+		if !os.IsExist(err) {
+			return nil, err
+		}
+		if st, e := os.Stat(lock); e == nil && time.Since(st.ModTime()) > 30*time.Second {
+			os.Remove(lock)
+			continue
+		}
+		if time.Now().After(deadline) {
+			return nil, err
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// UpdateDaemon re-reads daemon.toml under a file lock, applies fn to the fresh
+// copy and saves it. Long-running processes must use this instead of saving a
+// copy loaded at startup, which would overwrite edits made by the CLI since.
+func UpdateDaemon(dir string, fn func(*Daemon)) (Daemon, error) {
+	unlock, err := lockDaemon(dir)
+	if err != nil {
+		return Daemon{}, err
+	}
+	defer unlock()
+	d, err := LoadDaemon(dir)
+	if err != nil {
+		return d, err
+	}
+	fn(&d)
+	return d, SaveDaemon(dir, d)
+}
+
+// MergeManaged replaces the managed mounts in the on-disk config with the given
+// managed mounts and leaves every other field and every manual mount exactly as
+// the file has it now. Pass the share names whose managed entries to drop.
+func MergeManaged(dir string, keep []Mount) (Daemon, error) {
+	return UpdateDaemon(dir, func(d *Daemon) {
+		out := d.Mounts[:0:0]
+		for _, m := range d.Mounts {
+			if !m.Managed {
+				out = append(out, m)
+			}
+		}
+		for _, m := range keep {
+			if m.Managed {
+				out = append(out, m)
+			}
+		}
+		d.Mounts = out
+	})
 }
