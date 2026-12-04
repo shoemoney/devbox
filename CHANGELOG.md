@@ -12,7 +12,12 @@ All notable changes to devbox. Newest first. Dates are release dates.
 - 🔐 **Dashboard on the tailnet over HTTPS** (`--dashboard-tailscale`): view open to tailnet members; admin limited to `--dashboard-admin-user` logins or an explicit Tailscale capability; `--dashboard-admin=false`, `--dashboard-trust-loopback`, `--dashboard-allow-tagged`, `--dashboard-public-url`, `--dashboard-host`.
 - 🙈 **`.devignore` in every directory** with the same rules and matching as `.gitignore`, checked against real `git`; edits apply on the next sync without a restart.
 - 📡 **LAN sync (opt-in, `[lan] enabled = true`):** boxes on the same network swap chunks directly over mutual TLS pinned to device keys, authorised by short-lived hub rosters, hash-verified, falling back to the hub.
+- 🪄 **One pasted line, syncing:** the dashboard's add-a-box line can also mount a chosen share and install a per-user background service (systemd user unit on Linux; launchd and a logon task on macOS and Windows, which resume at login).
+- 🏷️ `devbox join --name` and `DEVBOX_DEVICE_NAME` set a box's display name.
 - 🎬 `scripts/dashboard-demo.sh`: a throwaway hub plus three busy clients for demos.
+
+### Changed
+- 🪶 **Much lighter on big trees:** push reads only the chunks the hub is missing, unchanged files are not re-read on rescans (cached hashes with racy-timestamp protection), and pulls write up to 8 files at a time with durable fsyncs. Measured on one machine with 50,000 files (3 GiB): sender peak memory 174 MiB (was 5.3 GiB) and a full first sync in 227 s (the previous build had about 750 files across after 17 minutes).
 
 ### Fixed
 - Push conflicts retry with peer edits preserved; hub push acceptance is atomic; the shell installer keeps literal bin directory paths.
