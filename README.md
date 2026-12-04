@@ -129,6 +129,11 @@ working files you are editing across your machines, including uncommitted work.
 - **Hooks and visibility.** Run lifecycle hooks, inspect JSON status, diagnose
   problems with `doctor`, and enable the hub's built-in live dashboard.
 
+## 🎬 1 · 2 · 3
+
+Start a hub, paste one line on each computer, then share folders from your phone.
+The whole walkthrough, plus a filming script, is in **[docs/demo.md](docs/demo.md)**.
+
 ## ⚡ Install
 
 **Linux / macOS client:**
@@ -299,8 +304,9 @@ probes the host-network API, so it must be replaced for tailnet-only mode.
 Hub administration includes `token`, `readonly`, `revoke`, `member`, `principal`,
 `share ls`, `device ls`, `backup`, `fsck`, and `gc`. Run `<command> --help` for
 arguments. Memberships support viewer, editor, admin, and owner roles; this
-release's membership layer enforces writes. Read-side ACL enforcement remains
-planned, so use a hub for a trusted group rather than mutually untrusted tenants.
+release's membership layer enforces writes. Shares managed from the dashboard are
+per box and deny-by-default for reads and writes; older shares without assignments
+keep the earlier write-only enforcement, so use a hub for a trusted group.
 
 ## 📊 Built-in dashboard
 
