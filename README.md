@@ -315,6 +315,25 @@ separate from the API, and local by default. Use `--dashboard-token` when exposi
 it beyond loopback. `/healthz`, `/readyz`, and Prometheus `/metrics` are available
 on the API listener; `--metrics-token` can restrict metrics access.
 
+The dashboard APIs expose live wire bytes and rates (including gzip), connected
+client streams, per-client transfer history and a persistent activity log.
+`/api/clients` lists clients; `/api/log` supports cursor pagination and device,
+share, type and path filters. Snapshot-manifest downloads are labelled inferred:
+they indicate a requested snapshot, not proof that all files were applied.
+Wire totals restart with the hub; the SQLite activity log survives restarts and
+is included in hub backups. File lists cap at 300 while counts cover every change.
+
+File paths are visible by default. Pass `--dashboard-record-files=false` to omit
+names from new records while retaining counts and sizes. Existing log rows keep
+their names until pruned. Retention defaults to seven days and 10,000 rows; change
+it with `--dashboard-log-retention=168h` and `--dashboard-log-max-rows=10000`.
+All dashboard APIs and the SSE feed use the existing dashboard token gate.
+
+Run `scripts/dashboard-demo.sh` for a disposable local hub and three syncing
+clients generating mixed-size file edits and deletions. It prints its dashboard
+URL; Ctrl-C stops every demo process and removes its data. Set `PORT=8288` for the
+hub and `DASH=8299` (or pass the dashboard port as the first argument).
+
 ## ⚙️ Configuration
 
 Machine configuration lives at `$XDG_CONFIG_HOME/devbox`, otherwise
