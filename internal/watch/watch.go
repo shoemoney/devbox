@@ -89,6 +89,7 @@ func (w *Watcher) addTree(root string) error {
 func (w *Watcher) loop() {
 	var timer *time.Timer
 	var timerC <-chan time.Time
+	rulesDirty := false
 	for {
 		select {
 		case <-w.done:
@@ -104,13 +105,7 @@ func (w *Watcher) loop() {
 			rel = filepath.ToSlash(rel)
 			if ignore.IsFile(rel) {
 				w.ig.Refresh()
-				for _, dir := range w.fsw.WatchList() {
-					r, _ := filepath.Rel(w.root, dir)
-					if r != "." && w.ig.Match(filepath.ToSlash(r), true) {
-						_ = w.fsw.Remove(dir)
-					}
-				}
-				_ = w.addTree(w.root)
+				rulesDirty = true
 			} else {
 				info, _ := os.Stat(ev.Name)
 				if w.ig.Match(rel, info != nil && info.IsDir()) {
@@ -139,6 +134,19 @@ func (w *Watcher) loop() {
 			timerC = timer.C
 		case <-timerC:
 			timerC = nil
+			// A pull can write hundreds of rule files. Rebuild subscriptions
+			// once per settled batch, never once per fsnotify event.
+			if rulesDirty {
+				rulesDirty = false
+				w.ig.Refresh()
+				for _, dir := range w.fsw.WatchList() {
+					r, _ := filepath.Rel(w.root, dir)
+					if r != "." && w.ig.Match(filepath.ToSlash(r), true) {
+						_ = w.fsw.Remove(dir)
+					}
+				}
+				_ = w.addTree(w.root)
+			}
 			select {
 			case w.events <- struct{}{}:
 			default: // a pending signal is already queued; coalesce
