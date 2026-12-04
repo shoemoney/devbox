@@ -1,0 +1,95 @@
+{
+  "commit": "b438275",
+  "method": {
+    "pages": [
+      "Live",
+      "Boxes",
+      "Shares",
+      "Log",
+      "Help",
+      "box details drawer",
+      "share details drawer",
+      "New Share flow and recovery",
+      "Give flow",
+      "Remove and Delete confirmations",
+      "onboarding address and system steps"
+    ],
+    "widths": [
+      "390×844",
+      "820×1180",
+      "1920×1080"
+    ],
+    "interactions": [
+      "Real T3 browser session at port 18899, navigated all four routes and scrolled to the document bottom at each width. Browser scrollWidth equaled viewport width in all 12 checks.",
+      "Created jury-sol from a missing laptop folder, observed wait and failure, changed to ~/projects/jury-sol, and saw the ready state. Gave the share to desktop, verified the 13 B README.md upload and desktop download in Log, switched desktop to Read & write and then Read only, canceled and confirmed desktop removal, canceled and confirmed typed deletion. The list returned to myapp only.",
+      "Searched real Log by README.md using Enter and matched the two jury-sol transfer rows. Saw rate-limit feedback earlier in the session, and later saw normal results.",
+      "Opened help and detail drawers, observed active nav, pressed permissions, primary, secondary, icon, danger, disabled and hover treatments. Tab exposed a 3 px blue focus outline on a file row. Escape dismissed onboarding before command generation. Step 1 rejected loopback as a remote address, and a documentation-only address allowed the system step.",
+      "Enabled Present at 1920×1080. Used ?demo=1 independently for populated presentation and sampled its moving scene separately."
+    ],
+    "actual_graphics_backends": {
+      "real_hero": "WebGL2, browser engine badge and recorded fallback",
+      "atmosphere": "WebGL2, rendered canvas dataset and active WebGL2 context",
+      "demo_hero": "WebGL2 via ANGLE Vulkan SwiftShader (software), unmasked renderer queried on the active context",
+      "webgpu": "Preview console reported no adapter for both layers. No hardware capture was available in the supplied round directory at review time."
+    }
+  },
+  "scores": {
+    "Readability": 9,
+    "Visual impact": 9,
+    "Buttons and controls": 8,
+    "Icons and hierarchy": 9,
+    "Responsive usability": 8,
+    "End-to-end clarity": 8,
+    "Motion and quality": 8
+  },
+  "reasons": {
+    "Readability": "Headings, state text and small transfer metadata are dark with strong hierarchy at both endpoints. The Live map footer renders the basic connected count as '3 boxes connecte…' at 390 px.",
+    "Visual impact": "The faint cubes, map and network nodes hold together across light routes and the populated demo adds visible depth. At 390 px the network map can crop an entire node center and pin its label against the frame, weakening the composition.",
+    "Buttons and controls": "The styled nav, 48–52 px modal controls, prominent selected permission and typed-delete disabled treatment are legible. Keyboard focus is visibly outlined on the file row, but the first keyboard action offered by Skip to content changes route and drops focus to BODY.",
+    "Icons and hierarchy": "Directional cloud arrows, text and path arrows are clear even without color. The audit presentation reuses the share-grant icon and text for permission-only changes, so the three desktop events look like three grants.",
+    "Responsive usability": "No page-level overflow across 12 route/width combinations, and the narrow sheets scroll to expose actions. The phone Live map does not contain all three node centers through its motion, and clips the connected count.",
+    "End-to-end clarity": "The assigned real fixture recovered from a missing folder, transferred to desktop, switched permissions, and allowed cancellation and confirmation of both destructive actions. Log misleadingly described both permission switches as fresh grants and labeled a hub-only deletion 'unknown box'.",
+    "Motion and quality": "A recorded phone WebGL2 contact sheet shows cube motion and continuity on Live and across navigation. The graphics tooltip describes SwiftShader rendering as 'on your GPU' and repeats the adapter error. WebGPU and reduced-motion runtime remain unassessed."
+  },
+  "overall": 8.4,
+  "findings": [
+    {
+      "criterion": "Buttons and controls",
+      "severity": "major",
+      "where": "Keyboard Skip to content link, Shares route",
+      "problem": "Activating the link changed #/shares to #main, switched the screen and title to Live, and left focus on BODY. Keyboard users lose their chosen page instead of bypassing navigation.",
+      "fix": "Keep the active router hash intact and move focus to the main landmark programmatically, with a focusable landmark and appropriate scrolling.",
+      "verify": "Open each non-Live route, Tab to Skip to content and press Enter. Confirm the route and heading remain, focus lands on the landmark, and the next Tab reaches page controls."
+    },
+    {
+      "criterion": "Responsive usability",
+      "severity": "minor",
+      "where": "Real phone Live at 390×844, real-phone-live.png and real-phone-webgl2-contact.png",
+      "problem": "At one sampled frame desktop's green node center was outside the right edge of the map while its label was pushed to the edge; the footer persistently truncated the connected count beside WebGL2.",
+      "fix": "Use tighter phone camera framing or safe insets for node positions. Give the count a full-width line or a compact accessible label.",
+      "verify": "Watch a complete orbit with the three-client fixture at 390×844. Confirm every node center and label stays inside the frame and the connected count is fully readable."
+    },
+    {
+      "criterion": "End-to-end clarity",
+      "severity": "minor",
+      "where": "Real Log, desktop jury-sol events and delete row after cleanup",
+      "problem": "One grant and two permission changes present as three identical 'gave a share to a box' audit entries. The hub-only share deletion renders 'unknown box' as its leading label.",
+      "fix": "Use the permission-change event and mode in the audit label. Use Hub for share-level events with no box target.",
+      "verify": "Grant a new share, flip the recipient to each permission mode, and delete it. Check the log identifies the grant, both access changes, and the hub-level deletion distinctly."
+    },
+    {
+      "criterion": "Motion and quality",
+      "severity": "minor",
+      "where": "Live WebGL2 badge popover in T3 preview",
+      "problem": "The popover says the scene is drawn 'on your GPU', but the active unmasked renderer was ANGLE SwiftShader. The no-adapter reason appears twice.",
+      "fix": "Label the rendering API accurately without claiming hardware acceleration. Show the shared fallback reason once.",
+      "verify": "Open the popover in a SwiftShader-only Chrome session and a hardware WebGPU session. Compare reported rendering paths against live contexts and verify fallback explanation appears once."
+    }
+  ],
+  "not_assessed": [
+    "Hardware WebGPU animation, production/deployed temporal gate, and the injected-flash regression. The preview had no WebGPU adapter and the parent hardware captures were absent from the supplied round directory.",
+    "OS-level prefers-reduced-motion. This T3 tab reported false and its appearance tool changes only the color scheme.",
+    "Enrollment command, join token and installation by scope. Stopped at system selection and closed the flow.",
+    "Dashboard automated suites by scope. This was a browser design jury review."
+  ]
+}

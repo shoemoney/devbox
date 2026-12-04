@@ -19,3 +19,12 @@ Subject and fixed criteria: rubric.md. Best: none yet.
 Pending implementation and harness.
 - Shared preview exposes navigator.gpu but both high-performance and low-power requestAdapter checks returned null (2026-12-04); reported missing adapter to T3. Use shared preview for UI/fallback and authorized hueb Chrome/Apple Metal for actual WebGPU and temporal capture. Capture script source moves through git.
 - Older iPhone WebKit install/check was stopped at its background timeout. Its processes are gone and /tmp/devbox-iphone was removed from hueb; no Safari/WebKit verification is claimed. The new hardware check uses an isolated Chrome/Metal runner and does not depend on that installer.
+
+## Round1
+- UI commit8f23fc9, capture scripts subsequently improved without changing UI.
+- Codex reviewer:9,9,8,9,8,8,8, overall8.4 (eyeballed); real browser workflows and all12 route/width checks. Missing-folder recovery, transfer, read-only and remove/delete confirmed.
+- Parent: vet/full race pass. WebGPU compositor streams on hueb at1440×1000 and390×844 pass temporal detector; reduced motion and Canvas fallback pass; all11 flash/freeze/legitimate-transition mutation checks pass. Completed GPU submissions recorded; actual composited frames advance.
+- Screenshot-at-scroll capture produced displaced page/header artifacts; compositor streams pass. Retain both and do not treat capture artifacts as product flashes.
+- Fix commit1bfd743 addresses skip-link routing/focus, resize framing, readable phone footer, access-change audit semantics, truthful renderer labels, reduced-motion live resume, and medium-width Present header.
+- Rebuild initially raced shutdown of the previous fixture and hit SQLITE_BUSY. That failed attempt is not verification; the old fixture is now fully stopped, ports are clear, and a fresh fixture is being started. Must compare served asset to current source before trusting browser checks.
+- Kimi seat unavailable; user replacement/path choice remains pending, no replacement dispatched.

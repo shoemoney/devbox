@@ -2,6 +2,16 @@
 
 All notable changes to devbox. Newest first. Dates are release dates.
 
+## [2.5.0] — 2026-12-04
+### Added
+- A white dashboard theme with crisp dark typography and a faint, dimensional WebGPU landscape: lit contour terrain, drifting translucent boxes, and gentle pointer/scroll response. WebGL2 and Canvas fallbacks keep the same visual identity.
+- Consistent styled buttons, inputs, tabs and meaningful local Font Awesome icons throughout Live, Boxes, Shares, Log, drawers and setup. Large labels, keyboard focus and touch targets remain readable on phones and projectors.
+
+### Fixed
+- Skip to content keeps the current page and focuses its main landmark. Phone maps frame nodes immediately on resize and give idle summaries room to wrap.
+- Share audit entries distinguish initial grants, access changes and folder updates; hub-level share events identify the Hub.
+- Atmosphere animation resumes when reduced motion is turned off live. Graphics details name the actual rendering APIs without assuming hardware acceleration.
+
 ## [2.4.6] — 2026-12-04
 ### Changed
 - Replaced the dashboard’s pink accent with electric blue, paired with cyan for uploads. Updated gradients, logos, download charts and all three map renderers, including their accessible descriptions.
