@@ -1,16 +1,16 @@
-13:05:25 hub ok v2.4.4
-13:05:35 box a pasted the line in 0.4s; 1 joined line(s); version devbox v2.4.4
-13:05:45 box b pasted the line in 0.4s; 1 joined line(s); version devbox v2.4.4
-13:05:48 both boxes on the dashboard: ae7b0086d1a59122 a19c039feb0df77c
-13:05:48 New share: {"name":"e2e130525","ok":true}
-13:05:48 Give to box B: {"adopted":0,"ok":true}
-13:05:49 box B has src/app.py after 0.9s: print("hello from the cloud demo")
-13:05:49 build/ ignored on B: yes-good
-13:05:50 edit on B reached A after 1.1s: 1
-e2e130525 [('e2e130525-a', 'rw', 'syncing'), ('e2e130525-b', 'rw', 'syncing')]
-e2e130525-a syncing  /root/projects/myapp
-e2e130525-b syncing  /root/devbox/e2e130525
-13:05:50 remove B: {"message":"Assignment removed. Every file stays on the box and hub.","ok":true}
-13:05:51 delete share: {"message":"Deleted e2e130525. 1 box(es) stopped syncing it and kept every file.","ok":true,"removed_from":1}
-13:05:51 delete box ae7b0086d1a59122: {"ok":true}
-13:05:51 delete box a19c039feb0df77c: {"ok":true}
+13:23:51 hub ok v2.4.5
+13:24:21 box a pasted the line in 0.4s; 1 joined line(s); version devbox v2.4.5
+13:24:36 box b pasted the line in 1.4s; 1 joined line(s); version devbox v2.4.5
+13:24:39 both boxes on the dashboard: 0e55d6f4fa617a76 db1a8ff36fa836e5
+13:24:39 New share: {"name":"e2e132350","ok":true}
+13:24:39 Give to box B: {"adopted":0,"ok":true}
+13:24:40 box B has src/app.py after 0.9s: print("hello from the cloud demo")
+13:24:40 build/ ignored on B: yes-good
+13:24:41 edit on B reached A after 1.1s: 1
+e2e132350 [('e2e132350-a', 'rw', 'syncing'), ('e2e132350-b', 'rw', 'syncing')]
+e2e132350-a syncing  /root/projects/myapp
+e2e132350-b syncing  /root/devbox/e2e132350
+13:24:42 remove B: {"message":"Assignment removed. Every file stays on the box and hub.","ok":true}
+13:24:42 delete share: {"message":"Deleted e2e132350. 1 box(es) stopped syncing it and kept every file.","ok":true,"removed_from":1}
+13:24:42 delete box 0e55d6f4fa617a76: {"ok":true}
+13:24:42 delete box db1a8ff36fa836e5: {"ok":true}

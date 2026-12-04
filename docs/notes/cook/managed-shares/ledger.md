@@ -74,4 +74,6 @@ Status: done
 - **Filmed**: `docs/media/demo-123-cloud.mp4`, 96 s, phone size, real run against the cloud hub (two fresh machines paste the line, share made and given in the GUI, files land, edit flows back); join key blurred in every frame (checked frame sheets). Linked from `docs/demo.md`.
 - **Codex re-score on v2.4.4** (fresh, real Chrome): **C1 10 · C2 10 · C3 9 · C4 9 · C5 8 · C6 9 · C7 8 = 63/70**; every map node inside the frame at 390, 820 and 1920. Remaining polish (not blocking the demo): phone map footer clips some labels; one stale relative time on a box card; delete confirm focuses the textbox instead of "Keep the share"; idle screen has no recommended next action; admin events crowd "Latest files" on the projector.
 
+- **v2.4.5**: all five polish items from the 63/70 re-score fixed (4d9326a: unclipped map labels, ticking box times, safe focus on delete, idle next-step button, transfers before admin events); released, deployed (`ok v2.4.5`), cloud E2E green (join 0.4 s, files 0.9 s, edit back 1.1 s); stage clean.
+
 Status: done
