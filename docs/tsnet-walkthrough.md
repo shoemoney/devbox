@@ -1,8 +1,22 @@
-# A devbox hub with its own Tailscale identity
+<div align="center">
 
-![Recorded local sync and MCP discovery, without tailnet enrollment](media/tsnet-walkthrough.svg)
+# 🛰️ A devbox hub with its own Tailscale identity
 
-[Replay the terminal recording](media/tsnet-walkthrough.cast). This demo uses a
+[![tsnet](https://img.shields.io/badge/tsnet-embedded%20in%20the%20hub-242424?style=for-the-badge&logo=tailscale&logoColor=white)](../cmd/devbox-hub/tailscale.go) [![clients](https://img.shields.io/badge/clients-regular%20Tailscale%20app-4c6ef5?style=for-the-badge)](#-bring-up-the-hub-and-two-clients) [![MCP](https://img.shields.io/badge/MCP-stdio-FF6F00?style=for-the-badge)](MCP.md) [![license](https://img.shields.io/badge/license-AGPLv3-blue?style=for-the-badge)](../LICENSE)
+
+</div>
+
+> 😖 **Pain:** a sync hub at home means a second daemon, root, a TUN device, or a router port forward you will regret.
+>
+> ✨ **Potential:** what if the hub brought its own private network with it, inside one process?
+>
+> ✅ **Proof:** the recording below, plus a real two-machine tailnet run quoted further down. Start the hub with one flag: `devbox-hub serve --data ./hub-data --tailscale`
+
+<p align="center">
+  <img src="media/tsnet-walkthrough.svg" alt="Recorded local sync and MCP discovery, without tailnet enrollment" width="1000">
+</p>
+
+🎬 [Replay the terminal recording](media/tsnet-walkthrough.cast). This demo uses a
 loopback hub and two isolated client configurations on one computer. It shows
 actual file transfer, a live edit arriving, and MCP discovery, without joining a
 tailnet, so the recording shows no tailnet names. I also ran the tailnet steps
@@ -10,20 +24,39 @@ below for real: the hub enrolled on my tailnet, one client on a second machine,
 and a file edit crossed between them. That output is quoted with the tailnet
 name replaced.
 
-## What I built
+| 🎥 What the recording shows | 🛰️ What the real tailnet run showed |
+|---|---|
+| ✅ loopback hub + two isolated clients on one computer | ✅ hub enrolled on a real tailnet |
+| ✅ file transfer and a live edit arriving | ✅ a client on a second machine received a file edit |
+| ✅ MCP tool discovery | ✅ `/healthz` returned 200 from another tailnet machine |
+| ⬜ tailnet enrollment (not recorded on purpose) | ✅ `127.0.0.1:8080` refused on the hub's own host |
 
-I built devbox as a self-hosted, Go implementation of “Dropbox for devs” that
+## 📦 What I built
+
+I built devbox as a self-hosted, Go implementation of "Dropbox for devs" that
 syncs working directories through a hub. It is open source under
 [AGPLv3](../LICENSE), with snapshot history, conflict copies, selective mounts,
 and a built-in MCP server for coding agents.
 
-## Why I embedded tsnet
+## 🔒 Why I embedded tsnet
 
 I wanted the hub to bring its network connection with it. With tsnet, the hub
 joins a tailnet inside its own process: no second daemon to install on the hub,
 no root or TUN device, and no router port forwarding. The API listener belongs
 to the embedded node, so this mode opens no API port on the host's LAN or public
 interfaces. It still uses an API port inside the tailnet.
+
+```mermaid
+flowchart LR
+    subgraph HOST["🖥️ hub host"]
+        subgraph PROC["devbox-hub process"]
+            TS["🛰️ tsnet node"] --> API["API listener :8080"]
+        end
+        LAN["🚫 LAN / public interfaces:<br/>no API port"]
+    end
+    A["💻 client A<br/>Tailscale app"] -->|"encrypted tailnet"| TS
+    B["💻 client B<br/>Tailscale app"] -->|"encrypted tailnet"| TS
+```
 
 The tailnet supplies network identity and encrypted transport. Devbox still
 requires its own enrollment tokens and bearer authentication; network membership
@@ -32,7 +65,14 @@ encrypted connection. Stored file contents are not encrypted by this transport.
 Client machines still need the regular Tailscale app. The implementation is in
 [the hub's network adapter](../cmd/devbox-hub/tailscale.go).
 
-## Bring up the hub and two clients
+| 🔐 Concern | Handled by |
+|---|---|
+| Network identity, encrypted transport | 🛰️ tailnet |
+| Enrollment | 🎟️ one-time devbox tokens |
+| Authorization | 🔑 devbox bearer authentication |
+| Stored file contents | ⬜ not encrypted by this transport |
+
+## 🚀 Bring up the hub and two clients
 
 Use the [installation instructions](../README.md#-install) to install
 `devbox-hub` on the hub and `devbox` on both clients. For the local recording,
@@ -43,7 +83,23 @@ I built the two commands from source with the Go version required by
 go build -o /tmp/devbox-walkthrough-bin/ ./cmd/devbox ./cmd/devbox-hub
 ```
 
-On the hub, start the embedded node:
+```mermaid
+sequenceDiagram
+    autonumber
+    participant HUB as 🖥️ Hub
+    participant CA as 💻 Client A
+    participant CB as 💻 Client B
+    HUB->>HUB: serve --tailscale, open login URL
+    HUB->>HUB: token --ttl 1h
+    CA->>HUB: join, publish demo, mount, start
+    HUB->>HUB: token for B
+    CB->>HUB: join, mount demo, start
+    HUB-->>CB: hello.txt arrives
+    CA->>HUB: append a line
+    HUB-->>CB: edit arrives a few seconds later
+```
+
+### 1️⃣ Start the embedded node
 
 ```bash
 devbox-hub serve --data ./hub-data --tailscale \
@@ -63,8 +119,9 @@ built-in Tailscale: tailnet-only API · encrypted transport · devbox join token
 From another machine on the tailnet, `curl` on that URL's `/healthz` returned
 200. On the hub's own host, `127.0.0.1:8080` refused the connection, which is
 the point: the port exists only on the embedded node. Leave this terminal
-running. Allow both clients to reach the hub under your
-tailnet's access rules.
+running. Allow both clients to reach the hub under your tailnet's access rules.
+
+### 2️⃣ Mint a token and enroll client A
 
 In a second terminal on the hub, mint a one-time devbox enrollment token:
 
@@ -87,6 +144,8 @@ devbox start
 Publish uploads the initial snapshot; mount registers the directory for ongoing
 sync. Start runs in the foreground. Keep it running in its own terminal.
 
+### 3️⃣ Enroll client B and watch the edit land
+
 Mint a fresh token on the hub for client B. Connect B's Tailscale app, set its
 `HUB_URL` and new `JOIN_TOKEN`, then:
 
@@ -98,46 +157,78 @@ devbox start
 
 From another terminal, edit A's file and inspect B's copy. In my run, B had
 `hello.txt` within a few seconds of `devbox start`, and a line appended on A
-showed up on B a few seconds later. Use Ctrl-C in each
-daemon terminal to stop live syncing. These operations follow the
+showed up on B a few seconds later. Use Ctrl-C in each daemon terminal to stop
+live syncing. These operations follow the
 [client command implementations](../cmd/devbox/main.go); the recording executes
 the same join, publish, mount, and start operations with isolated local paths.
 
-## What a coding agent gets
+## 🤖 What a coding agent gets
 
-Configure an MCP client to launch `devbox mcp` over stdio. By default it exposes
-`devbox_status`, `devbox_doctor`, `devbox_conflicts`, `devbox_history`, and
-`devbox_members`. These inspect local configuration and, where needed, the
-shared hub using that client's enrollment.
+Configure an MCP client to launch `devbox mcp` over stdio. These tools inspect
+local configuration and, where needed, the shared hub using that client's
+enrollment.
 
-`--allow-writes` adds pause, resume, publish, and mount. Also passing
-`--allow-destructive` adds restore, deploy, and unmount. Mount can merge and push
-local files, even though it is available in the write tier. This lets an agent
-work with files shared across boxes; it is not a remote shell or a tool for
-executing commands on another machine. See [MCP setup](MCP.md) and
-[the tool definitions](../cmd/devbox/mcp.go).
+| Tier | Flag | Tools |
+|---|---|---|
+| 🔍 Inspect (default) | none | `devbox_status`, `devbox_doctor`, `devbox_conflicts`, `devbox_history`, `devbox_members` |
+| ✏️ Write | `--allow-writes` | adds pause, resume, publish, and mount |
+| 💥 Destructive | `--allow-writes --allow-destructive` | adds restore, deploy, and unmount |
 
-## Three sharp edges
+Mount can merge and push local files, even though it is available in the write
+tier. This lets an agent work with files shared across boxes; it is not a remote
+shell or a tool for executing commands on another machine. See
+[MCP setup](MCP.md) and [the tool definitions](../cmd/devbox/mcp.go).
 
-1. **Identity lives on disk.** The default state directory is
-   `<data>/tailscale`, forced to mode 0700. Preserve it across upgrades, never
-   share it between running instances, and back it up separately:
-   [hub backup](../cmd/devbox-hub/main.go) excludes it.
-2. **Enrollment consumes startup time.** The default deadline is two minutes,
-   including interactive login. I use five above. An unattended first enrollment
-   can use `TS_AUTHKEY` in a protected environment; it is a Tailscale enrollment
-   credential, distinct from the one-time devbox tokens. Never put it in this
-   tutorial or a recording.
-3. **Listener scope matters.** Embedded mode rejects explicit host addresses
-   such as loopback; use `:PORT`. The optional dashboard has a separate host
-   listener and is not automatically published through tsnet. See
-   [startup wiring and flags](../cmd/devbox-hub/main.go).
+## 🔪 Three sharp edges
 
-## What is next
+<details open>
+<summary>🗝️ <b>1. Identity lives on disk</b></summary>
+
+The default state directory is `<data>/tailscale`, forced to mode 0700. Preserve
+it across upgrades, never share it between running instances, and back it up
+separately: [hub backup](../cmd/devbox-hub/main.go) excludes it.
+
+</details>
+
+<details open>
+<summary>⏱️ <b>2. Enrollment consumes startup time</b></summary>
+
+The default deadline is two minutes, including interactive login. I use five
+above. An unattended first enrollment can use `TS_AUTHKEY` in a protected
+environment; it is a Tailscale enrollment credential, distinct from the one-time
+devbox tokens. Never put it in this tutorial or a recording.
+
+</details>
+
+<details open>
+<summary>🎧 <b>3. Listener scope matters</b></summary>
+
+Embedded mode rejects explicit host addresses such as loopback; use `:PORT`. The
+optional dashboard has a separate host listener and is not automatically
+published through tsnet. See [startup wiring and flags](../cmd/devbox-hub/main.go).
+
+</details>
+
+## 🛣️ What is next
 
 I restarted the hub once during the tailnet run. It came back under the same
-name with no new login, because the node identity is in the state directory. I
-have not yet measured how long clients take to resume live sync after a hub
-restart, so that is my next test, followed by embedding tsnet in the client so
-a machine needs nothing but devbox. To try it yourself, follow the tailnet steps
-above or reproduce the [local recording](media/record-tsnet-demo.py).
+name with no new login, because the node identity is in the state directory.
+
+| Status | Next step |
+|:---:|---|
+| ✅ | Hub restart keeps its tailnet identity, no new login |
+| 🔨 | Measure how long clients take to resume live sync after a hub restart |
+| ⬜ | Embed tsnet in the client, so a machine needs nothing but devbox |
+
+To try it yourself, follow the tailnet steps above or reproduce the
+[local recording](media/record-tsnet-demo.py).
+
+---
+
+<div align="center">
+
+🛰️ *One process, one flag, zero port forwards. Your router can finally relax.* 📦✨
+
+[⬅️ Back to the README](../README.md)
+
+</div>
