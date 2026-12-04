@@ -232,6 +232,7 @@ func mountCmd() *cobra.Command {
 
 			c := transport.New(d.Hub)
 			c.SetBearer(d.Bearer)
+			defer enableLANChunks(dir, d, c, share)()
 			ig, err := syncer.LoadIgnoreWith(local, exclude)
 			if err != nil {
 				return err
@@ -487,6 +488,7 @@ func restoreCmd() *cobra.Command {
 
 			c := transport.New(d.Hub)
 			c.SetBearer(d.Bearer)
+			defer enableLANChunks(dir, d, c, share)()
 			ig, err := syncer.LoadIgnoreWith(m.Local, m.Exclude)
 			if err != nil {
 				return err
@@ -712,6 +714,7 @@ func deployCmd() *cobra.Command {
 
 			c := transport.New(d.Hub)
 			c.SetBearer(d.Bearer)
+			defer enableLANChunks(dir, d, c, share)()
 			ig, err := syncer.LoadIgnoreWith(m.Local, m.Exclude)
 			if err != nil {
 				return err

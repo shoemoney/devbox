@@ -81,6 +81,7 @@ const onlineWindow = 2 * time.Minute
 type Event struct {
 	EnrollID   string          `json:"enroll_id,omitempty"`
 	Actor      string          `json:"actor,omitempty"`
+	Peer       string          `json:"peer,omitempty"` // LAN source device for peer byte reports
 	Rate       *Rate           `json:"rate,omitempty"`
 	Rates      map[string]Rate `json:"rates,omitempty"`
 	Activity   *Activity       `json:"activity,omitempty"`

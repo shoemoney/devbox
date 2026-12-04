@@ -15,7 +15,9 @@ import (
 	"github.com/shoemoney/devbox/internal/config"
 	"github.com/shoemoney/devbox/internal/control"
 	"github.com/shoemoney/devbox/internal/hooks"
+	"github.com/shoemoney/devbox/internal/identity"
 	"github.com/shoemoney/devbox/internal/ignore"
+	"github.com/shoemoney/devbox/internal/peer"
 	"github.com/shoemoney/devbox/internal/secret"
 	"github.com/shoemoney/devbox/internal/syncer"
 	"github.com/shoemoney/devbox/internal/transport"
@@ -33,6 +35,8 @@ const defaultRescanInterval = 60 * time.Second
 
 // Daemon syncs a device's mounts against their hub.
 type Daemon struct {
+	lanEnabled     bool
+	peer           *peer.Manager
 	dir            string
 	cfg            config.Daemon
 	host           string
@@ -76,7 +80,7 @@ func New(dir string, cfg config.Daemon, host string, logf func(string, ...any)) 
 		rescan = time.Duration(settings.Sync.RescanSeconds) * time.Second
 	}
 	return &Daemon{
-		dir: dir, cfg: cfg, host: host, guard: guard,
+		lanEnabled: settings.LAN.Enabled, dir: dir, cfg: cfg, host: host, guard: guard,
 		maxBytesPerSec: settings.Transfer.MaxKbps * 1024,
 		compress:       settings.Transfer.Compress,
 		ignoreDefaults: settings.Sync.IgnoreDefaults,
@@ -107,6 +111,27 @@ func (d *Daemon) recordErr(m config.Mount, err error) {
 
 // Run syncs every mount until ctx is cancelled.
 func (d *Daemon) Run(ctx context.Context) error {
+	if d.lanEnabled {
+		id, err := identity.Load(d.dir)
+		if err == nil {
+			c := transport.New(d.cfg.Hub)
+			c.SetBearer(d.cfg.Bearer)
+			var shares []string
+			for _, m := range d.cfg.Mounts {
+				if m.Hub == d.cfg.Hub {
+					shares = append(shares, m.Share)
+				}
+			}
+			d.peer, err = peer.New(c, d.cfg.Hub, id, shares, d.dir)
+			if err == nil {
+				defer d.peer.Close()
+				d.logf("LAN sync enabled: encrypted peer chunks, hub fallback")
+			}
+		}
+		if err != nil {
+			d.logf("LAN sync unavailable; continuing through hub: %v", err)
+		}
+	}
 	// Start the control plane before mounts so `devbox status`/`pause` can reach
 	// the daemon immediately. A bind failure is non-fatal: sync must not depend on
 	// the control socket. Serve stops itself on ctx cancel.
@@ -153,6 +178,9 @@ func (d *Daemon) runMount(ctx context.Context, m config.Mount) {
 		return
 	}
 	c := transport.New(m.Hub)
+	if d.peer != nil && m.Hub == d.cfg.Hub {
+		c.SetChunkPeer(d.peer, m.Share)
+	}
 	c.SetBearer(d.cfg.Bearer)
 	c.SetCompress(d.compress)
 	if d.maxBytesPerSec > 0 {

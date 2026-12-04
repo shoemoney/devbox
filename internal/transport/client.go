@@ -29,11 +29,13 @@ import (
 
 // Client talks to one hub. The zero value is not usable; call New.
 type Client struct {
-	base     string // hub base URL, e.g. "http://host:8080"
-	bearer   string // device bearer token; empty until Join
-	hc       *http.Client
-	limiter  *rate.Limiter // optional blob-transfer rate cap; nil = unlimited
-	compress bool          // gzip blob uploads when it shrinks them (settings.transfer.compress)
+	peer      ChunkPeer
+	peerShare string
+	base      string // hub base URL, e.g. "http://host:8080"
+	bearer    string // device bearer token; empty until Join
+	hc        *http.Client
+	limiter   *rate.Limiter // optional blob-transfer rate cap; nil = unlimited
+	compress  bool          // gzip blob uploads when it shrinks them (settings.transfer.compress)
 }
 
 // maxBlobBytes mirrors the hub's per-blob cap; used to bound a gzip-decoded
@@ -299,6 +301,10 @@ func (c *Client) RevokeInvite(token string) error {
 // do sends a JSON request (nil body for GET) and decodes a JSON response into
 // out (nil out discards the body). It sets the bearer header when auth is true.
 func (c *Client) do(method, path string, auth bool, body, out any) error {
+	return c.doContext(context.Background(), method, path, auth, body, out)
+}
+
+func (c *Client) doContext(ctx context.Context, method, path string, auth bool, body, out any) error {
 	var rdr io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
@@ -307,7 +313,7 @@ func (c *Client) do(method, path string, auth bool, body, out any) error {
 		}
 		rdr = bytes.NewReader(b)
 	}
-	req, err := http.NewRequest(method, c.base+path, rdr)
+	req, err := http.NewRequestWithContext(ctx, method, c.base+path, rdr)
 	if err != nil {
 		return err
 	}

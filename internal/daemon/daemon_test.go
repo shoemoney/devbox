@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -176,5 +177,33 @@ func TestLiveTwoWaySyncViaSSE(t *testing.T) {
 	writeF(t, rootB, "reply.txt", "from bob\n")
 	if !waitFor(filepath.Join(rootA, "reply.txt"), "from bob\n", 10*time.Second) {
 		t.Fatal("bob's file did not reach alice via live sync")
+	}
+}
+
+func TestLANDefaultOffCreatesNoPeerResources(t *testing.T) {
+	dir := t.TempDir()
+	d, err := New(dir, config.Daemon{Hub: "http://127.0.0.1:1"}, "default-off", t.Logf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.lanEnabled || d.peer != nil {
+		t.Fatal("LAN enabled without opt-in")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := d.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if d.peer != nil {
+		t.Fatal("default-off daemon started peer transport")
+	}
+	files, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		if strings.HasPrefix(f.Name(), "lan-chunks-") {
+			t.Fatal("default-off daemon allocated LAN cache")
+		}
 	}
 }

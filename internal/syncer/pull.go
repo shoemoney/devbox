@@ -36,6 +36,7 @@ type PullResult struct {
 //
 // Never destroys a byte: every losing local edit becomes a conflict copy.
 func Pull(c *transport.Client, root, share, subpath, base, host string, now int64, ig *ignore.Matcher, guard *secret.Guard, hk *hooks.Runner) (PullResult, error) {
+	defer c.FlushPeerBytes(share)
 	head, err := c.Head(share)
 	if err != nil {
 		return PullResult{}, err
@@ -423,7 +424,7 @@ func fetchChunks(c *transport.Client, hashes []string) ([]byte, error) {
 		return nil, nil
 	}
 	if len(hashes) == 1 {
-		return c.GetBlob(hashes[0])
+		return c.GetChunk(hashes[0])
 	}
 	parts := make([][]byte, len(hashes))
 	sem := make(chan struct{}, downloadConcurrency)
@@ -442,7 +443,7 @@ func fetchChunks(c *transport.Client, hashes []string) ([]byte, error) {
 		go func(i int, h string) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			b, err := c.GetBlob(h)
+			b, err := c.GetChunk(h)
 			if err != nil {
 				mu.Lock()
 				if firstErr == nil {
