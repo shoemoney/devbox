@@ -15,6 +15,9 @@ import (
 func (s *Server) handlePeers(w http.ResponseWriter, r *http.Request, device string) {
 	expires := time.Now().Unix() + proto.PeerRosterSeconds
 	share := r.URL.Query().Get("share")
+	if !s.mayRead(w, device, share) {
+		return
+	}
 	role, _, _, err := s.db.EffectiveMember(device, share)
 	if err != nil {
 		writeErr(w, 500, "membership unavailable")
@@ -54,6 +57,9 @@ func (s *Server) handlePeerReport(w http.ResponseWriter, r *http.Request, device
 	}
 	if len(report.Peers) > 64 {
 		writeErr(w, 400, "too many peers")
+		return
+	}
+	if !s.mayRead(w, device, report.Share) {
 		return
 	}
 	role, _, _, err := s.db.EffectiveMember(device, report.Share)

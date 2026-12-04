@@ -41,3 +41,27 @@ func TestCheckSharePath(t *testing.T) {
 		t.Fatal("create accepted /etc")
 	}
 }
+
+func TestAdoptionCoversPullOnlyBoxes(t *testing.T) {
+	db, err := Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, e := db.sql.Exec(`INSERT INTO devices(id,name,pubkey) VALUES('a','a',X'01'),('puller','p',X'02'),('gone','g',X'03');UPDATE devices SET revoked=1 WHERE id='gone';INSERT INTO shares(name,created_by,created_at) VALUES('s','a',1)`); e != nil {
+		t.Fatal(e)
+	}
+	n, e := db.AssignShareAdopt("a", "s", "~/devbox/s", "rw", "")
+	if e != nil || n != 1 {
+		t.Fatalf("adopted %d %v", n, e)
+	}
+	if ok, _ := db.DeviceMayRead("puller", "s"); !ok {
+		t.Fatal("pull-only box lost access")
+	}
+	if ok, _ := db.DeviceMayRead("gone", "s"); ok {
+		t.Fatal("revoked box adopted")
+	}
+	if w, _ := db.AssignmentWritable("puller", "s"); !w {
+		t.Fatal("legacy rw lost")
+	}
+}

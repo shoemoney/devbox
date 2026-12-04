@@ -133,7 +133,7 @@ func TestManagedAssignmentsLive(t *testing.T) {
 	}
 	// Refuse an unrelated nonempty target and preserve its contents.
 	db.CreateShare("refuse", ids["A"], 1)
-	body, _ = json.Marshal(map[string]string{"mode": "rw", "path": manual})
+	body, _ = json.Marshal(map[string]any{"mode": "rw", "path": manual, "allow_outside": true})
 	request("PUT", "/api/clients/"+ids["B"]+"/shares/refuse", string(body))
 	waitState(ids["B"], "refuse", "error")
 	if !waitFor(filepath.Join(manual, "keep.txt"), "manual", time.Second) {

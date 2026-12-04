@@ -54,7 +54,7 @@ type Server struct {
 	publishMu        sync.Mutex           // serializes publish so the case-clash check + create is atomic
 	version          string               // build version, surfaced at /healthz (set via SetVersion)
 
-	chunks       chunkSets
+	chunks       chunkIndex
 	streamMu     sync.Mutex
 	streams      map[string]map[chan struct{}]struct{}
 	metricsToken string // optional; "" = open (default, matches existing behaviour)
@@ -246,6 +246,15 @@ func (s *Server) handleJoin(w http.ResponseWriter, r *http.Request) {
 	if share, path := s.db.EnrollmentShare(HashToken(req.Token)); share != "" {
 		if _, err := s.db.AssignShareAdopt(deviceID, share, path, "rw", ""); err == nil {
 			s.broker.publish(proto.Event{Kind: "assignments", Device: deviceID})
+		} else {
+			msg := "The share could not be assigned when this box joined. Assign it from the dashboard."
+			var ue meta.UserError
+			if errors.As(err, &ue) {
+				msg = ue.Error()
+			}
+			// Shown on the dashboard as the box's state for this share.
+			_ = s.db.RecordAssignFailure(deviceID, share, path, msg)
+			s.dash.Emit(dashboard.Event{Type: "assignment", Device: deviceID, DeviceName: req.Name, Share: share, State: "error", Error: msg})
 		}
 	}
 	if s.dash != nil {
@@ -414,9 +423,17 @@ func validHash(h string) bool {
 	return true
 }
 
-func (s *Server) handleHave(w http.ResponseWriter, r *http.Request, _ string) {
+func (s *Server) handleHave(w http.ResponseWriter, r *http.Request, deviceID string) {
 	var req proto.HaveRequest
 	if !decode(w, r, &req) {
+		return
+	}
+	protected, err := s.db.AnyProtected()
+	if err == nil && protected {
+		err = s.refreshIndex()
+	}
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "could not check access")
 		return
 	}
 	var missing []string
@@ -429,6 +446,16 @@ func (s *Server) handleHave(w http.ResponseWriter, r *http.Request, _ string) {
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
+		}
+		if has && protected {
+			// Answer "missing" for content of a share this box cannot read, so
+			// existence is no oracle and the box must upload (prove it holds) it.
+			ok, err := s.mayHoldIndexed(deviceID, h, "", true)
+			if err != nil {
+				writeErr(w, http.StatusInternalServerError, "could not check access")
+				return
+			}
+			has = ok
 		}
 		if !has {
 			missing = append(missing, h)
@@ -526,6 +553,12 @@ func (s *Server) handleBlob(w http.ResponseWriter, r *http.Request, deviceID str
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if any, err := s.db.AnyProtected(); err == nil && any {
+		if err := s.db.RecordUpload(deviceID, hash); err != nil {
+			writeErr(w, http.StatusInternalServerError, "could not record upload")
+			return
+		}
+	}
 	s.bytesIn.Add(int64(len(body)))
 	w.WriteHeader(http.StatusOK)
 }
@@ -555,6 +588,27 @@ func (s *Server) handlePush(w http.ResponseWriter, r *http.Request, deviceID str
 	if !writable || role < meta.RoleEditor {
 		writeErr(w, http.StatusForbidden, "device not permitted to write to this share")
 		return
+	}
+
+	// A snapshot may only claim content the box can reach: its own uploads, or
+	// blobs of shares it may read. Without this a box could name another share's
+	// manifest (learned from any side channel), push it into a share it does
+	// read, and then download that share's chunks through it.
+	if prot, err := s.db.AnyProtected(); err != nil {
+		writeErr(w, http.StatusInternalServerError, "could not check access")
+		return
+	} else if prot {
+		if err := s.refreshIndex(); err != nil {
+			writeErr(w, http.StatusInternalServerError, "could not check access")
+			return
+		}
+		if ok, err := s.mayHoldIndexed(deviceID, req.ManifestHash, req.Share, true); err != nil {
+			writeErr(w, http.StatusInternalServerError, "could not check access")
+			return
+		} else if !ok {
+			writeErr(w, http.StatusForbidden, errForeignContent)
+			return
+		}
 	}
 
 	// Preliminary conflict check: a push must extend the current head (or replay
@@ -618,6 +672,13 @@ func (s *Server) handlePush(w http.ResponseWriter, r *http.Request, deviceID str
 				return
 			} else if missing {
 				writeErr(w, http.StatusConflict, "missing chunk blob "+h)
+				return
+			}
+			if ok, err := s.mayHoldIndexed(deviceID, h, req.Share, true); err != nil {
+				writeErr(w, http.StatusInternalServerError, "could not check access")
+				return
+			} else if !ok {
+				writeErr(w, http.StatusForbidden, errForeignContent)
 				return
 			}
 			chunks = append(chunks, meta.ChunkRef{Hash: h, Size: reqSizes[h]})
@@ -707,8 +768,11 @@ func (s *Server) handleLog(w http.ResponseWriter, r *http.Request, deviceID stri
 
 // handleMembers lists who can access a share (M8a). Reads stay open to any
 // enrolled device in M8a — read-side gating is M9.
-func (s *Server) handleMembers(w http.ResponseWriter, r *http.Request, _ string) {
+func (s *Server) handleMembers(w http.ResponseWriter, r *http.Request, deviceID string) {
 	share := r.URL.Query().Get("share")
+	if !s.mayRead(w, deviceID, share) {
+		return
+	}
 	mode, err := s.db.ACLMode(share)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())

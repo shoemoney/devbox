@@ -327,7 +327,7 @@ func TestEnrollShareContract(t *testing.T) {
 	for _, tc := range []struct {
 		share, path string
 		code        int
-	}{{"studio", "", 200}, {"studio", "~/Dev Box/studio", 200}, {"missing", "", 400}, {"studio", "/tmp/$(touch pwn)", 400}, {"studio", "/tmp/‘;calc;’", 400}, {"studio", "../relative", 400}, {"studio", "/tmp/../home", 400}, {"", "/tmp/tree", 400}} {
+	}{{"studio", "", 200}, {"studio", "~/devbox/Dev Box", 200}, {"studio", "~/Dev Box/studio", 400}, {"missing", "", 400}, {"studio", "/tmp/$(touch pwn)", 400}, {"studio", "/tmp/‘;calc;’", 400}, {"studio", "../relative", 400}, {"studio", "/tmp/../home", 400}, {"", "/tmp/tree", 400}} {
 		b, _ := json.Marshal(map[string]string{"hub_url": "http://hub:8080", "share": tc.share, "path": tc.path})
 		w := adminRequest(d, o, "POST", "/api/enroll", "127.0.0.1:12", "", "", "application/json", string(b))
 		if w.Code != tc.code {

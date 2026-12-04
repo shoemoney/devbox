@@ -13,6 +13,8 @@ func (d *DB) ReadPeers(share string) ([]proto.PeerDevice, error) {
 	rows, err := d.sql.Query(`SELECT d.id,d.pubkey FROM devices d JOIN shares s ON s.name=?
  WHERE d.revoked=0 AND (s.acl_mode!='explicit' OR EXISTS
  (SELECT 1 FROM members m WHERE m.share=s.name AND m.principal_id=d.principal_id AND m.role>=?))
+ AND (NOT EXISTS(SELECT 1 FROM assignments x WHERE x.share=s.name)
+  OR EXISTS(SELECT 1 FROM assignments x WHERE x.share=s.name AND x.device=d.id AND x.desired='present'))
  ORDER BY d.id LIMIT 513`, share, RoleViewer)
 	if err != nil {
 		return nil, err
