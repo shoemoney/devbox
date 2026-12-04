@@ -53,6 +53,12 @@ func (d *DB) CancelEnrollment(id string, now int64) (bool, error) {
 }
 
 type DeviceShare struct {
+	Path    string `json:"path"`
+	Mode    string `json:"mode"`
+	State   string `json:"state"`
+	Error   string `json:"error"`
+	Managed bool   `json:"managed"`
+
 	Name     string `json:"name"`
 	Role     string `json:"role"`
 	Writable bool   `json:"writable"`
@@ -73,7 +79,7 @@ func (d *DB) DeviceShares() (map[string][]DeviceShare, error) {
 		if err := rows.Scan(&id, &name, &role, &w); err != nil {
 			return nil, err
 		}
-		out[id] = append(out[id], DeviceShare{name, RoleName(role), w != 0 && role >= RoleEditor})
+		out[id] = append(out[id], DeviceShare{Name: name, Role: RoleName(role), Writable: w != 0 && role >= RoleEditor})
 	}
 	return out, rows.Err()
 }

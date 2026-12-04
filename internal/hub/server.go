@@ -83,7 +83,14 @@ func (s *Server) SetVersion(v string) *Server { s.version = v; return s }
 func (s *Server) SetMetricsToken(tok string) *Server { s.metricsToken = tok; return s }
 
 // WithDashboard attaches a live dashboard so the hub emits flow events to it.
-func (s *Server) WithDashboard(d *dashboard.Dashboard) *Server { s.dash = d; return s }
+func (s *Server) WithDashboard(d *dashboard.Dashboard) *Server {
+	s.dash = d
+	if d != nil {
+		d.SetShareManifestReader(s.store.Get)
+		d.SetAssignmentNotifier(func(device string) { s.broker.publish(proto.Event{Kind: "assignments", Device: device}) })
+	}
+	return s
+}
 
 // HashToken returns hex(sha256(token)); the token-mint CLI reuses it so the hub
 // only ever stores token hashes, never the tokens themselves.
@@ -113,6 +120,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET "+proto.PathLog, s.auth(s.handleLog))
 	mux.HandleFunc("GET "+proto.PathMembers, s.auth(s.handleMembers))
 	mux.HandleFunc("POST "+proto.PathInvite, s.auth(s.handleInvite))
+	mux.HandleFunc("GET "+proto.PathAssignments, s.auth(s.handleAssignments))
+	mux.HandleFunc("POST "+proto.PathAssignmentStatus, s.auth(s.handleAssignmentStatus))
 	mux.HandleFunc("GET "+proto.PathEvents, s.auth(s.handleEvents))
 	mux.HandleFunc("GET "+proto.PathPeers, s.auth(s.handlePeers))
 	mux.HandleFunc("POST "+proto.PathPeerReport, s.auth(s.handlePeerReport))
@@ -515,6 +524,9 @@ func (s *Server) handlePush(w http.ResponseWriter, r *http.Request, deviceID str
 	// every device is an implicit owner, so this reduces to the v1 writable bit;
 	// an explicit-ACL share is deny-by-default.
 	writable, err := s.db.Writable(deviceID, req.Share)
+	if err == nil && writable {
+		writable, err = s.db.AssignmentWritable(deviceID, req.Share)
+	}
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return

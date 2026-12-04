@@ -35,6 +35,9 @@ const defaultRescanInterval = 60 * time.Second
 
 // Daemon syncs a device's mounts against their hub.
 type Daemon struct {
+	management *transport.Client
+	reported   map[string]proto.AssignmentStatus
+
 	lanEnabled     bool
 	peer           *peer.Manager
 	dir            string
@@ -79,7 +82,10 @@ func New(dir string, cfg config.Daemon, host string, logf func(string, ...any)) 
 	if settings.Sync.RescanSeconds > 0 {
 		rescan = time.Duration(settings.Sync.RescanSeconds) * time.Second
 	}
+	management := transport.New(cfg.Hub)
+	management.SetBearer(cfg.Bearer)
 	return &Daemon{
+		management: management, reported: map[string]proto.AssignmentStatus{},
 		lanEnabled: settings.LAN.Enabled, dir: dir, cfg: cfg, host: host, guard: guard,
 		maxBytesPerSec: settings.Transfer.MaxKbps * 1024,
 		compress:       settings.Transfer.Compress,
@@ -100,6 +106,7 @@ func (d *Daemon) recordSync(m config.Mount) {
 	d.lastSync[k] = time.Now().Unix()
 	delete(d.lastErr, k)
 	d.mu.Unlock()
+	d.reportMount(m, "syncing", "")
 }
 
 // recordErr stores the last sync error for a mount (surfaced via StateSnapshot / status).
@@ -107,6 +114,7 @@ func (d *Daemon) recordErr(m config.Mount, err error) {
 	d.mu.Lock()
 	d.lastErr[mountKey(m)] = err.Error()
 	d.mu.Unlock()
+	d.reportMount(m, "error", err.Error())
 }
 
 // Run syncs every mount until ctx is cancelled.
@@ -139,15 +147,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 		d.logf("control socket unavailable (introspection/pause disabled): %v", err)
 	}
 
-	var wg sync.WaitGroup
-	for _, m := range d.cfg.Mounts {
-		wg.Add(1)
-		go func(m config.Mount) {
-			defer wg.Done()
-			d.runMount(ctx, m)
-		}(m)
-	}
-	wg.Wait()
+	d.runManaged(ctx)
 	return nil
 }
 
@@ -171,6 +171,10 @@ func (d *Daemon) setBase(m config.Mount, base string) {
 }
 
 func (d *Daemon) runMount(ctx context.Context, m config.Mount) {
+	ctx, cancel := context.WithCancel(ctx)
+	var children sync.WaitGroup
+	defer children.Wait()
+	defer cancel()
 	if m.Pinned {
 		// Deployed to a fixed snapshot; never live-advance it. Held until re-mount.
 		d.logf("📌 %s pinned to %s — not live-syncing", m.Share, d.getBase(m))
@@ -209,7 +213,9 @@ func (d *Daemon) runMount(ctx context.Context, m config.Mount) {
 		d.logf("watch %s: %v — falling back to %s rescans (run: devbox doctor)", m.Local, err, d.rescanInterval)
 	} else {
 		defer w.Close()
+		children.Add(1)
 		go func() {
+			defer children.Done()
 			for {
 				select {
 				case <-ctx.Done():
@@ -221,36 +227,43 @@ func (d *Daemon) runMount(ctx context.Context, m config.Mount) {
 		}()
 	}
 
-	// Hub change events -> sync (reconnect with exponential backoff + jitter).
-	go func() {
-		backoff := time.Duration(0)
-		for ctx.Err() == nil {
-			start := time.Now()
-			err := c.Events(ctx, m.Share, func(proto.Event) { nudge() })
-			if ctx.Err() != nil {
-				return
+	// Mounts on the enrolled hub share one event stream with assignment control.
+	if m.Hub != d.cfg.Hub {
+		// Hub change events -> sync (reconnect with exponential backoff + jitter).
+		children.Add(1)
+		go func() {
+			defer children.Done()
+			backoff := time.Duration(0)
+			for ctx.Err() == nil {
+				start := time.Now()
+				err := c.Events(ctx, m.Share, func(proto.Event) { nudge() })
+				if ctx.Err() != nil {
+					return
+				}
+				// A stream that lived a while is a transient drop, not a hard failure:
+				// reset so the retry is prompt instead of inheriting a grown delay.
+				if time.Since(start) > healthyStream {
+					backoff = 0
+				}
+				backoff = nextBackoff(backoff)
+				wait := jittered(backoff)
+				d.logf("events %s reconnecting in ~%s: %v", m.Share, wait.Round(time.Millisecond), err)
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(wait):
+				}
 			}
-			// A stream that lived a while is a transient drop, not a hard failure:
-			// reset so the retry is prompt instead of inheriting a grown delay.
-			if time.Since(start) > healthyStream {
-				backoff = 0
-			}
-			backoff = nextBackoff(backoff)
-			wait := jittered(backoff)
-			d.logf("events %s reconnecting in ~%s: %v", m.Share, wait.Round(time.Millisecond), err)
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(wait):
-			}
-		}
-	}()
+		}()
 
+	}
 	// Periodic rescan: safety net so the mount keeps converging even if the
 	// watcher never started (inotify limit) or an event was missed. Stagger the
 	// first tick by a random offset so many mounts don't all rebuild manifests in
 	// lockstep every interval (a self-synchronized load spike on big trees).
+	children.Add(1)
 	go func() {
+		defer children.Done()
 		select {
 		case <-ctx.Done():
 			return

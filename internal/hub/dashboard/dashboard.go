@@ -27,6 +27,27 @@
 // Clients also carry shares, principal, revoked and last_seen (Unix seconds).
 // Admin activity entries add actor and optionally enroll_id; never credentials.
 //
+// Managed shares (same listener view/admin gate and CSRF checks as enrollment):
+// GET /api/shares -> [{name,head,updated_at,files,bytes,boxes:[{device_id,
+// device_name,path,mode,state,error}]}]. updated_at is Unix seconds. Counts describe
+// the current head's manifest. boxes includes managed assignments (including
+// pending removal/removed) and device-reported manual mounts.
+// POST /api/shares {name,from_device?,from_path?} -> {ok:true,name}. Both source
+// fields must be supplied together; the chosen daemon validates the directory
+// before using it as initial content. Existing names return JSON 400.
+// PUT /api/clients/{id}/shares/{share} {mode:"rw"|"ro",path?} -> {ok:true}.
+// Omitted path preserves an existing hint; an explicit empty path chooses the
+// client's managed root. DELETE on that URL -> {ok:true,message}; every file
+// stays on the box and hub. Client shares entries additionally expose
+// path,mode,state,error,managed (bool); actual manual mounts report state:"manual".
+// States: pending (desired change not yet applied), syncing, error, removed.
+// GET /api/events also carries {ts,type:"assignment",device,device_name,share,
+// state,error} whenever a daemon status report is accepted. Reports are fenced
+// by assignment revision, so an obsolete worker cannot overwrite current state.
+// Every share_create/share_assign/share_unassign activity records actor and share.
+// Errors retain {error:string}; mutations require admin access, application/json,
+// and same-origin browser requests. Viewing does not grant administration.
+//
 // GET /api/log?cursor=ID&limit=50&device=ID&share=NAME&type=TYPE&path=TEXT
 // returns {entries:[Activity],next_cursor:"ID"|""}, descending by monotonic id.
 // Cursor is exclusive; limit is 1..200, default 50. Filters combine with AND;
@@ -86,6 +107,8 @@ const onlineWindow = 2 * time.Minute
 // Event is one live activity event streamed to the dashboard UI. It is NOT wire-
 // versioned (UI feed only), so it can change freely without breaking clients.
 type Event struct {
+	State      string          `json:"state,omitempty"`
+	Error      string          `json:"error"`
 	EnrollID   string          `json:"enroll_id,omitempty"`
 	Actor      string          `json:"actor,omitempty"`
 	Peer       string          `json:"peer,omitempty"` // LAN source device for peer byte reports
@@ -121,6 +144,9 @@ type histBucket struct {
 
 // Dashboard holds the live state broker and the read handles into the metadata DB.
 type Dashboard struct {
+	shareManifest    func(string) ([]byte, error)
+	assignmentNotify func(string)
+
 	logDB      *meta.DB
 	logDBOwned bool
 	logMu      sync.Mutex
@@ -231,6 +257,7 @@ func (d *Dashboard) HandlerFor(opts ListenerOptions) http.Handler {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Write(indexHTML)
 	})
+	d.shareRoutes(mux)
 	mux.HandleFunc("GET /api/state", d.handleState)
 	mux.HandleFunc("GET /api/clients", d.handleClients)
 	mux.HandleFunc("GET /api/log", d.handleLog)

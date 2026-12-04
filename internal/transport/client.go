@@ -163,7 +163,18 @@ func (c *Client) PutBlob(hash string, data []byte) error {
 // SSE stream needs — the hub sends headers on connect so ResponseHeaderTimeout
 // never trips mid-stream. (A bare client here would also silently drop proxy env.)
 func (c *Client) Events(ctx context.Context, share string, onEvent func(proto.Event)) error {
+	return c.events(ctx, share, onEvent, nil)
+}
+
+// ManagedEvents subscribes before calling ready, closing the fetch/subscribe race.
+func (c *Client) ManagedEvents(ctx context.Context, onEvent func(proto.Event), ready func()) error {
+	return c.events(ctx, "", onEvent, ready)
+}
+func (c *Client) events(ctx context.Context, share string, onEvent func(proto.Event), ready func()) error {
 	u := c.base + proto.PathEvents
+	if ready != nil {
+		u += "?assignments=1"
+	}
 	if share != "" {
 		u += "?share=" + url.QueryEscape(share)
 	}
@@ -180,6 +191,9 @@ func (c *Client) Events(ctx context.Context, share string, onEvent func(proto.Ev
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		b, _ := io.ReadAll(resp.Body)
 		return apiError(resp.StatusCode, b)
+	}
+	if ready != nil {
+		ready()
 	}
 	sc := bufio.NewScanner(resp.Body)
 	sc.Buffer(make([]byte, 0, 64*1024), 1<<20)
@@ -403,4 +417,13 @@ func apiError(code int, body []byte) error {
 		return fmt.Errorf("devbox: %s (status %d)", e.Error, code)
 	}
 	return fmt.Errorf("devbox: %s (status %d)", strings.TrimSpace(string(body)), code)
+}
+
+func (c *Client) Assignments(ctx context.Context) ([]proto.Assignment, error) {
+	out := []proto.Assignment{}
+	e := c.doContext(ctx, http.MethodGet, proto.PathAssignments, true, nil, &out)
+	return out, e
+}
+func (c *Client) ReportAssignment(ctx context.Context, s proto.AssignmentStatus) error {
+	return c.doContext(ctx, http.MethodPost, proto.PathAssignmentStatus, true, s, nil)
 }

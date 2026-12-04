@@ -164,6 +164,15 @@ CREATE INDEX snapshots_manifest ON snapshots(manifest_hash);
 `,
 	// 5: dashboard enrollments reference normal one-time join tokens.
 	`CREATE TABLE dashboard_enroll (id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL);`,
+	// 6: durable desired assignments and actual manual mount reports.
+	`CREATE TABLE assignments (
+ device TEXT NOT NULL, share TEXT NOT NULL, path TEXT NOT NULL DEFAULT '',
+ mode TEXT NOT NULL, desired TEXT NOT NULL, publish_from TEXT NOT NULL DEFAULT '',
+ revision INTEGER NOT NULL DEFAULT 1, state TEXT NOT NULL DEFAULT 'pending',
+ error TEXT NOT NULL DEFAULT '', actual_path TEXT NOT NULL DEFAULT '',
+ PRIMARY KEY(device,share));
+ CREATE TABLE manual_mounts (device TEXT NOT NULL, share TEXT NOT NULL, path TEXT NOT NULL,
+ mode TEXT NOT NULL, state TEXT NOT NULL, error TEXT NOT NULL, PRIMARY KEY(device,share));`,
 }
 
 // Role levels on a share (higher = more authority). A device's effective write
@@ -365,10 +374,39 @@ func (d *DB) RedeemToken(hash string, now int64) (bool, error) {
 
 // CreateShare creates a share (no-op if it already exists).
 func (d *DB) CreateShare(name, createdBy string, createdAt int64) error {
-	_, err := d.sql.Exec(
-		`INSERT INTO shares (name, created_by, created_at) VALUES (?,?,?)
-		 ON CONFLICT(name) DO NOTHING`, name, createdBy, createdAt)
-	return err
+	tx, e := d.sql.Begin()
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback()
+	if _, e = tx.Exec(`UPDATE shares SET name=name WHERE 0`); e != nil {
+		return e
+	}
+	rows, e := tx.Query(`SELECT name FROM shares`)
+	if e != nil {
+		return e
+	}
+	names := []string{}
+	for rows.Next() {
+		var n string
+		if e = rows.Scan(&n); e != nil {
+			rows.Close()
+			return e
+		}
+		names = append(names, n)
+	}
+	e = rows.Err()
+	rows.Close()
+	if e != nil {
+		return e
+	}
+	if e = ValidateShareName(name, names); e != nil {
+		return e
+	}
+	if _, e = tx.Exec(`INSERT INTO shares(name,created_by,created_at) VALUES(?,?,?) ON CONFLICT(name) DO NOTHING`, name, createdBy, createdAt); e != nil {
+		return e
+	}
+	return tx.Commit()
 }
 
 // ShareHead returns the current head snapshot id of a share (ok=false if the

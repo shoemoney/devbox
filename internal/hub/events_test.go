@@ -56,3 +56,33 @@ func TestCloseEventStreams(t *testing.T) {
 		t.Fatal("event stream did not return promptly after CloseEventStreams")
 	}
 }
+
+// Desired state nudges must survive a full snapshot queue without introducing
+// periodic assignment polling, and must never reach legacy event subscriptions.
+func TestAssignmentEventCompatibilityAndFullQueue(t *testing.T) {
+	b := newBroker()
+	legacy := b.sub("")
+	defer b.unsub(legacy)
+	modern := b.sub("", "box")
+	defer b.unsub(modern)
+	other := b.sub("", "other")
+	defer b.unsub(other)
+	for i := 0; i < 16; i++ {
+		b.publish(proto.Event{Share: "s", Snapshot: "head"})
+	}
+	b.publish(proto.Event{Kind: "assignments", Device: "box"})
+	found := false
+	for i := 0; i < 16; i++ {
+		if (<-modern).Kind == "assignments" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("assignment lost behind snapshots")
+	}
+	for i := 0; i < 16; i++ {
+		if (<-legacy).Kind != "" || (<-other).Kind != "" {
+			t.Fatal("assignment leaked to legacy or other device")
+		}
+	}
+}

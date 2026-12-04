@@ -1,0 +1,164 @@
+package dashboard
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"time"
+
+	"github.com/shoemoney/devbox/internal/hub/meta"
+	"github.com/shoemoney/devbox/internal/manifest"
+)
+
+// SetAssignmentNotifier wires desired-state changes to the hub event broker.
+// Configure before serving requests.
+func (d *Dashboard) SetAssignmentNotifier(f func(string))                  { d.assignmentNotify = f }
+func (d *Dashboard) SetShareManifestReader(f func(string) ([]byte, error)) { d.shareManifest = f }
+func (d *Dashboard) shareRoutes(m *http.ServeMux) {
+	m.HandleFunc("GET /api/shares", d.handleShares)
+	m.HandleFunc("POST /api/shares", d.handleCreateShare)
+	m.HandleFunc("PUT /api/clients/{id}/shares/{share}", d.handleAssignShare)
+	m.HandleFunc("DELETE /api/clients/{id}/shares/{share}", d.handleUnassignShare)
+}
+func shareBody(w http.ResponseWriter, r *http.Request, v any) bool {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
+	dec.DisallowUnknownFields()
+	if e := dec.Decode(v); e != nil {
+		adminError(w, 400, "Send a valid JSON object with the documented fields.")
+		return false
+	}
+	if dec.Decode(new(any)) != io.EOF {
+		adminError(w, 400, "Send one JSON object.")
+		return false
+	}
+	return true
+}
+func (d *Dashboard) assignmentChanged(r *http.Request, typ, device, share string) {
+	a, _ := r.Context().Value(accessKey{}).(accessInfo)
+	d.storeActivity(Activity{TS: time.Now().UnixMilli(), Type: typ, Device: device, Share: share, Actor: a.actor, Files: []File{}})
+	if d.assignmentNotify != nil && device != "" {
+		d.assignmentNotify(device)
+	}
+}
+
+type managedShare struct {
+	Name      string               `json:"name"`
+	Head      string               `json:"head"`
+	UpdatedAt int64                `json:"updated_at"`
+	Files     int                  `json:"files"`
+	Bytes     int64                `json:"bytes"`
+	Boxes     []meta.AssignmentBox `json:"boxes"`
+}
+
+func (d *Dashboard) handleShares(w http.ResponseWriter, r *http.Request) {
+	stats, e := d.db.ShareStats()
+	if e != nil {
+		adminError(w, 500, "Could not read shares.")
+		return
+	}
+	boxes, e := d.db.AssignmentBoxes()
+	if e != nil {
+		adminError(w, 500, "Could not read assignments.")
+		return
+	}
+	out := []managedShare{}
+	for _, s := range stats {
+		x := managedShare{Name: s.Name, Head: s.Head, UpdatedAt: s.UpdatedAt, Boxes: []meta.AssignmentBox{}}
+		if s.Head != "" && d.shareManifest != nil {
+			b, e := d.shareManifest(s.Head)
+			if e != nil {
+				adminError(w, 500, "Could not read share manifest.")
+				return
+			}
+			m, e := manifest.Unmarshal(b)
+			if e != nil {
+				adminError(w, 500, "Could not read share manifest.")
+				return
+			}
+			x.Files = len(m.Entries)
+			for _, f := range m.Entries {
+				x.Bytes += f.Size
+			}
+		}
+		for _, b := range boxes {
+			if b.Share == s.Name {
+				x.Boxes = append(x.Boxes, b)
+			}
+		}
+		out = append(out, x)
+	}
+	writeLiveJSON(w, out)
+}
+func (d *Dashboard) handleCreateShare(w http.ResponseWriter, r *http.Request) {
+	var q struct {
+		Name       string `json:"name"`
+		FromDevice string `json:"from_device"`
+		FromPath   string `json:"from_path"`
+	}
+	if !shareBody(w, r, &q) {
+		return
+	}
+	if (q.FromDevice == "") != (q.FromPath == "") {
+		adminError(w, 400, "Provide both from_device and from_path, or neither.")
+		return
+	}
+	if len(q.FromPath) > 4096 {
+		adminError(w, 400, "Path is too long.")
+		return
+	}
+	if e := d.db.CreateManagedShare(q.Name, q.FromDevice, q.FromPath); e != nil {
+		adminError(w, 400, e.Error())
+		return
+	}
+	d.assignmentChanged(r, "share_create", q.FromDevice, q.Name)
+	writeLiveJSON(w, map[string]any{"ok": true, "name": q.Name})
+}
+func (d *Dashboard) handleAssignShare(w http.ResponseWriter, r *http.Request) {
+	var q struct {
+		Mode string  `json:"mode"`
+		Path *string `json:"path"`
+	}
+	if !shareBody(w, r, &q) {
+		return
+	}
+	id, share := r.PathValue("id"), r.PathValue("share")
+	path := ""
+	if q.Path != nil {
+		path = *q.Path
+	} else {
+		assignments, e := d.db.Assignments(id)
+		if e != nil {
+			adminError(w, 500, "Could not read assignments.")
+			return
+		}
+		for _, a := range assignments {
+			if a.Share == share {
+				path = a.Path
+			}
+		}
+	}
+	if len(path) > 4096 {
+		adminError(w, 400, "Path is too long.")
+		return
+	}
+	if e := d.db.AssignShare(id, share, path, q.Mode, ""); e != nil {
+		adminError(w, 400, e.Error())
+		return
+	}
+	d.assignmentChanged(r, "share_assign", id, share)
+	writeLiveJSON(w, map[string]bool{"ok": true})
+}
+func (d *Dashboard) handleUnassignShare(w http.ResponseWriter, r *http.Request) {
+	id, share := r.PathValue("id"), r.PathValue("share")
+	ok, e := d.db.RemoveAssignment(id, share)
+	if e != nil {
+		adminError(w, 500, "Could not remove assignment.")
+		return
+	}
+	if !ok {
+		adminError(w, 404, "Assignment not found; refresh shares.")
+		return
+	}
+	d.assignmentChanged(r, "share_unassign", id, share)
+	writeLiveJSON(w, map[string]any{"ok": true, "message": "Assignment removed. Every file stays on the box and hub."})
+}

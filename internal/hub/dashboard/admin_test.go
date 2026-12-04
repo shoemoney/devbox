@@ -82,6 +82,15 @@ func TestAccessMatrix(t *testing.T) {
 				return tc.identity, nil
 			}}
 			w := adminRequest(d, o, "GET", "/api/enroll", tc.remote, tc.token, "", "", "")
+
+			if tc.admin != 200 {
+				for _, endpoint := range []struct{ method, path string }{{"POST", "/api/shares"}, {"PUT", "/api/clients/id/shares/s"}, {"DELETE", "/api/clients/id/shares/s"}} {
+					denied := adminRequest(d, o, endpoint.method, endpoint.path, tc.remote, tc.token, "", "application/json", `{}`)
+					if denied.Code != tc.admin {
+						t.Fatalf("share access %s: %d want %d", endpoint.path, denied.Code, tc.admin)
+					}
+				}
+			}
 			if w.Code != tc.view {
 				t.Fatalf("view %d %s", w.Code, w.Body)
 			}

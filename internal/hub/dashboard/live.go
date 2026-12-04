@@ -447,6 +447,30 @@ func (d *Dashboard) handleClients(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, e.Error(), 500)
 		return
 	}
+	boxes, e := d.db.AssignmentBoxes()
+	if e != nil {
+		adminError(w, 500, "Could not read assignments.")
+		return
+	}
+	for _, b := range boxes {
+		ss := shares[b.DeviceID]
+		found := false
+		for i := range ss {
+			if ss[i].Name == b.Share {
+				ss[i].Path = b.Path
+				ss[i].Mode = b.Mode
+				ss[i].State = b.State
+				ss[i].Error = b.Error
+				ss[i].Managed = b.Managed
+				ss[i].Writable = b.Mode == "rw"
+				found = true
+			}
+		}
+		if !found {
+			ss = append(ss, meta.DeviceShare{Name: b.Share, Path: b.Path, Mode: b.Mode, State: b.State, Error: b.Error, Managed: b.Managed, Writable: b.Mode == "rw"})
+		}
+		shares[b.DeviceID] = ss
+	}
 	transfers, e := d.db.LastTransfers()
 	if e != nil {
 		http.Error(w, e.Error(), 500)
