@@ -69,12 +69,41 @@ func (b *broker) publish(ev proto.Event) {
 // client daemon holds one). Wire it via http.Server.RegisterOnShutdown.
 func (s *Server) CloseEventStreams() { s.broker.shutdown() }
 
+// RevokeDevice serializes revocation with stream registration so an already
+// authenticated request cannot register a stream after revocation closes it.
+func (s *Server) RevokeDevice(id string) error {
+	s.streamMu.Lock()
+	defer s.streamMu.Unlock()
+	if err := s.db.Revoke(id); err != nil {
+		return err
+	}
+	for done := range s.streams[id] {
+		close(done)
+	}
+	delete(s.streams, id)
+	return nil
+}
+
 func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request, deviceID string) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		writeErr(w, http.StatusInternalServerError, "streaming unsupported")
 		return
 	}
+	s.streamMu.Lock()
+	revoked, err := s.db.Revoked(deviceID)
+	if err != nil || revoked {
+		s.streamMu.Unlock()
+		writeErr(w, http.StatusUnauthorized, "device revoked")
+		return
+	}
+	done := make(chan struct{})
+	if s.streams[deviceID] == nil {
+		s.streams[deviceID] = map[chan struct{}]struct{}{}
+	}
+	s.streams[deviceID][done] = struct{}{}
+	s.streamMu.Unlock()
+	defer func() { s.streamMu.Lock(); delete(s.streams[deviceID], done); s.streamMu.Unlock() }()
 	disconnect := s.dash.Connection(deviceID, r.RemoteAddr)
 	defer disconnect()
 	ch := s.broker.sub(r.URL.Query().Get("share"))
@@ -93,6 +122,8 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request, deviceID s
 	for {
 		select {
 		case <-r.Context().Done():
+			return
+		case <-done:
 			return
 		case <-s.broker.done: // server shutting down — return so the conn goes idle and Shutdown completes fast
 			return

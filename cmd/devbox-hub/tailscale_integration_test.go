@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"reflect"
 	"strings"
 	"testing"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/shoemoney/devbox/internal/hub"
 	"github.com/shoemoney/devbox/internal/hub/blobstore"
+	"github.com/shoemoney/devbox/internal/hub/dashboard"
 	"github.com/shoemoney/devbox/internal/hub/meta"
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/net/netns"
@@ -116,6 +119,47 @@ func TestEmbeddedTailnetIntegration(t *testing.T) {
 				t.Fatalf("%s: status=%d body=%q err=%v", check.path, resp.StatusCode, body, err)
 			}
 		}
+		// This control plane cannot issue real certificates: test HTTP fallback
+		// and the actual embedded LocalClient.WhoIs authorization path.
+		d := dashboard.New(db, "tailnet-test")
+		d.ConfigureAdmin(dashboard.AdminOptions{HubURLs: []dashboard.HubURL{{URL: endpoint}}})
+		endpointURL, _ := url.Parse(endpoint)
+		tsdash, dashURL, err := startTailnetDashboard(ctx, node, endpointURL.Hostname(), d, io.Discard)
+		if err != nil {
+			d.Close()
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { tsdash.Close(); d.Close() })
+		resp, err := client.Get(dashURL + "/api/enroll")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var enrollment struct {
+			Admin  bool
+			Reason string
+		}
+		err = json.NewDecoder(resp.Body).Decode(&enrollment)
+		resp.Body.Close()
+		if err != nil || resp.StatusCode != 200 || !enrollment.Admin {
+			t.Fatalf("tailnet WhoIs: status=%d admin=%v reason=%s err=%v", resp.StatusCode, enrollment.Admin, enrollment.Reason, err)
+		}
+		request, _ := http.NewRequestWithContext(ctx, "POST", dashURL+"/api/enroll", strings.NewReader(`{"hub_url":"`+endpoint+`"}`))
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("Origin", dashURL)
+		resp, err = client.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != 200 || !strings.Contains(string(body), `"token"`) {
+			t.Fatalf("tailnet admin mint: status=%d", resp.StatusCode)
+		}
+		if !strings.HasPrefix(dashURL, "http://") {
+			t.Fatalf("expected certificate fallback, got %s", dashURL)
+		}
+		tsdash.Close()
+		d.Close()
 		client.CloseIdleConnections()
 		stop()
 		if err := <-done; err != http.ErrServerClosed {

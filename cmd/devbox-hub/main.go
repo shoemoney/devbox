@@ -17,6 +17,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"syscall"
+	"tailscale.com/tsnet"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -35,7 +36,7 @@ func isLoopback(addr string) bool {
 	if err != nil {
 		host = addr
 	}
-	if host == "" || host == "localhost" {
+	if host == "localhost" {
 		return true
 	}
 	ip := net.ParseIP(host)
@@ -86,6 +87,9 @@ func openDB(data string) (*meta.DB, error) {
 func serveCmd() *cobra.Command {
 	var data, listen, dashAddr, dashToken, metricsToken string
 	var dash, accessLog bool
+	var dashTailnet, dashAdmin, dashAllowTagged bool
+	var dashPublic string
+	var dashHosts []string
 	var dashRetention time.Duration
 	var dashRows int
 	var dashFiles bool
@@ -101,6 +105,17 @@ func serveCmd() *cobra.Command {
 			if dashRetention <= 0 || dashRows < 1 {
 				return fmt.Errorf("dashboard retention and row limit must be positive")
 			}
+			if dashTailnet && (!tailnet.Enabled || !dash) {
+				return fmt.Errorf("--dashboard-tailscale requires --tailscale and --dashboard. Options: 1) add --tailscale --dashboard (recommended); 2) use --dashboard on loopback; 3) remove --dashboard-tailscale")
+			}
+			if dashPublic != "" {
+				if err := dashboard.ValidateHubURL(dashPublic); err != nil {
+					return fmt.Errorf("--dashboard-public-url: %w; options: 1) provide an http(s) hub API URL (recommended); 2) omit the flag; 3) use the printed tailnet URL", err)
+				}
+			}
+			var dashNode *tsnet.Server
+			var dashName string
+			tailnet.OnReady = func(n tailnetServer, name string) { dashNode, _ = n.(*tsnet.Server); dashName = name }
 			// Validate before opening the database or starting background work.
 			if tailnet.Enabled {
 				if _, err := tailnetPort(listen); err != nil {
@@ -126,8 +141,9 @@ func serveCmd() *cobra.Command {
 			out := cmd.OutOrStdout()
 
 			// Optional live dashboard on its own address (localhost by default so it
-			// never widens the API surface; it's unauthenticated read-only metrics).
+			// administration is limited to loopback, a token, or verified tailnet users).
 			var d *dashboard.Dashboard
+			var tsdash *http.Server
 			var ds *http.Server // hoisted so graceful shutdown can reach it
 			if dash {
 				d = dashboard.New(db, version)
@@ -137,18 +153,45 @@ func serveCmd() *cobra.Command {
 					d.SetToken(dashToken)
 				}
 				srv.WithDashboard(d)
-				if dashToken != "" {
-					fmt.Fprintf(out, "🔐 dashboard requires a token — open http://%s/?token=<token>\n", dashAddr)
-				} else if !isLoopback(dashAddr) {
-					fmt.Fprintf(out, "⚠️  dashboard on %s is UNAUTHENTICATED and not loopback — anyone who can reach it sees hub activity. Pass --dashboard-token, SSH-tunnel instead, or you accept this.\n", dashAddr)
-				}
-				ds = &http.Server{Addr: dashAddr, Handler: d.Handler(), ReadHeaderTimeout: 10 * time.Second}
-				go func() {
-					fmt.Fprintf(out, "📊 dashboard live at http://%s\n", dashAddr)
-					if err := ds.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-						fmt.Fprintf(out, "dashboard server stopped: %v\n", err)
+				offeredListen := listen
+				if !tailnet.Enabled {
+					_, p, _ := net.SplitHostPort(listen)
+					if p == "0" {
+						offeredListen = ln.Addr().String()
 					}
-				}()
+				}
+				d.ConfigureAdmin(dashboard.AdminOptions{Disabled: !dashAdmin, AllowTagged: dashAllowTagged, HubURLs: hubURLs(endpoint, offeredListen, dashPublic, tailnet.Enabled), Revoke: srv.RevokeDevice})
+				if dashToken != "" {
+					fmt.Fprintf(out, "🔐 dashboard token configured for non-loopback host access\n")
+				} else if !isLoopback(dashAddr) {
+					fmt.Fprintln(out, "🔐 non-loopback dashboard requests require --dashboard-token. Options: 1) set a dashboard token (recommended); 2) use loopback; 3) use --dashboard-tailscale.")
+				}
+				if dashTailnet {
+					var u string
+					tsdash, u, err = startTailnetDashboard(ctx, dashNode, dashName, d, out)
+					if err != nil {
+						fmt.Fprintf(out, "⚠️  tailnet dashboard unavailable: %v. Options: 1) use the local dashboard (recommended); 2) restart hub; 3) disable --dashboard-tailscale.\n", err)
+					} else {
+						fmt.Fprintf(out, "📊 tailnet dashboard live at %s (tailnet membership gates view; user identity gates admin)\n", u)
+					}
+				}
+
+				dashLN, dashErr := net.Listen("tcp", dashAddr)
+				if dashErr != nil {
+					fmt.Fprintf(out, "⚠️  local dashboard unavailable: %v. Options: 1) choose a free --dashboard-addr (recommended); 2) use the tailnet dashboard; 3) disable --dashboard.\n", dashErr)
+				} else {
+					allowedHosts := dashboardHosts(dashAddr, dashHosts)
+					dashAddr = dashLN.Addr().String()
+					allowedHosts = append(allowedHosts, dashboardHosts(dashAddr, nil)...)
+					ds = &http.Server{Addr: dashAddr, Handler: d.HandlerFor(dashboard.ListenerOptions{Hosts: allowedHosts}), ReadHeaderTimeout: 10 * time.Second}
+					defer ds.Close()
+					fmt.Fprintf(out, "📊 dashboard live at http://%s\n", dashAddr)
+					go func() {
+						if err := ds.Serve(dashLN); err != nil && !errors.Is(err, http.ErrServerClosed) {
+							fmt.Fprintf(out, "⚠️  dashboard server stopped: %v. Options: 1) restart hub (recommended); 2) use tailnet dashboard; 3) disable --dashboard.\n", err)
+						}
+					}()
+				}
 			}
 
 			// Optional in-process periodic GC: the same mark-and-sweep as the
@@ -224,8 +267,11 @@ func serveCmd() *cobra.Command {
 				fmt.Fprintf(out, "🛑 shutting down…\n")
 				shutCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 				defer cancel()
+				if tsdash != nil {
+					_ = tsdash.Close()
+				}
 				if ds != nil {
-					_ = ds.Shutdown(shutCtx)
+					_ = ds.Close()
 				}
 				return httpSrv.Shutdown(shutCtx)
 			}
@@ -240,6 +286,11 @@ func serveCmd() *cobra.Command {
 	cmd.Flags().DurationVar(&dashRetention, "dashboard-log-retention", 7*24*time.Hour, "dashboard activity retention age")
 	cmd.Flags().IntVar(&dashRows, "dashboard-log-max-rows", 10000, "maximum retained dashboard activity rows")
 	cmd.Flags().BoolVar(&dashFiles, "dashboard-record-files", true, "record file names in dashboard activity")
+	cmd.Flags().BoolVar(&dashTailnet, "dashboard-tailscale", false, "publish dashboard inside embedded Tailscale, preferring HTTPS")
+	cmd.Flags().BoolVar(&dashAdmin, "dashboard-admin", true, "allow dashboard enrollment and client revocation")
+	cmd.Flags().BoolVar(&dashAllowTagged, "dashboard-allow-tagged", false, "allow tagged or unidentified tailnet callers to administer the dashboard")
+	cmd.Flags().StringVar(&dashPublic, "dashboard-public-url", "", "public hub API URL offered for enrollment behind a reverse proxy")
+	cmd.Flags().StringSliceVar(&dashHosts, "dashboard-host", nil, "additional allowed dashboard Host authorities (including port)")
 	cmd.Flags().BoolVar(&dash, "dashboard", false, "serve the live web dashboard")
 	cmd.Flags().StringVar(&dashAddr, "dashboard-addr", "127.0.0.1:8099", "dashboard listen address (loopback by default — unauthenticated)")
 	cmd.Flags().StringVar(&dashToken, "dashboard-token", "", "require this token to view the dashboard (recommended for non-loopback binds)")

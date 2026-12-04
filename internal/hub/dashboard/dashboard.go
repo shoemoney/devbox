@@ -1,4 +1,5 @@
-// Package dashboard serves the optional, token-gated read-only hub dashboard.
+// Package dashboard serves the optional live hub dashboard with listener-scoped
+// access control, enrollment and revocation.
 // A nil *Dashboard disables activity instrumentation. Directions are from the
 // device perspective: up = blob PUT to hub, down = blob GET from hub.
 //
@@ -17,6 +18,14 @@
 // streams; remote_address/connected_since describe the oldest remaining stream.
 // Last transfer survives restart through the retained log; online in /api/state
 // keeps its original activity-within-two-minutes meaning.
+//
+// GET /api/enroll returns enabled, admin, reason, hub_urls and pending metadata.
+// POST /api/enroll accepts {hub_url} and returns a one-time token plus OS join
+// commands. DELETE /api/enroll/{id} cancels it; DELETE /api/clients/{id} revokes
+// a device and closes its streams. Mutation requests require application/json
+// and same Origin/Host. Join events include enroll_id for dashboard enrollment.
+// Clients also carry shares, principal, revoked and last_seen (Unix seconds).
+// Admin activity entries add actor and optionally enroll_id; never credentials.
 //
 // GET /api/log?cursor=ID&limit=50&device=ID&share=NAME&type=TYPE&path=TEXT
 // returns {entries:[Activity],next_cursor:"ID"|""}, descending by monotonic id.
@@ -56,7 +65,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"strings"
 	"sync"
 	"time"
 
@@ -71,6 +79,8 @@ const onlineWindow = 2 * time.Minute
 // Event is one live activity event streamed to the dashboard UI. It is NOT wire-
 // versioned (UI feed only), so it can change freely without breaking clients.
 type Event struct {
+	EnrollID   string          `json:"enroll_id,omitempty"`
+	Actor      string          `json:"actor,omitempty"`
 	Rate       *Rate           `json:"rate,omitempty"`
 	Rates      map[string]Rate `json:"rates,omitempty"`
 	Activity   *Activity       `json:"activity,omitempty"`
@@ -103,12 +113,16 @@ type histBucket struct {
 
 // Dashboard holds the live state broker and the read handles into the metadata DB.
 type Dashboard struct {
-	live    *liveState
-	db      *meta.DB
-	version string
-	started time.Time
-	broker  *broker
-	token   string // optional shared secret; "" = unauthenticated (loopback default)
+	live      *liveState
+	db        *meta.DB
+	version   string
+	started   time.Time
+	broker    *broker
+	admin     AdminOptions
+	mintMu    sync.Mutex
+	mintStart time.Time
+	mintCount int
+	token     string // optional shared secret; "" = unauthenticated (loopback default)
 
 	mu       sync.Mutex
 	lastSeen map[string]int64 // deviceID -> unix seconds of its last activity
@@ -188,7 +202,9 @@ func (d *Dashboard) online(deviceID string, now int64) bool {
 
 // Handler serves the UI (/), the state snapshot (/api/state) and the live flow
 // stream (/api/events).
-func (d *Dashboard) Handler() http.Handler {
+func (d *Dashboard) Handler() http.Handler { return d.HandlerFor(ListenerOptions{}) }
+
+func (d *Dashboard) HandlerFor(opts ListenerOptions) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
@@ -202,43 +218,14 @@ func (d *Dashboard) Handler() http.Handler {
 	mux.HandleFunc("GET /api/clients", d.handleClients)
 	mux.HandleFunc("GET /api/log", d.handleLog)
 	mux.HandleFunc("GET /api/events", d.handleEvents)
-	return d.withAuth(mux)
+	mux.HandleFunc("GET /api/enroll", d.handleEnroll)
+	mux.HandleFunc("POST /api/enroll", d.handleMint)
+	mux.HandleFunc("DELETE /api/enroll/{id}", d.handleCancel)
+	mux.HandleFunc("DELETE /api/clients/{id}", d.handleDelete)
+	return d.access(mux, opts)
 }
 
 const dashCookie = "devbox_dash"
-
-// withAuth gates the dashboard behind d.token when one is set. The token may be
-// presented as `?token=`, an `Authorization: Bearer` header (for scripts), or a
-// cookie. A `?token=` on any request pins an HttpOnly cookie so the embedded
-// page's fetch()/EventSource calls — which can't set headers — authenticate
-// automatically; this keeps index.html untouched. Open (no token) → pass-through.
-func (d *Dashboard) withAuth(next http.Handler) http.Handler {
-	if d.token == "" {
-		return next
-	}
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if q := r.URL.Query().Get("token"); q != "" && tokenEqual(q, d.token) {
-			http.SetCookie(w, &http.Cookie{Name: dashCookie, Value: d.token, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
-			if r.URL.Path == "/" { // drop the secret from the address bar / history
-				http.Redirect(w, r, "/", http.StatusSeeOther)
-				return
-			}
-			next.ServeHTTP(w, r)
-			return
-		}
-		const bp = "Bearer "
-		if h := r.Header.Get("Authorization"); strings.HasPrefix(h, bp) && tokenEqual(h[len(bp):], d.token) {
-			next.ServeHTTP(w, r)
-			return
-		}
-		if ck, err := r.Cookie(dashCookie); err == nil && tokenEqual(ck.Value, d.token) {
-			next.ServeHTTP(w, r)
-			return
-		}
-		w.Header().Set("WWW-Authenticate", `Bearer realm="devbox dashboard"`)
-		http.Error(w, "unauthorized — open the dashboard with ?token=<dashboard token>", http.StatusUnauthorized)
-	})
-}
 
 // tokenEqual compares in constant time so a wrong guess leaks no length/prefix timing.
 func tokenEqual(a, b string) bool {
@@ -349,6 +336,8 @@ func (d *Dashboard) handleEvents(w http.ResponseWriter, r *http.Request) {
 	defer ping.Stop()
 	for {
 		select {
+		case <-d.live.stop:
+			return
 		case <-r.Context().Done():
 			return
 		case <-ping.C:

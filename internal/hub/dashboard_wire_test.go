@@ -80,7 +80,9 @@ func TestDashboardWireAccountingGzip(t *testing.T) {
 				t.Fatal("download corruption")
 			}
 			r = httptest.NewRecorder()
-			d.Handler().ServeHTTP(r, httptest.NewRequest("GET", "/api/clients", nil))
+			dr := httptest.NewRequest("GET", "http://127.0.0.1/api/clients", nil)
+			dr.RemoteAddr = "127.0.0.1:1000"
+			d.Handler().ServeHTTP(r, dr)
 			var cs []dashboard.Client
 			_ = json.Unmarshal(r.Body.Bytes(), &cs)
 			if len(cs) != 1 || cs[0].BytesUp != int64(len(wire)) || cs[0].BytesDown != int64(download) {
