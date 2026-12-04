@@ -75,6 +75,8 @@ func TestHashCacheSameSizeRestoredMtime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Separate ctime ticks even on kernels exposing a coarse stat clock.
+	time.Sleep(20 * time.Millisecond)
 	if err := os.WriteFile(path, []byte("modified"), 0644); err != nil {
 		t.Fatal(err)
 	}
