@@ -249,6 +249,16 @@ svg.i{width:1.25em;height:1.25em;flex:none;fill:none;stroke:currentColor;stroke-
 .addhero p{color:var(--ink2);font-size:1rem;margin-top:4px}
 .addhero.locked{border-color:var(--edge2);background:var(--plate)}
 .addhero.locked .plus{background:var(--plate3);color:var(--ink2);animation:none;box-shadow:none}
+.stat.tap{text-align:left;cursor:pointer;color:inherit}
+.stat.tap:hover{background:var(--plate2)}
+.revrow{display:flex;align-items:center;gap:10px;width:100%;min-height:52px;padding:0 14px;border-radius:14px;border:1px dashed var(--edge2);background:transparent;color:var(--ink2);text-align:left;font-size:1rem}
+.revrow.tog b{color:var(--up);margin-left:4px}
+.revlist{display:flex;flex-direction:column;gap:6px;margin-top:8px}
+.revlist .revrow{border-style:solid;background:var(--plate);opacity:.85}
+.revrow b{font-weight:700;color:var(--ink);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.revrow .idt{margin-left:auto;color:var(--ink3);font-size:.9375rem;white-space:nowrap;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.revrow b{flex:0 0 auto;max-width:45%}
+.revrow .st{width:12px;height:12px;border-radius:50%;background:var(--alarm);flex:none}
 .sumrow{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
 .sumrow .stat b{font-size:1.5rem}
 .card{border:1px solid var(--edge);border-radius:var(--r3);background:linear-gradient(180deg,var(--plate),var(--hull));padding:14px}
@@ -615,6 +625,7 @@ html.present #v-front .hero{height:calc(100dvh - 120px)}
   </button>
   <div class="sumrow" id="sumrow"></div>
   <div class="grid" id="setupList" data-tour="boxlist"></div>
+  <div id="setupRev" data-tour="revoked"></div>
   <div id="setupEmpty"></div>
 </section>
 
@@ -1990,7 +2001,7 @@ renderers.setup=function(){
   const all=clientList().sort((a,b)=>(a.revoked-b.revoked)||(b.connected-a.connected)||a.name.localeCompare(b.name));
   const live=all.filter(c=>c.connected&&!c.revoked).length, rev=all.filter(c=>c.revoked).length;
   const sr=$("#sumrow"); clear(sr);
-  sr.append(h("div",{class:"stat"},h("b",{text:String(live)}),h("span",{text:"connected"})),h("div",{class:"stat"},h("b",{text:String(all.length-rev-live)}),h("span",{text:"offline"})),h("div",{class:"stat"},h("b",{text:String(rev)}),h("span",{text:"revoked"})));
+  sr.append(h("div",{class:"stat"},h("b",{text:String(live)}),h("span",{text:"connected"})),h("div",{class:"stat"},h("b",{text:String(all.length-rev-live)}),h("span",{text:"offline"})),rev?h("button",{class:"stat tap",type:"button","aria-expanded":S.showRev?"true":"false","aria-controls":"setupRev",on:{click:()=>{ S.showRev=!S.showRev; mark("setup"); }}},h("b",{text:String(rev)}),h("span",{text:"revoked"})):h("div",{class:"stat"},h("b",{text:"0"}),h("span",{text:"revoked"})));
   const ah=$("#addHero"); const locked=lockedState()||S.enrollEnabled===false;
   ah.classList.toggle("locked",locked);
   $("#addSub").textContent=S.enrollEnabled===false?"Adding boxes is switched off on this hub. Tap to see how to turn it on.":locked?"You have view-only access. Tap to see how to get admin access.":S.caps.enroll===false?"This hub cannot enrol boxes from the web yet. Tap for the command-line way.":"Enrol another machine in about a minute.";
@@ -2004,7 +2015,13 @@ renderers.setup=function(){
       {label:"Back to the live page",icon:"live",run:()=>go("#/")}])));
     return;
   }
-  reconcile(list,all,c=>c.id,buildCard,updateCard);
+  reconcile(list,all.filter(c=>!c.revoked),c=>c.id,buildCard,updateCard);
+  const rv=$("#setupRev"); clear(rv); const revd=all.filter(c=>c.revoked);
+  if(revd.length){
+    const open=!!S.showRev;
+    rv.append(h("button",{class:"revrow tog",type:"button","aria-expanded":open?"true":"false",on:{click:()=>{ S.showRev=!S.showRev; mark("setup"); }}},icon("unlink"),h("span",{text:plural(revd.length,"revoked box","revoked boxes")+". "}),h("b",{text:open?"Hide":"Show"})));
+    if(open){ const ul=h("div",{class:"revlist",role:"list"}); for(const c of revd) ul.append(h("button",{type:"button",class:"revrow",role:"listitem","aria-label":"Open revoked box "+c.name,on:{click:()=>openClient(c.id)}},h("span",{class:"st","aria-hidden":"true"}),h("b",{text:c.name}),h("span",{class:"mono idt",text:c.id}),h("span",{class:"pill bad",text:"Revoked"}))); rv.append(ul); }
+  }
 };
 $("#addHero").addEventListener("click",()=>openAdd());
 function openAdd(){ pushRoute("#/setup/add"); }
@@ -2187,7 +2204,7 @@ $("#lsize").addEventListener("change",e=>{ L.size=num(e.target.value)||50; L.cur
 function hl(text,q){ const i=q?text.toLowerCase().indexOf(q.toLowerCase()):-1; if(i<0) return [text]; return [text.slice(0,i),h("mark",{text:text.slice(i,i+q.length)}),text.slice(i+q.length)]; }
 function buildSuggestions(){
   const q=L.q.trim(), ql=q.toLowerCase(); const out=[];
-  const boxes=clientList().filter(c=>!ql||c.name.toLowerCase().includes(ql)||c.id.toLowerCase().startsWith(ql)).slice(0,5);
+  const boxes=clientList().filter(c=>!c.revoked&&(!ql||c.name.toLowerCase().includes(ql)||c.id.toLowerCase().startsWith(ql))).slice(0,5);
   const shares=S.shares.map(s=>s.name).filter(n=>!ql||n.toLowerCase().includes(ql)).slice(0,5);
   const types=TYPES.filter(t=>!ql||t[0].includes(ql)||t[1].toLowerCase().includes(ql)).slice(0,4);
   const paths=[]; if(ql){ for(const p of Array.from(L.pathHints.keys()).reverse()){ if(p.toLowerCase().includes(ql)){ paths.push(p); if(paths.length>=6) break; } } for(const p of L.pathRemote){ if(!paths.includes(p)&&paths.length<8) paths.push(p); } }
