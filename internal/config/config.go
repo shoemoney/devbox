@@ -34,6 +34,8 @@ func Dir() (string, error) {
 
 // Mount binds a hub share (or sub-path) to a local directory.
 type Mount struct {
+	Managed  bool   `toml:"managed,omitempty"`
+	Revision int64  `toml:"revision,omitempty"`
 	Share    string `toml:"share"`
 	Subpath  string `toml:"subpath,omitempty"`
 	Local    string `toml:"local"`
@@ -51,10 +53,11 @@ type Mount struct {
 // Daemon is daemon.toml: which hub this device joined (with its bearer token and
 // device id) and what it mounts.
 type Daemon struct {
-	Hub      string  `toml:"hub,omitempty"`
-	DeviceID string  `toml:"device_id,omitempty"`
-	Bearer   string  `toml:"bearer,omitempty"`
-	Mounts   []Mount `toml:"mount"`
+	ManagedRoot string  `toml:"managed_root,omitempty"`
+	Hub         string  `toml:"hub,omitempty"`
+	DeviceID    string  `toml:"device_id,omitempty"`
+	Bearer      string  `toml:"bearer,omitempty"`
+	Mounts      []Mount `toml:"mount"`
 }
 
 func daemonPath(dir string) string { return filepath.Join(dir, "daemon.toml") }

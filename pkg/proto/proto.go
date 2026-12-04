@@ -74,6 +74,8 @@ type MembersResponse struct {
 
 // Event is a hub change notification, delivered as one SSE "data:" line (JSON).
 type Event struct {
+	Kind     string `json:"kind,omitempty"`
+	Device   string `json:"device,omitempty"`
 	Share    string `json:"share"`
 	Snapshot string `json:"snapshot"`
 }
@@ -156,3 +158,27 @@ type HeadResponse struct {
 type Error struct {
 	Error string `json:"error"`
 }
+
+// Assignment is desired device configuration. Revision fences stale status reports.
+type Assignment struct {
+	Share       string `json:"share"`
+	Path        string `json:"path"`
+	Mode        string `json:"mode"`
+	Desired     string `json:"desired"`
+	PublishFrom string `json:"publish_from,omitempty"`
+	Revision    int64  `json:"revision"`
+	State       string `json:"state"`
+	Error       string `json:"error"`
+}
+type AssignmentStatus struct {
+	Share    string `json:"share"`
+	Path     string `json:"path"`
+	Mode     string `json:"mode"`
+	State    string `json:"state"`
+	Error    string `json:"error"`
+	Managed  bool   `json:"managed"`
+	Revision int64  `json:"revision"`
+}
+
+const PathAssignments = "/v1/assignments"
+const PathAssignmentStatus = "/v1/assignments/status"

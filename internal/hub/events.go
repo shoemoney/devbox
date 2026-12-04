@@ -14,15 +14,16 @@ import (
 // subscriber's events are dropped rather than blocking the push path — the
 // device re-syncs via Head() regardless, so a missed nudge is harmless.
 type broker struct {
-	mu   sync.Mutex
-	subs map[chan proto.Event]string // channel -> share filter ("" = all shares)
+	mu      sync.Mutex
+	subs    map[chan proto.Event]string
+	devices map[chan proto.Event]string // channel -> share filter ("" = all shares)
 
 	done      chan struct{} // closed once to tell every SSE handler to return
 	closeOnce sync.Once
 }
 
 func newBroker() *broker {
-	return &broker{subs: map[chan proto.Event]string{}, done: make(chan struct{})}
+	return &broker{subs: map[chan proto.Event]string{}, devices: map[chan proto.Event]string{}, done: make(chan struct{})}
 }
 
 // shutdown signals every active SSE handler to return. Without it, graceful
@@ -30,10 +31,13 @@ func newBroker() *broker {
 // never go idle on their own (every connected client daemon holds one).
 func (b *broker) shutdown() { b.closeOnce.Do(func() { close(b.done) }) }
 
-func (b *broker) sub(share string) chan proto.Event {
+func (b *broker) sub(share string, device ...string) chan proto.Event {
 	ch := make(chan proto.Event, 16)
 	b.mu.Lock()
 	b.subs[ch] = share
+	if len(device) > 0 {
+		b.devices[ch] = device[0]
+	}
 	b.mu.Unlock()
 	return ch
 }
@@ -42,6 +46,7 @@ func (b *broker) unsub(ch chan proto.Event) {
 	b.mu.Lock()
 	if _, ok := b.subs[ch]; ok {
 		delete(b.subs, ch)
+		delete(b.devices, ch)
 		close(ch)
 	}
 	b.mu.Unlock()
@@ -53,12 +58,22 @@ func (b *broker) publish(ev proto.Event) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for ch, filter := range b.subs {
+		if ev.Kind == "assignments" && b.devices[ch] != ev.Device {
+			continue
+		}
 		if filter != "" && filter != ev.Share {
 			continue
 		}
 		select {
 		case ch <- ev:
-		default: // subscriber is slow; drop (it will re-sync via Head())
+		default: // Head events have the existing rescan backstop. Desired state cannot be dropped.
+			if ev.Kind == "assignments" {
+				select {
+				case <-ch:
+				default:
+				}
+				ch <- ev
+			}
 		}
 	}
 }
@@ -106,7 +121,11 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request, deviceID s
 	defer func() { s.streamMu.Lock(); delete(s.streams[deviceID], done); s.streamMu.Unlock() }()
 	disconnect := s.dash.Connection(deviceID, r.RemoteAddr)
 	defer disconnect()
-	ch := s.broker.sub(r.URL.Query().Get("share"))
+	deviceFilter := ""
+	if r.URL.Query().Get("assignments") == "1" {
+		deviceFilter = deviceID
+	}
+	ch := s.broker.sub(r.URL.Query().Get("share"), deviceFilter)
 	defer s.broker.unsub(ch)
 
 	h := w.Header()
@@ -131,6 +150,9 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request, deviceID s
 			fmt.Fprint(w, ": ping\n\n") // comment line keeps idle proxies from closing us
 			flusher.Flush()
 		case ev := <-ch:
+			if ev.Kind == "assignments" && (ev.Device != deviceID || r.URL.Query().Get("assignments") != "1") {
+				continue
+			}
 			b, _ := json.Marshal(ev)
 			fmt.Fprintf(w, "data: %s\n\n", b)
 			flusher.Flush()

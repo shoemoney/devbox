@@ -800,9 +800,6 @@ func startCmd() *cobra.Command {
 			if cfg.Hub == "" || cfg.Bearer == "" {
 				return fmt.Errorf("not joined — run: devbox join <hub> <token>")
 			}
-			if len(cfg.Mounts) == 0 {
-				return fmt.Errorf("no mounts — run: devbox mount <share> <dir>")
-			}
 			if err := writePid(dir); err != nil {
 				return err
 			}
