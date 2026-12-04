@@ -1,16 +1,16 @@
-12:53:21 hub ok v2.4.3
-12:53:30 box a pasted the line in 0.4s; 1 joined line(s); version devbox v2.4.3
-12:53:43 box b pasted the line in 0.4s; 1 joined line(s); version devbox v2.4.3
-12:53:46 both boxes on the dashboard: 014e55806804e850 ff744df57cf3cc1c
-12:53:46 New share: {"name":"e2e125320","ok":true}
-12:53:47 Give to box B: {"adopted":0,"ok":true}
-12:53:47 box B has src/app.py after 0.9s: print("hello from the cloud demo")
-12:53:47 build/ ignored on B: yes-good
-12:53:48 edit on B reached A after 0.6s: 1
-e2e125320 [('e2e125320-a', 'rw', 'syncing'), ('e2e125320-b', 'rw', 'syncing')]
-e2e125320-a syncing  /root/projects/myapp
-e2e125320-b syncing  /root/devbox/e2e125320
-12:53:48 remove B: {"message":"Assignment removed. Every file stays on the box and hub.","ok":true}
-12:53:48 delete share: {"message":"Deleted e2e125320. 1 box(es) stopped syncing it and kept every file.","ok":true,"removed_from":1}
-12:53:49 delete box 014e55806804e850: {"ok":true}
-12:53:49 delete box ff744df57cf3cc1c: {"ok":true}
+13:05:25 hub ok v2.4.4
+13:05:35 box a pasted the line in 0.4s; 1 joined line(s); version devbox v2.4.4
+13:05:45 box b pasted the line in 0.4s; 1 joined line(s); version devbox v2.4.4
+13:05:48 both boxes on the dashboard: ae7b0086d1a59122 a19c039feb0df77c
+13:05:48 New share: {"name":"e2e130525","ok":true}
+13:05:48 Give to box B: {"adopted":0,"ok":true}
+13:05:49 box B has src/app.py after 0.9s: print("hello from the cloud demo")
+13:05:49 build/ ignored on B: yes-good
+13:05:50 edit on B reached A after 1.1s: 1
+e2e130525 [('e2e130525-a', 'rw', 'syncing'), ('e2e130525-b', 'rw', 'syncing')]
+e2e130525-a syncing  /root/projects/myapp
+e2e130525-b syncing  /root/devbox/e2e130525
+13:05:50 remove B: {"message":"Assignment removed. Every file stays on the box and hub.","ok":true}
+13:05:51 delete share: {"message":"Deleted e2e130525. 1 box(es) stopped syncing it and kept every file.","ok":true,"removed_from":1}
+13:05:51 delete box ae7b0086d1a59122: {"ok":true}
+13:05:51 delete box a19c039feb0df77c: {"ok":true}
