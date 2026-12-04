@@ -2,7 +2,7 @@
 
 All notable changes to devbox. Newest first. Dates are release dates.
 
-## [Unreleased] — v2.4.0 "Live Hub"
+## [2.4.0] — 2026-12-04 "Live Hub"
 
 ### Added
 - 📊 **Live dashboard data:** real wire bytes per box (up and down, gzip-aware) with a live per-second rate, true connected boxes (live streams, address, connected since), files per transfer (added, modified, deleted; downloads inferred and labelled), and a persistent, searchable, paginated activity log with retention flags (`--dashboard-log-retention`, `--dashboard-log-max-rows`, `--dashboard-record-files`).
