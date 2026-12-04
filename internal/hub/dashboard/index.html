@@ -1961,13 +1961,14 @@ function updateCard(el,c){
   if(c.principal) kv.append(kvRow("Signed in as",c.principal));
   const shd=h("dd"); const chips=h("span",{class:"chips"});
   const asg=assignmentsOn(c.id);
-  if(asg.length) for(const a of asg){ chips.append(h("span",{class:"chip"+(a.mode==="ro"?" ro":"")+(a.state==="error"?" s-error":a.state==="pending"?" s-pending":"")},h("i",{class:"sdot","aria-hidden":"true"}),a.share,h("em",{text:a.mode==="ro"?"read-only":"read-write"}),a.state==="error"?h("em",{text:"error"}):a.state==="pending"?h("em",{text:"pending"}):null)); }
+  if(asg.length) for(const a of asg){ chips.append(h("span",{class:"chip"+(a.mode==="ro"?" ro":"")+(a.state==="error"?" s-error":a.state==="pending"?" s-pending":"")},h("i",{class:"sdot","aria-hidden":"true"}),a.share,h("em",{text:a.mode==="ro"?"read-only":"read-write"}),a.state==="error"?h("em",{text:"error"}):a.state==="pending"?h("em",{text:"pending"}):a.state==="manual"?h("em",{text:"set up on the box"}):null)); }
   else chips.append(h("span",{style:"color:var(--ink3)",text:c.shares?"no shares yet":"not reported by this hub"}));
   shd.append(chips); kv.append(h("div",null,h("dt",{text:"Shares"}),shd));
   kv.append(kvRow("Sent to hub",fmtB(c.bytes_up)+(c.connected&&c.up_bps>0?" · "+fmtRateS(c.up_bps):""),"mono"));
   kv.append(kvRow("Received from hub",fmtB(c.bytes_down)+(c.connected&&c.down_bps>0?" · "+fmtRateS(c.down_bps):""),"mono"));
   if(c.peer_bytes_in!=null||c.peer_bytes_out!=null) kv.append(kvRow("Direct (LAN) traffic","in "+fmtB(c.peer_bytes_in)+" · out "+fmtB(c.peer_bytes_out),"mono"));
   el.append(kv);
+  for(const a of asg) if(a.state==="error"&&NOT_ASSIGNED.test(a.error)) el.append(h("div",{class:"note warn",role:"alert",style:"margin-top:10px"},h("b",{text:nameOf(c.id)+" is asking for "+a.share+" but is not assigned to it."}),h("br"),"The hub refuses it until you assign it.",optionsList([{label:"Give it this share",hint:"Assigns "+a.share+" to this box.",icon:"plus",rec:true,run:()=>retryAssign(a.share,c.id,c.name)},{label:"Leave it refused",icon:"check",run:()=>toast("Left as it is.","ok")}])));
   const act=h("div",{class:"cact"});
   if(!c.revoked) act.append(h("button",{class:"btn pri",type:"button","data-tour":"box-shares-btn","aria-label":"Shares on "+nameOf(c.id),on:{click:()=>{ S.drawerAdd=false; openClient(c.id); }}},icon("share"),"Shares…"));
   act.append(h("button",{class:"btn",type:"button",on:{click:()=>openClient(c.id)}},icon("file"),"Files and activity"));
@@ -2428,6 +2429,8 @@ function wizStep1(b){
   const ci=h("input",{type:"url",placeholder:"https://your-hub.example",value:wiz.custom,"aria-label":"Another address",autocapitalize:"off",spellcheck:"false"});
   ci.addEventListener("input",()=>{ wiz.custom=ci.value.trim(); cont.disabled=!(wiz.custom||wiz.hub); });
   b.append(h("div",{class:"fld",style:"margin-top:2px"},h("label",{text:info.hub_urls.length?"Or use another address":"Hub address"}),ci));
+  const offered=info.shares||[];
+  if(offered.length) b.append(pickField({label:"Share this box gets when it joins (optional)",tour:"w-share",value:wiz.share,items:()=>[{value:"",label:"Decide later in the dashboard",sub:"Paste once, then manage shares here",rec:true},...offered.map(x=>({value:x.name,label:x.name,sub:"assigned when it joins"}))],onPick:v=>{ wiz.share=v; }}).el);
   const cont=h("button",{class:"btn pri big-copy",type:"button","data-tour":"w-continue",on:{click:()=>{ wiz.step=1; wizRender(); }}},"Continue",icon("chev"));
   cont.disabled=!(wiz.custom||wiz.hub); b.append(cont);
   if(info.pending.length){ const pl=h("div",{class:"note"},h("b",{text:"Tokens waiting to be used"}));
@@ -2447,7 +2450,7 @@ async function makeToken(){
   const b=wiz.w.body; clear(b); b.append(h("div",{class:"note",role:"status"},"Making a one-time token…"));
   try{
     const hub=wiz.custom||wiz.hub; const body={hub_url:hub};
-    wiz.sentShare="";
+    wiz.sentShare=""; if(wiz.share){ body.share=wiz.share; wiz.sentShare=wiz.share; }
     const r=await apiFetch("/api/enroll",{method:"POST",body:JSON.stringify(body)});
     let j=null; try{ j=await r.json(); }catch(_){}
     if(r.status===401||r.status===403){ S.admin=false; wiz.state="locked"; wiz.info=Object.assign(wiz.info||{},{reason:str(j&&j.error)}); mark("setup"); return wizRender(); }
@@ -2471,7 +2474,7 @@ function cmdBlock(withCopy){
 }
 function wizStep3(b){
   const [seg,box,cmd]=cmdBlock();
-  const info=h("div",{style:"color:var(--ink2);font-size:.9375rem"},h("b",{id:"expL",text:"This command works for "+mmss(expiryLeft())}),". It contains a secret one-time token and is shown only here. Paste it into a terminal on the new machine. It joins the hub and installs the background service. Shares are chosen later in the dashboard.");
+  const info=h("div",{style:"color:var(--ink2);font-size:.9375rem"},h("b",{id:"expL",text:"This command works for "+mmss(expiryLeft())}),". It contains a secret one-time token and is shown only here. Paste it into a terminal on the new machine. It joins the hub and installs the background service."+(wiz.sentShare?" The box gets "+wiz.sentShare+" when it joins.":" Shares are chosen later in the dashboard."));
   const copyBtn=h("button",{class:"btn pri big-copy",type:"button","data-tour":"w-copy",on:{click:async()=>{ const ok=await copyText(cmd); if(ok){ wiz.copied=true; toast("Copied. Paste it on the new machine.","ok"); setTimeout(()=>{ wiz.step=3; wiz.waitStart=Date.now(); wizRender(); },500); } else { copyFail(cmd,box); } }}},icon("copy"),"Copy the command");
   b.append(seg,box,copyBtn,info,optionsList([{label:"I'll copy it by hand",hint:"Selects the line so you can copy it yourself.",icon:"file",run:()=>{ selectNode(box); box.focus(); }},{label:"I already ran it. Wait for the box",icon:"live",run:()=>{ wiz.step=3; wiz.waitStart=Date.now(); wizRender(); }},{label:"Back",icon:"back",run:()=>{ wiz.step=1; wizRender(); }},{label:"Cancel this token and close",icon:"x",danger:true,run:()=>cancelAndClose()}]));
   startTick();
@@ -2518,7 +2521,7 @@ function wizCelebrate(b){
   b.append(h("div",{class:"celebrate"},
     h("div",{class:"radar","aria-hidden":"true",style:j.syncing?"filter:hue-rotate(60deg)":""},h("i"),h("i"),h("i"),h("b",{style:j.syncing?"background:var(--ok);box-shadow:0 0 28px var(--ok)":""})),
     h("div",{class:"big",role:"status",text:j.syncing?nm+" is syncing":nm+" joined"}),
-    h("p",{style:"color:var(--ink2)",text:j.syncing?"Files are moving between it and the hub. You can watch them on the live map.":hasShares?"It joined the hub and has a share. This screen turns green the moment its first file moves.":"It joined the hub and the background service is installed. It has no share yet, so nothing syncs until you give it one here. This screen turns green when its first file moves."})),
+    h("p",{style:"color:var(--ink2)",text:j.syncing?"Files are moving between it and the hub. You can watch them on the live map.":wiz.sentShare?"It joined the hub and gets "+wiz.sentShare+" now. This screen turns green the moment its first file moves.":hasShares?"It joined the hub and has a share. This screen turns green the moment its first file moves.":"It joined the hub and the background service is installed. It has no share yet, so nothing syncs until you give it one here. This screen turns green when its first file moves."})),
     optionsList([
       {label:"Give it a share",hint:hasShares?"It has one already. Add more, change read-write or read-only, or take one away.":"Pick from your shares, or make a new one. Paste once, then manage everything here.",icon:"share",rec:!j.syncing,tour:"w-share-next",run:addShare},
       {label:"Watch it on the live map",hint:"Jumps to the dashboard, where it just arrived.",icon:"live",rec:!!j.syncing,run:()=>{ wiz.w.close(true); wizardOpen=null; wiz.w=null; S.pushed=0; go("#/",true); }},
@@ -2548,8 +2551,9 @@ function wizardOnActivity(id){
    from the hub (GET /api/shares, SSE "assignment"); nothing is guessed.
    Names, paths and error text are untrusted: textContent only.
    ========================================================================= */
-const SH_STATES=["pending","syncing","error","removed"];
+const SH_STATES=["pending","syncing","error","removed","manual"];
 const NAME_OK=/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const NOT_ASSIGNED=/not assigned to this share/i;
 const modeText=m=>m==="ro"?"Read only":"Read & write";
 function normManaged(r){
   const ua=num(r.updated_at);
@@ -2588,6 +2592,7 @@ async function mutate(method,path,body){
     return {ok:true,status:r.status,j};
   }catch(e){ return {ok:false,net:true,status:0,err:"Could not reach the hub. Check that it is running, then try again."}; }
 }
+function adoptedNote(r){ const n=r&&r.j?num(r.j.adopted):0; return n>0?". "+plural(n,"box","boxes")+" already syncing this share kept "+(n===1?"its":"their")+" current access.":""; }
 const putAssign=(share,dev,mode,path)=>mutate("PUT","/api/clients/"+encodeURIComponent(dev)+"/shares/"+encodeURIComponent(share),path?{mode,path}:{mode});
 function setAssign(share,dev,devName,patch){
   let s=findShare(share); if(!s){ s={name:share,head:"",updated_at:Date.now(),files:0,bytes:0,boxes:[]}; S.sh.list.push(s); }
@@ -2615,9 +2620,9 @@ function assignSentence(share,st,er){
   return st==="pending"?"was given "+share:st==="syncing"?"is syncing "+share:st==="error"?"could not sync "+share+(er?": "+er:""):"stopped syncing "+share;
 }
 function statePill(st,off){
-  const k=st==="syncing"?"sync":st==="error"?"bad":st==="pending"?"warn":"";
-  const t=st==="pending"&&off?"Box offline":st==="syncing"?"Syncing":st==="error"?"Error":st==="removed"?"Stopped":"Pending";
-  return h("span",{class:"pill "+k,"data-state":st},st==="removed"?null:h("i",{class:"d","aria-hidden":"true"}),t);
+  const k=st==="syncing"?"sync":st==="error"?"bad":st==="pending"?"warn":st==="manual"?"viol":"";
+  const t=st==="pending"&&off?"Box offline":st==="syncing"?"Syncing":st==="error"?"Error":st==="removed"?"Stopped":st==="manual"?"Set up on the box":"Pending";
+  return h("span",{class:"pill "+k,"data-state":st},st==="removed"||st==="manual"?null:h("i",{class:"d","aria-hidden":"true"}),t);
 }
 function failToast(r,what,retry){
   if(r.locked) return lockedModal(what);
@@ -2637,15 +2642,18 @@ function asgRow(o){
   if(!o.full) return el;
   const ctl=h("div",{class:"ctl"});
   if(o.managed===false){
-    ctl.append(h("span",{style:"color:var(--ink2);font-size:.9375rem",text:"Set up on the box itself, not managed here."}),
-      h("button",{class:"btn sm",type:"button",on:{click:()=>o.onMode&&o.onMode(o.mode)}},icon(lk?"lock":"link"),"Manage it here"));
+    ctl.append(h("span",{style:"color:var(--ink2);font-size:.9375rem",text:"Set up on the box. The hub is not managing it yet."}),
+      h("button",{class:"btn sm",type:"button",on:{click:()=>o.onMode&&o.onMode(o.mode==="manual"?"rw":o.mode)}},icon(lk?"lock":"link"),"Manage it here (recommended)"));
   } else {
     const seg=h("div",{class:"seg",role:"group","aria-label":"Access to "+o.share+" on "+nameOf(o.devId)});
     for(const [m,t] of [["rw","Read & write"],["ro","Read only"]]) seg.append(h("button",{type:"button","aria-pressed":o.mode===m?"true":"false",on:{click:()=>{ if(o.mode!==m&&o.onMode) o.onMode(m); }}},t));
     ctl.append(seg,h("button",{class:"btn sm dng",type:"button","aria-label":"Remove "+o.share+" from "+nameOf(o.devId),on:{click:()=>o.onRemove&&o.onRemove()}},icon(lk?"lock":"unlink"),"Remove"));
   }
   el.append(ctl);
-  if(o.state==="error"&&o.managed!==false) el.append(optionsList([
+  if(o.state==="error"&&NOT_ASSIGNED.test(o.error)) el.append(optionsList([
+    {label:"Give it this share",hint:"The hub refused this box because it was never assigned "+o.share+". This assigns it.",icon:"plus",rec:true,run:()=>o.onRetry&&o.onRetry()},
+    {label:"Leave it refused",hint:"The box keeps being denied.",icon:"check",run:()=>toast("Left as it is.","ok")}]));
+  else if(o.state==="error"&&o.managed!==false) el.append(optionsList([
     {label:"Try again",hint:"Sends the setting to the box once more.",icon:"live",rec:true,run:()=>o.onRetry&&o.onRetry()},
     {label:"Remove it from this box",hint:"The box stops syncing and keeps its files.",icon:"unlink",run:()=>o.onRemove&&o.onRemove()},
     {label:"Keep waiting",hint:"Leave it as it is.",icon:"check",run:()=>toast("Leaving it as it is. This row updates when the box answers.","ok")}]));
@@ -2657,7 +2665,7 @@ async function changeMode(share,dev,devName,mode){
   setAssign(share,dev,devName,{mode}); mark("shares","shsheet","shbox");
   const r=await putAssign(share,dev,mode,path);
   if(!r.ok){ setAssign(share,dev,devName,{mode:prev}); mark("shares","shsheet","shbox"); return failToast(r,"change access",()=>changeMode(share,dev,devName,mode)); }
-  toast(nameOf(dev)+" now has "+share+" as "+modeText(mode).toLowerCase(),"ok"); refreshSharesSoon(900);
+  toast(nameOf(dev)+" now has "+share+" as "+modeText(mode).toLowerCase()+adoptedNote(r),"ok"); refreshSharesSoon(900);
 }
 function retryAssign(share,dev,devName){ const cur=assignmentsOn(dev).find(a=>a.share===share); setAssign(share,dev,devName,{state:"pending",error:""}); mark("shares","shsheet","shbox"); putAssign(share,dev,cur?cur.mode:"rw",cur?cur.path:"").then(r=>{ if(!r.ok) failToast(r,"retry",()=>retryAssign(share,dev,devName)); else refreshSharesSoon(900); }); }
 function rowOpts(share,dev,devName){ return {share,devId:dev,devName,onMode:m=>changeMode(share,dev,devName,m),onRemove:()=>removeAssign(share,dev),onRetry:()=>retryAssign(share,dev,devName),full:true}; }
@@ -2731,6 +2739,7 @@ function pathSuggest(dev){
   const k=out.findIndex(x=>x.value==="~/projects/"); if(k>0) out.unshift(out.splice(k,1)[0]);
   if(out[0]) out[0].rec=true; return out;
 }
+function assignPaths(dev,share){ const out=[{value:"~/devbox/"+share,label:"~/devbox/"+share,sub:"default",rec:true}]; for(const a of assignmentsOn(dev)) if(a.path&&a.path!=="~/devbox/"+share) out.push({value:a.path,label:a.path,sub:"already shares "+a.share}); return out; }
 const sizeOf=s=>fmtB(s.bytes)+" · "+plural(s.files,"file");
 
 /* ---- Shares page ------------------------------------------------------------ */
@@ -2796,7 +2805,7 @@ const ns={m:null,step:0,kind:"",name:"",touched:false,device:"",path:"",res:null
 routeHooks.openNewShare=function(){
   const pre=S.nsPre; S.nsPre=null;
   const m=openModal({title:"New share",cls:"modal wide",onClose:()=>{ nsOpen=null; ns.m=null; closeOverlayRoute(); }});
-  ns.m=m; nsOpen=m; Object.assign(ns,{step:0,kind:"",name:"",touched:false,device:pre&&pre.device||"",path:"",res:null,err:null});
+  ns.m=m; nsOpen=m; Object.assign(ns,{step:0,kind:"",name:"",touched:false,device:pre&&pre.device||"",path:"",res:null,err:null,pathErr:""});
   if(S.sh.supported===null) loadShares().then(()=>nsRender());
   loadAdminFlag(); nsRender(); return m;
 };
@@ -2834,8 +2843,10 @@ function nsRender(){
     if(ns.kind==="folder"){
       const rec=boxes.find(c=>c.connected)||boxes[0]; if(!ns.device||!S.clients.has(ns.device)) ns.device=rec.id;
       boxPick=pickField({label:"Box that has the folder",tour:"ns-box",value:ns.device,items:()=>boxes.map(c=>({value:c.id,label:nameOf(c.id),sub:c.connected?"connected":"offline",rec:c===rec})),onPick:v=>{ ns.device=v; refresh(); }});
-      pathPick=pickField({label:"Folder on that box",tour:"ns-path",free:true,value:ns.path,placeholder:"~/projects/myapp",items:()=>pathSuggest(ns.device),onPick:v=>{ ns.path=v; if(!ns.touched){ ns.name=sanitizeName(v); nameIn.value=ns.name; } refresh(); }});
-      form.append(boxPick.el,pathPick.el);
+      pathPick=pickField({label:"Folder on that box",tour:"ns-path",free:true,value:ns.path,placeholder:"~/projects/myapp",items:()=>pathSuggest(ns.device),onPick:v=>{ ns.path=v; if(ns.pathErr){ ns.pathErr=""; pnote.hidden=true; } if(!ns.touched){ ns.name=sanitizeName(v); nameIn.value=ns.name; } refresh(); }});
+      const pnote=h("div",{class:"note warn",role:"alert",hidden:!ns.pathErr});
+      if(ns.pathErr){ const fix="~/projects/"+(sanitizeName(ns.name)||"myapp"); pnote.append(h("b",{text:"That folder was refused. "}),ns.pathErr,h("div",{style:"margin-top:8px"},h("button",{class:"btn sm",type:"button",on:{click:()=>{ ns.path=fix; ns.pathErr=""; if(!ns.touched){ ns.name=sanitizeName(fix); } nsRender(); }}},"Use "+fix+" (recommended)"))); }
+      form.append(boxPick.el,pathPick.el,pnote);
     }
     form.append(h("div",{class:"fld"},h("label",{for:"nsName",text:"Share name"}),nameIn));
     function refresh(){
@@ -2847,7 +2858,7 @@ function nsRender(){
         {label:"Back",icon:"back",run:()=>{ ns.step=0; nsRender(); }},{label:"Cancel",icon:"x",run:()=>m.close()}]));
     }
     b.append(form,prob,sumL,foot); refresh();
-    setTimeout(()=>{ (ns.kind==="folder"?pathPick.input:nameIn).focus({preventScroll:true}); },60);
+    setTimeout(()=>{ const fx=ns.pathErr&&$(".note.warn[role=alert] .btn",b); (fx||(ns.kind==="folder"?pathPick.input:nameIn)).focus({preventScroll:true}); },60);
     return; }
   if(ns.step===2){ b.append(h("div",{class:"note",role:"status"},"Creating "+ns.name+"…")); return; }
   if(ns.step===3){ const r=ns.res; m.setTitle("Share created");
@@ -2869,7 +2880,7 @@ async function nsCreate(){
   if(!ns.m||ns.m.closed) return;
   if(r.locked){ nsRender(); return; }
   if(r.unsupported){ nsRender(); return; }
-  if(!r.ok){ ns.err=r; ns.step=4; nsRender(); return; }
+  if(!r.ok){ if(r.status===400&&ns.kind==="folder"&&/path|folder/i.test(r.err)){ ns.pathErr=r.err; ns.step=1; nsRender(); return; } ns.err=r; ns.step=4; nsRender(); return; }
   S.sh.supported=true;
   if(ns.kind==="folder") setAssign(ns.name,ns.device,"",{path,mode:"rw",state:"pending",error:""}); else if(!findShare(ns.name)) S.sh.list.push({name:ns.name,head:"",updated_at:Date.now(),files:0,bytes:0,boxes:[]});
   ns.res={name:ns.name,kind:ns.kind,device:ns.kind==="folder"?ns.device:"",path}; ns.step=3;
@@ -2909,7 +2920,7 @@ function giveView(D,s){
   const back=()=>{ D.mode="list"; renderShSheet(true); };
   if(!cands.length){ b.append(h("div",{class:"note"},"Every box already has "+D.name+"."),optionsList([{label:"Back to the share",icon:"back",rec:true,run:back},{label:"Add another box",icon:"plus",run:()=>{ D.api.close(true); go("#/setup/add"); }}])); return; }
   if(!D._pre){ D._pre=true; D.sel.set(cands[0].id,{mode:"rw",path:""}); }
-  b.append(h("div",{class:"note"},"Tick the boxes that should get ",h("b",{text:D.name}),". They download it and keep it in sync. One is ticked for you; change it freely."));
+  b.append(h("div",{class:"note"},"Tick the boxes that should get ",h("b",{text:D.name}),". They download it and keep it in sync, into ~/devbox/"+D.name+" unless you type another folder inside ~/devbox. One is ticked for you; change it freely."));
   const q=h("input",{type:"text",class:"sbsearch",role:"searchbox","aria-label":"Find a box",placeholder:"Find a box…",autocomplete:"off",style:"min-height:52px;padding:0 14px;border-radius:12px;border:1px solid var(--edge2);background:var(--void)"});
   const list=h("div",{style:"display:flex;flex-direction:column;gap:8px","data-tour":"give-list",role:"group","aria-label":"Boxes"}); const foot=h("div",{"data-tour":"give-go"});
   const known=pathHintsFor();
@@ -2918,9 +2929,9 @@ function giveView(D,s){
     function paint(){ const st=D.sel.get(c.id); row.classList.toggle("on",!!st); clear(row);
       row.append(h("button",{type:"button",class:"top",role:"checkbox","aria-checked":st?"true":"false","aria-label":"Give "+D.name+" to "+nameOf(c.id),on:{click:()=>{ if(D.sel.has(c.id)) D.sel.delete(c.id); else D.sel.set(c.id,{mode:"rw",path:""}); paint(); drawFoot(); }}},
         h("span",{class:"bx","aria-hidden":"true"},st?icon("check"):null),h("span",{class:"nb"},h("b",null,...nameNodes(c.id,c.name)),i===0?h("span",{class:"tag",text:"Recommended"}):null),h("span",{class:"pill "+(c.connected?"ok":""),text:c.connected?"connected":"offline"})));
-      if(st){ const dl="dl"+c.id; const pi=h("input",{type:"text",placeholder:"Folder (optional)",value:st.path,"aria-label":"Folder on "+nameOf(c.id)+", optional",autocomplete:"off",autocapitalize:"off",spellcheck:"false",list:dl});
+      if(st){ const dl="dl"+c.id; const pi=h("input",{type:"text",placeholder:"Default: ~/devbox/"+D.name,value:st.path,"aria-label":"Folder on "+nameOf(c.id)+", optional",autocomplete:"off",autocapitalize:"off",spellcheck:"false",list:dl});
         pi.addEventListener("input",()=>{ st.path=pi.value.trim(); });
-        row.append(h("div",{class:"more"},modeSeg(()=>st.mode,m=>{ st.mode=m; },"Access for "+nameOf(c.id)),pi,h("datalist",{id:dl},...pathSuggest(c.id).concat(known).slice(0,8).map(x=>h("option",{value:x.value}))))); } }
+        row.append(h("div",{class:"more"},modeSeg(()=>st.mode,m=>{ st.mode=m; },"Access for "+nameOf(c.id)),pi,h("datalist",{id:dl},...assignPaths(c.id,D.name).slice(0,8).map(x=>h("option",{value:x.value}))))); } }
     paint(); row._paint=paint; return row; });
   rows.forEach(r=>list.append(r));
   q.addEventListener("input",()=>{ const ql=q.value.trim().toLowerCase(); rows.forEach(r=>{ r.hidden=!!ql&&!nameOf(r._c.id).toLowerCase().includes(ql); }); });
@@ -2939,13 +2950,16 @@ async function doGive(D){
 function resultView(D,s){
   const b=D.api.body; const ok=D.res.filter(r=>r.ok), bad=D.res.filter(r=>!r.ok);
   D.api.setTitle(bad.length&&!ok.length?"Not sent":D.name+" is on its way");
-  b.append(h("div",{class:"note "+(bad.length?"warn":"ok"),role:"status"},h("b",{text:ok.length?plural(ok.length,"box")+" asked to sync "+D.name+".":"Nothing was sent."}),h("br"),ok.length?"Each box shows Pending, then Syncing when it answers. A problem shows here with what to do next.":bad[0]&&bad[0].err));
+  const adopted=D.res.reduce((n,r)=>n+(r.ok&&r.r&&r.r.j?num(r.r.j.adopted):0),0);
+  b.append(h("div",{class:"note "+(bad.length?"warn":"ok"),role:"status"},h("b",{text:ok.length?plural(ok.length,"box")+" asked to sync "+D.name+".":"Nothing was sent."}),h("br"),ok.length?"Each box shows Pending, then Syncing when it answers. A problem shows here with what to do next."+(adopted>0?" "+plural(adopted,"box","boxes")+" already syncing this share kept "+(adopted===1?"its":"their")+" current access.":""):bad[0]&&bad[0].err));
   const rows=h("div",{class:"asgs",role:"list","data-tour":"assign-state"});
   for(const r of D.res){ if(r.ok){ const x=s.boxes.find(y=>y.device_id===r.id); if(x) rows.append(asgRow(Object.assign(rowOpts(D.name,x.device_id,x.device_name),{path:x.path,mode:x.mode,state:x.state,error:x.error,managed:true,full:x.state==="error"}))); }
     else rows.append(h("div",{class:"asg"},h("span",{class:"st","aria-hidden":"true",style:"--bx:"+boxCSS(r.id)}),h("span",{class:"an"},...nameNodes(r.id)),h("span",{class:"ar"},h("span",{class:"pill bad",text:"Not sent"})),h("div",{class:"aerr"},r.err))); }
   b.append(rows);
   const opts=[];
-  if(bad.length) opts.push({label:"Try again for the "+bad.length+" that failed",icon:"live",rec:true,run:()=>{ D.sel=new Map(bad.map(r=>[r.id,{mode:r.mode,path:r.path||""}])); doGive(D); }});
+  const pathBad=bad.filter(r=>r.path);
+  if(pathBad.length) opts.push({label:"Try again with the default folder ~/devbox/"+D.name,hint:"Drops the folder you typed for the "+pathBad.length+" that were refused.",icon:"folder",rec:true,run:()=>{ D.sel=new Map(bad.map(r=>[r.id,{mode:r.mode,path:""}])); doGive(D); }});
+  if(bad.length) opts.push({label:"Try again for the "+bad.length+" that failed",icon:"live",rec:!pathBad.length,run:()=>{ D.sel=new Map(bad.map(r=>[r.id,{mode:r.mode,path:r.path||""}])); doGive(D); }});
   opts.push({label:"Done",hint:"Back to the share.",icon:"check",rec:!bad.length,run:()=>{ D.mode="list"; renderShSheet(true); }},{label:"Watch it on the live map",hint:"The box and the share light up when they link.",icon:"live",run:()=>{ D.api.close(true); shSheet=null; $("#shareHost").replaceChildren(); S.pushed=0; go("#/",true); }});
   b.append(optionsList(opts));
 }
@@ -2980,15 +2994,17 @@ function boxAddView(D,body){
   if(!avail.length){ body.append(h("div",{class:"note"},have.size?"Every share on this hub is already on "+cn+".":"There are no shares on this hub yet."),optionsList([{label:"Create a new share",hint:"From a folder on "+cn+" or empty.",icon:"share",rec:true,run:mk},{label:"Back",icon:"back",run:back}])); return; }
   D.addSel.share=avail[0].name;
   const pick=pickField({label:"Share to add",tour:"box-share-pick",value:D.addSel.share,items:()=>avail.map((s,i)=>({value:s.name,label:s.name,sub:sizeOf(s),rec:i===0})),onPick:v=>{ D.addSel.share=v; refresh(); }});
-  const pi=h("input",{type:"text",placeholder:"Default folder is fine","aria-label":"Folder on "+cn+", optional",autocomplete:"off",autocapitalize:"off",spellcheck:"false",list:"dlb"});
-  pi.addEventListener("input",()=>{ D.addSel.path=pi.value.trim(); });
+  const pi=h("input",{type:"text",placeholder:"Default: ~/devbox/"+D.addSel.share,"aria-label":"Folder on "+cn+", optional",autocomplete:"off",autocapitalize:"off",spellcheck:"false",list:"dlb"});
+  const dlb=h("datalist",{id:"dlb"}); const pnote=h("div",{class:"note warn",role:"alert",hidden:true});
+  pi.addEventListener("input",()=>{ D.addSel.path=pi.value.trim(); pnote.hidden=true; });
   const foot=h("div"); const sumL=h("div",{class:"sumline"});
-  function refresh(){ clear(sumL); sumL.append(cn," gets ",h("b",{text:D.addSel.share})," as ",h("b",{text:modeText(D.addSel.mode).toLowerCase()}),". It downloads it and keeps it in sync.");
+  function refresh(){ pi.placeholder="Default: ~/devbox/"+D.addSel.share; clear(dlb); dlb.append(...assignPaths(id,D.addSel.share).slice(0,8).map(x=>h("option",{value:x.value}))); clear(sumL); sumL.append(cn," gets ",h("b",{text:D.addSel.share})," as ",h("b",{text:modeText(D.addSel.mode).toLowerCase()}),". It downloads it and keeps it in sync.");
     clear(foot); foot.append(optionsList([{label:"Give "+D.addSel.share+" to "+cn,icon:"plus",rec:true,tour:"box-share-go",run:async()=>{ const sh=D.addSel.share; const r=await putAssign(sh,id,D.addSel.mode,D.addSel.path);
-        if(!r.ok) return failToast(r,"add the share"); setAssign(sh,id,"",{mode:D.addSel.mode,path:D.addSel.path,state:"pending",error:""}); S.assignAt.set(id+"|"+sh,scene.time(performance.now())); hero.assign(id,sh,"pending"); hero.sync(); mark("shares","stats"); refreshSharesSoon(900); toast(sh+" is on its way to "+cn,"ok"); back(); }},
+        if(!r.ok){ if(r.status===400&&D.addSel.path){ clear(pnote); pnote.hidden=false; pnote.append(h("b",{text:"That folder was refused. "}),r.err,h("div",{style:"margin-top:8px"},h("button",{class:"btn sm",type:"button",on:{click:()=>{ D.addSel.path=""; pi.value=""; pnote.hidden=true; pi.focus(); }}},"Use the default folder ~/devbox/"+sh+" (recommended)"))); pi.focus(); return; } return failToast(r,"add the share"); }
+        setAssign(sh,id,"",{mode:D.addSel.mode,path:D.addSel.path,state:"pending",error:""}); S.assignAt.set(id+"|"+sh,scene.time(performance.now())); hero.assign(id,sh,"pending"); hero.sync(); mark("shares","stats"); refreshSharesSoon(900); toast(sh+" is on its way to "+cn+adoptedNote(r),"ok"); back(); }},
       {label:"Create a new share instead",icon:"share",run:mk},{label:"Cancel",icon:"x",run:back}])); }
   body.append(pick.el,h("div",{class:"fld"},h("label",{text:"Access"}),modeSeg(()=>D.addSel.mode,m=>{ D.addSel.mode=m; refresh(); },"Access for "+cn)),
-    h("div",{class:"fld"},h("label",{text:"Folder on "+cn+" (optional)"}),pi,h("datalist",{id:"dlb"},...pathSuggest(id).slice(0,8).map(x=>h("option",{value:x.value})))),sumL,foot);
+    h("div",{class:"fld"},h("label",{text:"Folder on "+cn+" (optional, inside ~/devbox)"}),pi,dlb),pnote,sumL,foot);
   refresh();
   setTimeout(()=>{ try{ D.els.shsec.scrollIntoView({block:"start"}); }catch(_){} },30);
 }
@@ -3331,7 +3347,10 @@ const fake=(function(){
     if(qs.get("burst")==="1"&&Math.floor((Date.now()-R.started)/1000)%15===0){ for(let k=0;k<300&&R.clients.length;k++){ const c=pick(R.clients); const a=mkAct(c,"transfer",Math.random()<0.5?"up":"down"); R.logs.unshift(a); enqueue({ts:a.ts,type:"transfer",device:c.id,device_name:c.name,share:a.share,activity:a}); } }
   }
   const J=(o,s)=>new Response(JSON.stringify(o),{status:s||200,headers:{"Content-Type":"application/json"}});
-  function rowsOut(){ return R.clients.map(c=>{ const o=Object.assign({},c); o.shares=sharesFor(c); delete o.lvl; delete o.cu; delete o.cd; delete o.peer_in; delete o.peer_out; o.history=(c.history||[]).slice(-60); if(qs.get("peer")==="1"){ o.peer_bytes_in=c.peer_in; o.peer_bytes_out=c.peer_out; } return o; }); }
+  function rowsOut(){ return R.clients.map(c=>{ const o=Object.assign({},c); o.shares=sharesFor(c); const ci=R.clients.indexOf(c);
+      if(ci===1) o.shares.push({name:"scratch",role:"",writable:true,path:"~/scratch",mode:"rw",state:"manual",error:"",managed:false});
+      if(ci===2){ const free=Array.from(M.shares.keys()).find(n=>!o.shares.some(x=>x.name===n)); if(free) o.shares.push({name:free,role:"",writable:true,path:"",mode:"rw",state:"error",error:"this box is not assigned to this share; ask for an assignment in the dashboard",managed:false}); }
+      delete o.lvl; delete o.cu; delete o.cd; delete o.peer_in; delete o.peer_out; o.history=(c.history||[]).slice(-60); if(qs.get("peer")==="1"){ o.peer_bytes_in=c.peer_in; o.peer_bytes_out=c.peer_out; } return o; }); }
   /* managed-shares mock, shaped exactly like the hub contract. Always on in ?demo=1, on with ?mockshares=1 against a real hub. */
   const M={shares:new Map(),seeded:false};
   const devList=()=>(DEMO?R.clients:Array.from(S.clients.values())).filter(c=>!c.revoked);
