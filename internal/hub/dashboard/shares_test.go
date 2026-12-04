@@ -45,7 +45,7 @@ func TestShareAdminContractAndAudit(t *testing.T) {
 		t.Fatal(body)
 	}
 	log := req("GET", "/api/log", "").Body.String()
-	for _, part := range []string{`"type":"share_create"`, `"type":"share_assign"`, `"type":"share_unassign"`, `"actor":"loopback"`} {
+	for _, part := range []string{`"type":"share_create"`, `"type":"share_access"`, `"mode":"ro"`, `"type":"share_unassign"`, `"actor":"loopback"`} {
 		if !strings.Contains(log, part) {
 			t.Fatalf("missing %s in %s", part, log)
 		}
@@ -131,5 +131,43 @@ func TestDeleteShare(t *testing.T) {
 	}
 	if gone, _ := d.db.ShareDeleted("gone"); gone {
 		t.Fatal("tombstone not cleared")
+	}
+}
+
+func TestShareAuditDistinguishesGrantAndAccessChanges(t *testing.T) {
+	d := liveTest(t)
+	if e := d.db.AddDevice("receiver", "Desktop", []byte("public"), 1); e != nil {
+		t.Fatal(e)
+	}
+	o := ListenerOptions{Hosts: []string{"hub.test"}}
+	request := func(method, path, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		w := adminRequest(d, o, method, path, "127.0.0.1:10", "", "", "application/json", body)
+		if w.Code != 200 {
+			t.Fatalf("%s %s: %d %s", method, path, w.Code, w.Body.String())
+		}
+		return w
+	}
+	request("POST", "/api/shares", `{"name":"audit"}`)
+	for _, mode := range []string{"rw", "ro", "rw"} {
+		request("PUT", "/api/clients/receiver/shares/audit", `{"mode":"`+mode+`"}`)
+	}
+	var log struct {
+		Entries []Activity `json:"entries"`
+	}
+	if e := json.Unmarshal(request("GET", "/api/log", "").Body.Bytes(), &log); e != nil {
+		t.Fatal(e)
+	}
+	grants, modes := 0, map[string]int{}
+	for _, a := range log.Entries {
+		if a.Type == "share_assign" {
+			grants++
+		}
+		if a.Type == "share_access" {
+			modes[a.Mode]++
+		}
+	}
+	if grants != 1 || modes["ro"] != 1 || modes["rw"] != 1 {
+		t.Fatalf("grants=%d modes=%v", grants, modes)
 	}
 }

@@ -83,9 +83,13 @@ func shareBody(w http.ResponseWriter, r *http.Request, v any) bool {
 	}
 	return true
 }
-func (d *Dashboard) assignmentChanged(r *http.Request, typ, device, share string) {
+func (d *Dashboard) assignmentChanged(r *http.Request, typ, device, share string, mode ...string) {
 	a, _ := r.Context().Value(accessKey{}).(accessInfo)
-	d.storeActivity(Activity{TS: time.Now().UnixMilli(), Type: typ, Device: device, Share: share, Actor: a.actor, Files: []File{}})
+	event := Activity{TS: time.Now().UnixMilli(), Type: typ, Device: device, Share: share, Actor: a.actor, Files: []File{}}
+	if len(mode) > 0 {
+		event.Mode = mode[0]
+	}
+	d.storeActivity(event)
 	if d.assignmentNotify != nil && device != "" {
 		d.assignmentNotify(device)
 	}
@@ -203,7 +207,14 @@ func (d *Dashboard) handleAssignShare(w http.ResponseWriter, r *http.Request) {
 		shareFailure(w, e, "Could not assign the share. Try again; if it keeps failing check the hub log.")
 		return
 	}
-	d.assignmentChanged(r, "share_assign", id, share)
+	typ := "share_assign"
+	if cur != nil {
+		typ = "share_update"
+		if cur.Mode != q.Mode {
+			typ = "share_access"
+		}
+	}
+	d.assignmentChanged(r, typ, id, share, q.Mode)
 	out := map[string]any{"ok": true, "adopted": adopted}
 	if adopted > 0 {
 		out["message"] = fmt.Sprintf("%d box(es) already syncing this share were kept with their current access (adopted).", adopted)

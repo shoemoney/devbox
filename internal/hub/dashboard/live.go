@@ -22,6 +22,7 @@ type File struct {
 	Size   int64  `json:"size"`
 }
 type Activity struct {
+	Mode               string `json:"mode,omitempty"`
 	Actor              string `json:"actor,omitempty"`
 	EnrollID           string `json:"enroll_id,omitempty"`
 	ID                 int64  `json:"id"`

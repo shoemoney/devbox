@@ -520,7 +520,13 @@ html.present .hbtn.pr span{display:inline}
 
 /* ===== phones: layout solves density, type stays large ===== */
 @media (max-width:719px){
-  .hero{min-height:440px;height:clamp(440px,58dvh,540px)}
+  .hero{min-height:520px;height:clamp(520px,67dvh,640px)}
+  .hero-foot{height:auto;min-height:138px;display:grid;grid-template-columns:1fr auto;gap:8px;padding:10px 12px}
+  .hero-foot .now{grid-column:1/-1;overflow:visible;max-height:none;align-self:start}
+  .hero-foot .now .route{flex-wrap:wrap!important;white-space:normal}
+  .hero-foot .now.idle .idle-t{white-space:normal;overflow:visible}
+  .hero-foot .tier{grid-column:2;justify-self:end}
+  .hero-foot .legend{display:none}
   .opt .ot{flex:1 1 55%}
   .rate .rs{min-height:2.5em;line-height:1.25}
   .rate .rn b{font-size:clamp(2rem,9.6vw,3rem)}
@@ -588,6 +594,12 @@ html.present .hbtn.pr span{display:inline}
   .addhero .plus{width:112px;height:112px}
   .addhero .plus svg{width:56px;height:56px}
   .sheet.wide{width:min(720px,100vw)}
+}
+@media (min-width:1000px) and (max-width:1499px){
+  .brand{flex-shrink:0}
+  .top #tourBtn span:not(.sr),html.present .top #presentBtn span{display:none}
+  .top .tabs{margin-left:4px;gap:4px}
+  .top .tabs a{padding:0 12px}
 }
 @media (min-width:1500px){
   .brand small{display:block}
@@ -669,7 +681,7 @@ html.present #v-front .hero{height:calc(100dvh - 120px)}
 </header>
 <div id="banner" hidden role="alert"></div>
 
-<main id="main">
+<main id="main" tabindex="-1">
 <!-- ============ FRONT: live, read-only, no secrets ============ -->
 <section class="view" id="v-front" aria-label="Live dashboard">
   <div class="hero" id="hero" data-tour="hero">
@@ -770,6 +782,7 @@ html.present #v-front .hero{height:calc(100dvh - 120px)}
 /* ---- core utils ------------------------------------------------------- */
 const $=(s,r)=>(r||document).querySelector(s);
 const $$=(s,r)=>Array.from((r||document).querySelectorAll(s));
+document.querySelector('.skip').addEventListener('click',e=>{e.preventDefault(); const main=document.getElementById('main'); main.focus({preventScroll:true}); main.scrollIntoView({block:'start',behavior:'instant'});});
 const qs=new URLSearchParams(location.search);
 const DEMO=qs.get("demo")==="1";
 const ENROLL_MODE=qs.get("mockenroll")||(DEMO?"1":"");
@@ -1334,7 +1347,11 @@ const scene=(function(){
     });
     hub.tx=sc.cx; hub.ty=sc.cy; hub.size=11*sc.sizeK;
     if(!hub.placed){ hub.x=hub.tx; hub.y=hub.ty; hub.placed=true; }
-    for(const n of sc.nodes){ if(!n.placed){ n.x=sc.cx; n.y=sc.cy; n.placed=true; } }
+    for(const n of sc.nodes){ if(!n.placed){ n.x=sc.cx; n.y=sc.cy; n.placed=true; }
+      // A resize must not interpolate from coordinates outside the new viewport.
+      const margin=Math.min(48,w/4), lo=top+30, hi=Math.max(lo,hh-bot-30);
+      n.x=clamp(n.x,margin,w-margin); n.y=clamp(n.y,lo,hi);
+    }
     sc.dirtyLabels=true;
   };
   sc.sync=function(clients,shares){
@@ -1980,7 +1997,7 @@ const atmos=(function(){
   window.addEventListener("resize",()=>{ if(be&&sizeNow(false)) still(); });
   window.addEventListener("pointermove",e=>{ if(e.pointerType==="touch"||REDUCED) return; tpx=clamp(e.clientX/Math.max(1,innerWidth)*2-1,-1,1); tpy=clamp(e.clientY/Math.max(1,innerHeight)*2-1,-1,1); },{passive:true});
   document.addEventListener("visibilitychange",()=>{ if(document.hidden){ if(raf){ cancelAnimationFrame(raf); raf=0; } } else { last=performance.now(); if(REDUCED) still(); else kick(); } });
-  mqRM.addEventListener&&mqRM.addEventListener("change",()=>{ if(REDUCED){ if(raf){ cancelAnimationFrame(raf); raf=0; } still(); } else kick(); });
+  mqRM.addEventListener&&mqRM.addEventListener("change",e=>{ REDUCED=e.matches; if(REDUCED){ if(raf){ cancelAnimationFrame(raf); raf=0; } still(); } else kick(); });
   Object.defineProperty(window,"__dbxAtmos",{get:()=>({tier,frames,gpuFrames:be&&be.gpuDone||0,running:!!raf,hidden:document.hidden,reduced:REDUCED,w:cv.width,h:cv.height,scale,t:tA,fpsCap:C.fps[tier]||0,notes:notes.slice(),gpu:be&&be.gpuName||"",config:Object.assign({},C)})});
   window.dbxAtmos={config:C,set(o){ Object.assign(C,o||{}); if(be){ sizeNow(true); still(); } },info:()=>window.__dbxAtmos,
     /* WebGPU only: PNG data URL of one frame rendered offscreen and read back from the GPU, for test evidence */
@@ -2040,9 +2057,10 @@ const hero=(function(){
   }
   function tierInfo(){
     const ctxNote=window.isSecureContext?"":" This page is not on https or localhost, which browsers require for WebGPU. Opening it through `tailscale serve` (https) unlocks it.";
-    const base=tier==="webgpu"?"Drawn with WebGPU on your GPU.":tier==="webgl2"?"Drawn with WebGL2 on your GPU.":tier==="canvas"?"Drawn with the basic 2D canvas. It shows the same information with fewer effects.":"Graphics are unavailable here; the numbers and lists below still update live.";
-    const bg=atmos.tier()?" The 3D page background is drawn with "+atmos.label()+(atmos.tier()!=="webgpu"&&atmos.notes().length?" ("+atmos.notes()[0]+")":"")+".":"";
-    return base+bg+(tier!=="webgpu"?ctxNote:"")+(notes.length&&tier!=="webgpu"?" ("+notes[0]+")":"");
+    const base=tier==="webgpu"?"Drawn with WebGPU.":tier==="webgl2"?"Drawn with WebGL2.":tier==="canvas"?"Drawn with the basic 2D canvas. It shows the same information with fewer effects.":"Graphics are unavailable here; the numbers and lists below still update live.";
+    const bg=atmos.tier()?" The 3D page background uses "+atmos.label()+".":"";
+    const reasons=[...new Set([...(tier!=="webgpu"?notes:[]),...(atmos.tier()!=="webgpu"?atmos.notes():[])])];
+    return base+bg+(tier!=="webgpu"?ctxNote:"")+(reasons.length?" Fallback: "+reasons.join("; ")+".":"");
   }
 
   function sizeAll(force){
@@ -2273,7 +2291,7 @@ function fileCount(a){ return Math.max(num(a.file_count),actFiles(a).length); }
 function actKind(a){ // icon class + icon name
   if(a.type==="enroll") return ["c","plus"]; if(a.type==="enroll_cancel") return ["x","x"]; if(a.type==="revoke") return ["e","unlink"];
   if(a.type==="peer") return ["c","link"];
-  if(a.type==="share_delete") return ["e","trash"]; if(a.type&&a.type.indexOf("share_")===0) return ["c","share"];
+  if(a.type==="share_access") return ["c",a.mode==="ro"?"lock":"check"]; if(a.type==="share_update") return ["c","folder"]; if(a.type==="share_delete") return ["e","trash"]; if(a.type&&a.type.indexOf("share_")===0) return ["c","share"];
   if(a.type==="connect") return ["c","bolt"];
   if(a.type==="disconnect") return ["x","unlink"];
   return a.direction==="down"?["d","down"]:["u","up"];
@@ -2645,7 +2663,7 @@ function lockedModal(what){
 /* ---- activity rows shared by the log and the client sheet ------------------ */
 function logRow(a,opts){
   opts=opts||{};
-  const [cls,ic]=actKind(a); const nm=nameOf(a.device);
+  const [cls,ic]=actKind(a); const nm=a.device?nameOf(a.device):"Hub";
   const head=h("button",{type:"button",class:"lhead","aria-expanded":"false"});
   const l1=h("span",{class:"l1"},opts.noName?null:h("b",{text:nm}));
   if(a.share) l1.append(h("span",{class:"sh",style:"color:var(--share);font:600 1.125rem var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis",text:a.share}));
@@ -2661,7 +2679,7 @@ function logRow(a,opts){
   else if(a.type==="enroll"){ l2.append(h("span",{text:"a join token was created"+(a.actor?" by "+a.actor:"")})); }
   else if(a.type==="enroll_cancel"){ l2.append(h("span",{text:"a join token was cancelled"+(a.actor?" by "+a.actor:"")})); }
   else if(a.type==="revoke"){ l2.append(h("span",{text:"access revoked"+(a.actor?" by "+a.actor:"")})); }
-  else if(a.type&&a.type.indexOf("share_")===0){ const T={share_create:"created share",share_assign:"gave a share to a box",share_unassign:"took a share off a box",share_delete:"deleted the share"}; l2.append(h("span",{text:(T[a.type]||str(a.type))+(a.share?" "+a.share:"")+(a.actor?" · by "+a.actor:"")})); }
+  else if(a.type&&a.type.indexOf("share_")===0){ const T={share_create:"created share",share_assign:"gave a share to a box",share_access:"changed access to "+(a.mode==="ro"?"Read only":"Read & write"),share_update:"updated the shared folder",share_unassign:"took a share off a box",share_delete:"deleted the share"}; l2.append(h("span",{text:(T[a.type]||str(a.type))+(a.share?" "+a.share:"")+(a.actor?" · by "+a.actor:"")})); }
   else l2.append(h("span",{text:str(a.type)}));
   rt.append(h("span",{class:"ago",title:new Date(a.ts).toLocaleString(),text:dayTime(a.ts)}));
   head.append(h("span",{class:"fic "+cls},icon(ic)),l1,l2,rt);

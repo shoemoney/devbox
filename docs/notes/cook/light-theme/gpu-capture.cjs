@@ -18,10 +18,20 @@ const renderer=arg('--renderer','webgpu'),reduced=args.includes('--reduced');
  await p.waitForFunction(()=>document.documentElement.dataset.renderer&&document.documentElement.dataset.renderer!=='none');
  await p.waitForFunction(()=>document.querySelector('#atmos.on'));
  await p.waitForTimeout(1800);
- const provenance=await p.evaluate(async()=>{const a=await navigator.gpu?.requestAdapter();return {url:location.href,backend:document.documentElement.dataset.renderer,ambient:document.documentElement.dataset.atmos||null,atmosInfo:window.__dbxAtmos||null,adapter:a?{info:a.info||null}:null,reduced:matchMedia('(prefers-reduced-motion: reduce)').matches,width:innerWidth,height:innerHeight,scrollWidth:document.documentElement.scrollWidth,canvases:[...document.querySelectorAll('canvas')].map(c=>{const r=c.getBoundingClientRect();return {id:c.id,width:c.width,height:c.height,rect:{x:r.x,y:r.y,width:r.width,height:r.height}}})}});
+ await p.emulateMedia({reducedMotion:'reduce'});await p.waitForTimeout(180);
+ const reducedBefore=await p.evaluate(()=>window.__dbxAtmos);await p.waitForTimeout(250);
+ const reducedAfter=await p.evaluate(()=>window.__dbxAtmos);
+ if(reducedAfter.running||reducedAfter.frames!==reducedBefore.frames)throw new Error('Reduced motion did not stop atmosphere');
+ await p.emulateMedia({reducedMotion:'no-preference'});await p.waitForTimeout(400);
+ const resumed=await p.evaluate(()=>window.__dbxAtmos);
+ if(!resumed.running||resumed.frames<=reducedAfter.frames)throw new Error('Atmosphere failed to resume after reduced motion');
+ if(reduced){await p.emulateMedia({reducedMotion:'reduce'});await p.waitForTimeout(180);}
+ const preferenceTransitions={reducedBefore,reducedAfter,resumed};
+ const provenance=await p.evaluate(async()=>{const a=await navigator.gpu?.requestAdapter();return {url:location.href,backend:document.documentElement.dataset.renderer,ambient:document.documentElement.dataset.atmos||null,atmosInfo:window.__dbxAtmos||null,adapter:a?{info:a.info?{vendor:a.info.vendor,architecture:a.info.architecture,device:a.info.device,description:a.info.description}:null,isFallbackAdapter:a.isFallbackAdapter}:null,reduced:matchMedia('(prefers-reduced-motion: reduce)').matches,width:innerWidth,height:innerHeight,scrollWidth:document.documentElement.scrollWidth,canvases:[...document.querySelectorAll('canvas')].map(c=>{const r=c.getBoundingClientRect();return {id:c.id,width:c.width,height:c.height,rect:{x:r.x,y:r.y,width:r.width,height:r.height}}})}});
  if(provenance.backend!==renderer)throw new Error('Requested '+renderer+' but got '+provenance.backend);
  if(renderer==='webgpu'&&(!provenance.adapter||provenance.ambient!=='webgpu'))throw new Error('WebGPU adapter/atmosphere absent');
  if(provenance.scrollWidth>width)throw new Error('Horizontal overflow');
+ if(renderer==='webgpu'&&!reduced){const data=await p.evaluate(()=>window.dbxAtmos.capture());if(data)fs.writeFileSync(path.join(out,'atmos-before.png'),Buffer.from(data.split(',')[1],'base64'));}
  const frames=[],start=Date.now(); let phase='stationary', lastFrame=0;
  const cdp=await context.newCDPSession(p);
  cdp.on('Page.screencastFrame',async e=>{
@@ -34,6 +44,7 @@ const renderer=arg('--renderer','webgpu'),reduced=args.includes('--reduced');
  await cdp.send('Page.startScreencast',{format:'png',maxWidth:width,maxHeight:height,everyNthFrame:1});
  for(let i=0;i<80;i++){
   phase=i<20?'stationary':i<30?'pointer':i<40?'scroll-down':i<50?'scroll-up':i<65?'menu':'closed';
+  if(i===19&&renderer==='webgpu'&&!reduced){const data=await p.evaluate(()=>window.dbxAtmos.capture());if(data)fs.writeFileSync(path.join(out,'atmos-after.png'),Buffer.from(data.split(',')[1],'base64'));}
   if(i>=20&&i<30)await p.mouse.move(width*.15+(i-20)*width*.065,height*.42,{steps:2});
   if(i===30||i===34)await p.mouse.wheel(0,Math.min(height*.55,450));
   if(i===40||i===44)await p.mouse.wheel(0,-Math.min(height*.55,450));
@@ -43,7 +54,7 @@ const renderer=arg('--renderer','webgpu'),reduced=args.includes('--reduced');
  }
  await cdp.send('Page.stopScreencast');
  const finalState=await p.evaluate(()=>({atmos:window.__dbxAtmos,hero:window.__dbxStats}));
- fs.writeFileSync(path.join(out,'manifest.json'),JSON.stringify({provenance,finalState,errors,frames},null,2));
+ fs.writeFileSync(path.join(out,'manifest.json'),JSON.stringify({provenance,preferenceTransitions,finalState,errors,frames},null,2));
  if(renderer==='webgpu'&&finalState.atmos.gpuFrames<1)throw new Error('No completed WebGPU atmosphere submissions');
  if(errors.length)throw new Error(errors.join('\n'));
  console.log(JSON.stringify({out,provenance,frameCount:frames.length,duration:frames.at(-1)?.seconds,errors}));
