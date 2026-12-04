@@ -12,10 +12,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('source', type=Path, help='directory containing desktop/phone/reduced/canvas capture folders')
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--cases', nargs='+', default=['desktop', 'phone', 'reduced', 'canvas'], help='capture folders to check (default: all four production cases)')
     args = parser.parse_args()
     script = Path(__file__).with_name('motion_check.py')
     summary = {}
-    for name in ['desktop', 'phone', 'reduced', 'canvas']:
+    for name in args.cases:
         source = args.source / name
         manifest = json.loads((source / 'manifest.json').read_text())
         clip = source / 'interaction.mp4'
