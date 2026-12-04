@@ -614,6 +614,7 @@ func (s *Server) handlePush(w http.ResponseWriter, r *http.Request, deviceID str
 	// Only announce a genuine head advance. An idempotent re-push (manifest ==
 	// current head) must NOT broadcast, or daemons would storm: pull -> re-push
 	// the same state -> broadcast -> pull -> ... forever.
+	s.dash.RememberManifest(snapshotID)
 	advanced := accepted.Advanced
 	if advanced {
 		s.dash.Transfer(deviceID, req.Share, snapshotID, req.Parent, false, s.store.Get)

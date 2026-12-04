@@ -1,7 +1,11 @@
 package meta
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
+	"net/url"
+	"path/filepath"
 	"strings"
 )
 
@@ -25,7 +29,40 @@ func (d *DB) AddActivity(a Activity) (int64, error) {
 	}
 	return r.LastInsertId()
 }
+
+// ActivityReader gives dashboard searches their own read-only connection. WAL
+// readers never occupy the sync connection or block its writer. In-memory test
+// databases have no separate file; their caller retains ownership.
+func (d *DB) ActivityReader() (*DB, bool, error) {
+	var seq int
+	var name, path string
+	if err := d.sql.QueryRow(`PRAGMA database_list`).Scan(&seq, &name, &path); err != nil {
+		return nil, false, err
+	}
+	if path == "" {
+		return d, false, nil
+	}
+	uriPath := filepath.ToSlash(path)
+	if filepath.VolumeName(path) != "" && !strings.HasPrefix(uriPath, "/") {
+		uriPath = "/" + uriPath
+	}
+	u := url.URL{Scheme: "file", Path: uriPath}
+	r, err := sql.Open("sqlite", u.String()+"?mode=ro&_pragma=query_only(1)")
+	if err != nil {
+		return nil, false, err
+	}
+	r.SetMaxOpenConns(1)
+	if err = r.Ping(); err != nil {
+		r.Close()
+		return nil, false, err
+	}
+	return &DB{sql: r}, true, nil
+}
+
 func (d *DB) ActivityLog(f ActivityFilter) ([]Activity, error) {
+	return d.ActivityLogContext(context.Background(), f)
+}
+func (d *DB) ActivityLogContext(ctx context.Context, f ActivityFilter) ([]Activity, error) {
 	if f.Limit < 1 || f.Limit > 201 {
 		f.Limit = 50
 	}
@@ -47,7 +84,7 @@ func (d *DB) ActivityLog(f ActivityFilter) ([]Activity, error) {
 	}
 	q += ` ORDER BY id DESC LIMIT ?`
 	args = append(args, f.Limit)
-	rows, e := d.sql.Query(q, args...)
+	rows, e := d.sql.QueryContext(ctx, q, args...)
 	if e != nil {
 		return nil, e
 	}
@@ -74,7 +111,9 @@ func (d *DB) KnownSnapshot(device, share string) string {
 	return s
 }
 func (d *DB) SetKnownSnapshot(device, share, snapshot string) error {
-	_, e := d.sql.Exec(`INSERT INTO dashboard_known VALUES(?,?,?) ON CONFLICT(device,share) DO UPDATE SET snapshot=excluded.snapshot`, device, share, snapshot)
+	_, e := d.sql.Exec(`INSERT INTO dashboard_known VALUES(?,?,?) ON CONFLICT(device,share) DO UPDATE SET snapshot=excluded.snapshot
+ WHERE (SELECT rowid FROM snapshots WHERE share=excluded.share AND id=excluded.snapshot) >
+ (SELECT rowid FROM snapshots WHERE share=dashboard_known.share AND id=dashboard_known.snapshot)`, device, share, snapshot)
 	return e
 }
 func (d *DB) ManifestSnapshots(hash string) ([]SnapshotRef, error) {
@@ -112,4 +151,34 @@ func (d *DB) LastTransfers() (map[string]Activity, error) {
 		out[a.Device] = a
 	}
 	return out, rows.Err()
+}
+
+// RecentManifestHashes bounds startup memory and work independently of history size.
+func (d *DB) RecentManifestHashes(limit int) ([]string, error) {
+	rows, err := d.sql.Query(`SELECT manifest_hash FROM snapshots ORDER BY rowid DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var hash string
+		if err := rows.Scan(&hash); err != nil {
+			return nil, err
+		}
+		out = append(out, hash)
+	}
+	return out, rows.Err()
+}
+
+// CanObserveSnapshot uses hub insertion order, not untrusted client timestamps.
+// With no baseline only the current head is evidence of a download. A missing
+// baseline cannot establish forward progress and is deliberately skipped.
+func (d *DB) CanObserveSnapshot(share, snapshot, previous string) (bool, error) {
+	var yes bool
+	err := d.sql.QueryRow(`SELECT EXISTS(SELECT 1 FROM snapshots cur
+ WHERE cur.share=? AND cur.id=? AND
+ ((?='' AND cur.id=(SELECT head_snapshot FROM shares WHERE name=?)) OR
+ cur.rowid>(SELECT rowid FROM snapshots WHERE share=? AND id=?)))`, share, snapshot, previous, share, share, previous).Scan(&yes)
+	return yes, err
 }

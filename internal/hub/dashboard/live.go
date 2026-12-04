@@ -60,22 +60,34 @@ type stream struct {
 	since  int64
 }
 type liveState struct {
-	devices   sync.Map
-	mu        sync.Mutex
-	total     counters
-	jobs      chan func()
-	stop      chan struct{}
-	done      chan struct{}
-	once      sync.Once
-	errors    atomic.Int64
-	sequence  atomic.Uint64
-	retention time.Duration
-	maxRows   int
-	filenames bool
+	manifestMu    sync.RWMutex
+	manifests     map[string]struct{}
+	manifestOrder []string
+	manifestNext  int
+	devices       sync.Map
+	mu            sync.Mutex
+	total         counters
+	jobs          chan func()
+	stop          chan struct{}
+	done          chan struct{}
+	once          sync.Once
+	errors        atomic.Int64
+	sequence      atomic.Uint64
+	retention     time.Duration
+	maxRows       int
+	filenames     bool
 }
 
 func (d *Dashboard) initLive() {
 	d.live = &liveState{jobs: make(chan func(), 1024), stop: make(chan struct{}), done: make(chan struct{}), retention: 7 * 24 * time.Hour, maxRows: 10000, filenames: true}
+	d.live.manifests = make(map[string]struct{})
+	hashes, err := d.db.RecentManifestHashes(manifestCacheLimit)
+	if err != nil {
+		d.live.errors.Add(1)
+	}
+	for i := len(hashes) - 1; i >= 0; i-- {
+		d.RememberManifest(hashes[i])
+	}
 	go d.runLive()
 }
 
@@ -93,6 +105,9 @@ func (d *Dashboard) Close() {
 	}
 	d.live.once.Do(func() { close(d.live.stop) })
 	<-d.live.done
+	if d.logDBOwned {
+		d.logDB.Close()
+	}
 }
 func (d *Dashboard) counter(id string) *counters {
 	if v, ok := d.live.devices.Load(id); ok {
@@ -264,6 +279,7 @@ func (d *Dashboard) Transfer(device, share, snapshot, parent string, inferred bo
 	if d == nil {
 		return
 	}
+	d.RememberManifest(snapshot)
 	ts := time.Now().UnixMilli()
 	d.enqueue(func() { d.transfer(device, share, snapshot, parent, inferred, ts, get) })
 }
@@ -271,6 +287,14 @@ func (d *Dashboard) transfer(device, share, snapshot, parent string, inferred bo
 	if inferred {
 		parent = d.db.KnownSnapshot(device, share)
 		if parent == snapshot {
+			return
+		}
+		forward, err := d.db.CanObserveSnapshot(share, snapshot, parent)
+		if err != nil {
+			d.live.errors.Add(1)
+			return
+		}
+		if !forward {
 			return
 		}
 	}
@@ -346,9 +370,38 @@ func DiffActivity(old, cur manifest.Manifest, names bool) Activity {
 	return a
 }
 
-// FetchedManifest checks known snapshot hashes off the download request path.
+const manifestCacheLimit = 4096
+
+// RememberManifest registers accepted manifests before a downloader can fetch
+// them. The FIFO is bounded; evicted history simply has no download inference.
+func (d *Dashboard) RememberManifest(hash string) {
+	if d == nil {
+		return
+	}
+	d.live.manifestMu.Lock()
+	defer d.live.manifestMu.Unlock()
+	if _, ok := d.live.manifests[hash]; ok {
+		return
+	}
+	if len(d.live.manifestOrder) == manifestCacheLimit {
+		delete(d.live.manifests, d.live.manifestOrder[d.live.manifestNext])
+		d.live.manifestOrder[d.live.manifestNext] = hash
+		d.live.manifestNext = (d.live.manifestNext + 1) % manifestCacheLimit
+	} else {
+		d.live.manifestOrder = append(d.live.manifestOrder, hash)
+	}
+	d.live.manifests[hash] = struct{}{}
+}
+
+// FetchedManifest rejects ordinary chunks without allocation, DB access or a job.
 func (d *Dashboard) FetchedManifest(device, hash string, get func(string) ([]byte, error)) {
 	if d == nil {
+		return
+	}
+	d.live.manifestMu.RLock()
+	_, known := d.live.manifests[hash]
+	d.live.manifestMu.RUnlock()
+	if !known {
 		return
 	}
 	ts := time.Now().UnixMilli()
@@ -437,13 +490,25 @@ func (d *Dashboard) handleClients(w http.ResponseWriter, r *http.Request) {
 	writeLiveJSON(w, out)
 }
 func (d *Dashboard) handleLog(w http.ResponseWriter, r *http.Request) {
+	if !d.logMu.TryLock() {
+		w.Header().Set("Retry-After", "1")
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "activity search busy; retry shortly"})
+		return
+	}
+	defer d.logMu.Unlock()
+	if d.logDB == nil {
+		http.Error(w, "activity reader unavailable", http.StatusServiceUnavailable)
+		return
+	}
 	q := r.URL.Query()
 	before, _ := strconv.ParseInt(q.Get("cursor"), 10, 64)
 	limit, _ := strconv.Atoi(q.Get("limit"))
 	if limit < 1 || limit > 200 {
 		limit = 50
 	}
-	rows, e := d.db.ActivityLog(meta.ActivityFilter{Before: before, Limit: limit + 1, Device: q.Get("device"), Share: q.Get("share"), Type: q.Get("type"), Path: q.Get("path")})
+	rows, e := d.logDB.ActivityLogContext(r.Context(), meta.ActivityFilter{Before: before, Limit: limit + 1, Device: q.Get("device"), Share: q.Get("share"), Type: q.Get("type"), Path: q.Get("path")})
 	if e != nil {
 		http.Error(w, e.Error(), 500)
 		return

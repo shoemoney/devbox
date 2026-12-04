@@ -31,6 +31,9 @@
 // returns {entries:[Activity],next_cursor:"ID"|""}, descending by monotonic id.
 // Cursor is exclusive; limit is 1..200, default 50. Filters combine with AND;
 // path is a case-insensitive literal substring of retained file paths only.
+// Only one log search runs at a time; concurrent requests receive JSON 429
+// with Retry-After: 1. Disk-backed log searches use a separate read-only SQLite
+// connection so scanning paths cannot hold the sync API connection.
 // Invalid cursors behave like the first page. Path search cannot match omitted
 // paths when lists are capped or filename recording is disabled.
 //
@@ -45,8 +48,12 @@
 // Transfer down is INFERRED from fetching a known snapshot manifest, compared
 // with that device's last observed pushed/fetched snapshot for the share. It is
 // not proof of complete download or application; repeated fetches are deduped.
+// Only forward observations are inferred; without a baseline only the current
+// head qualifies. Older base-manifest reads never move the baseline backwards.
+// Manifest recognition retains up to 4,096 recent/accepted hashes in memory;
+// evicted historical manifests produce no download inference.
 // One hash shared by multiple shares yields a record per matching share. Missing
-// GC'd baseline manifests cause inference to be skipped and log_errors to rise.
+// GC'd baseline manifests cause inference to be skipped.
 //
 // GET /api/events retains data-only SSE envelopes (JSON type discriminator),
 // including join,push,pull,conflict,gc. New envelopes:
@@ -114,16 +121,19 @@ type histBucket struct {
 
 // Dashboard holds the live state broker and the read handles into the metadata DB.
 type Dashboard struct {
-	live      *liveState
-	db        *meta.DB
-	version   string
-	started   time.Time
-	broker    *broker
-	admin     AdminOptions
-	mintMu    sync.Mutex
-	mintStart time.Time
-	mintCount int
-	token     string // optional shared secret; "" = unauthenticated (loopback default)
+	logDB      *meta.DB
+	logDBOwned bool
+	logMu      sync.Mutex
+	live       *liveState
+	db         *meta.DB
+	version    string
+	started    time.Time
+	broker     *broker
+	admin      AdminOptions
+	mintMu     sync.Mutex
+	mintStart  time.Time
+	mintCount  int
+	token      string // optional shared secret; "" = unauthenticated (loopback default)
 
 	mu       sync.Mutex
 	lastSeen map[string]int64 // deviceID -> unix seconds of its last activity
@@ -133,7 +143,11 @@ type Dashboard struct {
 // New builds a dashboard over the hub's metadata DB.
 func New(db *meta.DB, version string) *Dashboard {
 	d := &Dashboard{db: db, version: version, started: time.Now(), broker: newBroker(), lastSeen: map[string]int64{}}
+	d.logDB, d.logDBOwned, _ = db.ActivityReader()
 	d.initLive()
+	if d.logDB == nil {
+		d.live.errors.Add(1)
+	}
 	return d
 }
 

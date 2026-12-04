@@ -86,11 +86,15 @@ func TestDiffCapPrivacyAndInference(t *testing.T) {
 		}
 		return b, nil
 	}
+	if e := d.db.AddSnapshot(meta.Snapshot{ID: "old", Share: "work", ManifestHash: "old"}, nil); e != nil {
+		t.Fatal(e)
+	}
 	d.Transfer("a", "work", "old", "", false, get)
 	drain(d)
 	if e := d.db.AddSnapshot(meta.Snapshot{ID: "new", Share: "work", ManifestHash: "new"}, nil); e != nil {
 		t.Fatal(e)
 	}
+	d.RememberManifest("new")
 	d.FetchedManifest("a", "new", get)
 	drain(d)
 	d.FetchedManifest("a", "new", get)
@@ -153,4 +157,134 @@ func TestLogPaginationFiltersRetentionAndErrors(t *testing.T) {
 	if d.live.errors.Load() == 0 {
 		t.Fatal("write error not counted")
 	}
+}
+
+func TestPullDoesNotInferBaseOrMoveBackwards(t *testing.T) {
+	d := liveTest(t)
+	if err := d.db.CreateShare("work", "", 0); err != nil {
+		t.Fatal(err)
+	}
+	blobs := map[string][]byte{}
+	for i, id := range []string{"base", "head", "next"} {
+		m := manifest.Manifest{}
+		for j := 0; j <= i; j++ {
+			m.Entries = append(m.Entries, manifest.Entry{Path: fmt.Sprintf("%d.txt", j), Size: 1})
+		}
+		blobs[id], _ = m.Marshal()
+		if err := d.db.AddSnapshot(meta.Snapshot{ID: id, Share: "work", ManifestHash: id, CreatedAt: 1}, nil); err != nil {
+			t.Fatal(err)
+		}
+		d.RememberManifest(id)
+	}
+	get := func(id string) ([]byte, error) { return blobs[id], nil }
+	if err := d.db.SetKnownSnapshot("puller", "work", "base"); err != nil {
+		t.Fatal(err)
+	}
+	// Head fetch advances once; the base fetch used to generate a reverse diff.
+	d.FetchedManifest("puller", "head", get)
+	d.FetchedManifest("puller", "base", get)
+	d.FetchedManifest("puller", "head", get)
+	drain(d)
+	rows, err := d.db.ActivityLog(meta.ActivityFilter{Device: "puller"})
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("downloads = %d, err %v", len(rows), err)
+	}
+	var a Activity
+	if err := json.Unmarshal(rows[0].Payload, &a); err != nil {
+		t.Fatal(err)
+	}
+	if !a.Inferred || a.Direction != "down" || len(a.Files) != 1 || a.Files[0].Path != "1.txt" || a.Files[0].Change != "added" {
+		t.Fatalf("download %+v", a)
+	}
+	if got := d.db.KnownSnapshot("puller", "work"); got != "head" {
+		t.Fatalf("pointer %s", got)
+	}
+	// Even a late upload job cannot move an observed pointer backwards.
+	d.Transfer("puller", "work", "base", "", false, get)
+	drain(d)
+	if got := d.db.KnownSnapshot("puller", "work"); got != "head" {
+		t.Fatalf("late upload moved pointer to %s", got)
+	}
+	// No baseline: an old fetched manifest is not download evidence.
+	d.FetchedManifest("new-device", "base", get)
+	drain(d)
+	if got := d.db.KnownSnapshot("new-device", "work"); got != "" {
+		t.Fatalf("old first fetch set pointer %s", got)
+	}
+	d.FetchedManifest("new-device", "next", get)
+	drain(d)
+	if got := d.db.KnownSnapshot("new-device", "work"); got != "next" {
+		t.Fatalf("head first fetch pointer %s", got)
+	}
+}
+
+func TestNonManifestFetchDoesNoWork(t *testing.T) {
+	d := liveTest(t)
+	// An unavailable DB and full job queue must have no effect on chunk fetches.
+	d.Close()
+	_ = d.db.Close()
+	for len(d.live.jobs) < cap(d.live.jobs) {
+		d.live.jobs <- func() {}
+	}
+	before := d.live.errors.Load()
+	allocs := testing.AllocsPerRun(1000, func() { d.FetchedManifest("device", "chunk", nil) })
+	if allocs != 0 || d.live.errors.Load() != before {
+		t.Fatalf("chunk fetch: allocs=%v errors=%d", allocs, d.live.errors.Load()-before)
+	}
+}
+
+func TestManifestCacheStartupAndBound(t *testing.T) {
+	db, err := meta.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.AddSnapshot(meta.Snapshot{ID: "saved", Share: "work", ManifestHash: "saved"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	d := New(db, "test")
+	defer d.Close()
+	if _, ok := d.live.manifests["saved"]; !ok {
+		t.Fatal("startup missed manifest")
+	}
+	for i := 0; i < manifestCacheLimit; i++ {
+		d.RememberManifest(fmt.Sprint(i))
+	}
+	if len(d.live.manifests) != manifestCacheLimit {
+		t.Fatal("unbounded cache")
+	}
+	if _, ok := d.live.manifests["saved"]; ok {
+		t.Fatal("old entry retained")
+	}
+}
+
+func TestLogBusyReturnsJSON(t *testing.T) {
+	d := liveTest(t)
+	d.logMu.Lock()
+	defer d.logMu.Unlock()
+	r := httptest.NewRecorder()
+	d.handleLog(r, httptest.NewRequest("GET", "/api/log?path=x", nil))
+	var got map[string]string
+	if r.Code != 429 || r.Header().Get("Content-Type") != "application/json" || json.Unmarshal(r.Body.Bytes(), &got) != nil || got["error"] == "" {
+		t.Fatalf("busy response %d %s", r.Code, r.Body)
+	}
+}
+
+func BenchmarkFetchedNonManifest(b *testing.B) {
+	db, err := meta.Open(":memory:")
+	if err != nil {
+		b.Fatal(err)
+	}
+	d := New(db, "bench")
+	defer db.Close()
+	defer d.Close()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		d.FetchedManifest("device", "chunk", nil)
+		if i%512 == 0 {
+			drain(d)
+		}
+	}
+	drain(d)
 }
