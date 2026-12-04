@@ -1,0 +1,164 @@
+[
+  {
+    "width": 320,
+    "overflow": false,
+    "overlap": false,
+    "labels": [
+      {
+        "text": "Uploading",
+        "client": 132,
+        "scroll": 132
+      },
+      {
+        "text": "Downloading",
+        "client": 132,
+        "scroll": 132
+      }
+    ],
+    "star": {
+      "x": 200,
+      "y": 8,
+      "width": 48,
+      "height": 48,
+      "top": 8,
+      "right": 248,
+      "bottom": 56,
+      "left": 200
+    }
+  },
+  {
+    "width": 390,
+    "overflow": false,
+    "overlap": false,
+    "labels": [
+      {
+        "text": "Uploading",
+        "client": 163,
+        "scroll": 163
+      },
+      {
+        "text": "Downloading",
+        "client": 163,
+        "scroll": 163
+      }
+    ],
+    "star": {
+      "x": 270,
+      "y": 8,
+      "width": 48,
+      "height": 48,
+      "top": 8,
+      "right": 318,
+      "bottom": 56,
+      "left": 270
+    }
+  },
+  {
+    "width": 430,
+    "overflow": false,
+    "overlap": false,
+    "labels": [
+      {
+        "text": "Uploading",
+        "client": 183,
+        "scroll": 183
+      },
+      {
+        "text": "Downloading",
+        "client": 183,
+        "scroll": 183
+      }
+    ],
+    "star": {
+      "x": 310,
+      "y": 8,
+      "width": 48,
+      "height": 48,
+      "top": 8,
+      "right": 358,
+      "bottom": 56,
+      "left": 310
+    }
+  },
+  {
+    "width": 820,
+    "overflow": false,
+    "overlap": false,
+    "labels": [
+      {
+        "text": "Uploading",
+        "client": 378,
+        "scroll": 378
+      },
+      {
+        "text": "Downloading",
+        "client": 378,
+        "scroll": 378
+      }
+    ],
+    "star": {
+      "x": 553.1171875,
+      "y": 8,
+      "width": 48,
+      "height": 48,
+      "top": 8,
+      "right": 601.1171875,
+      "bottom": 56,
+      "left": 553.1171875
+    }
+  },
+  {
+    "width": 1280,
+    "overflow": false,
+    "overlap": false,
+    "labels": [
+      {
+        "text": "Uploading",
+        "client": 365,
+        "scroll": 365
+      },
+      {
+        "text": "Downloading",
+        "client": 365,
+        "scroll": 365
+      }
+    ],
+    "star": {
+      "x": 549.9140625,
+      "y": 14,
+      "width": 48,
+      "height": 48,
+      "top": 14,
+      "right": 597.9140625,
+      "bottom": 62,
+      "left": 549.9140625
+    }
+  },
+  {
+    "width": 1920,
+    "overflow": false,
+    "overlap": false,
+    "labels": [
+      {
+        "text": "Uploading",
+        "client": 566,
+        "scroll": 566
+      },
+      {
+        "text": "Downloading",
+        "client": 566,
+        "scroll": 566
+      }
+    ],
+    "star": {
+      "x": 721.3828125,
+      "y": 14,
+      "width": 48,
+      "height": 48,
+      "top": 14,
+      "right": 769.3828125,
+      "bottom": 62,
+      "left": 721.3828125
+    }
+  }
+]
