@@ -1,6 +1,10 @@
 package config
 
-import "testing"
+import (
+	"fmt"
+	"sync"
+	"testing"
+)
 
 func TestDaemonRoundTrip(t *testing.T) {
 	dir := t.TempDir()
@@ -45,5 +49,33 @@ func TestStateRoundTrip(t *testing.T) {
 	}
 	if got["share\x00\x00/local"] != "snap123" {
 		t.Fatalf("round-trip mismatch: %v", got)
+	}
+}
+
+func TestUpdateDaemonMergesConcurrently(t *testing.T) {
+	dir := t.TempDir()
+	var wg sync.WaitGroup
+	for i := 0; i < 12; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, e := UpdateDaemon(dir, func(d *Daemon) { d.Mounts = append(d.Mounts, Mount{Share: fmt.Sprint("s", i), Local: "/x"}) }); e != nil {
+				t.Error(e)
+			}
+		}()
+	}
+	wg.Wait()
+	d, _ := LoadDaemon(dir)
+	if len(d.Mounts) != 12 {
+		t.Fatalf("lost updates: %d of 12", len(d.Mounts))
+	}
+}
+
+func TestMergeManagedKeepsManualAndOtherFields(t *testing.T) {
+	dir := t.TempDir()
+	SaveDaemon(dir, Daemon{Hub: "h", Bearer: "b", Mounts: []Mount{{Share: "man", Local: "/m"}, {Share: "old", Local: "/o", Managed: true}}})
+	d, e := MergeManaged(dir, []Mount{{Share: "new", Local: "/n", Managed: true}})
+	if e != nil || d.Hub != "h" || len(d.Mounts) != 2 || d.Mounts[0].Share != "man" || d.Mounts[1].Share != "new" {
+		t.Fatalf("%+v %v", d, e)
 	}
 }

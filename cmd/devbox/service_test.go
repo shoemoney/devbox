@@ -6,6 +6,7 @@ import (
 	"github.com/shoemoney/devbox/internal/config"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -100,6 +101,7 @@ func TestServicePlans(t *testing.T) {
 		t.Fatal("config collision")
 	}
 }
+
 // Install needs a joined box; mounts are optional (dashboard assigns shares later).
 // The check must fail before anything is written, so the test never installs a unit.
 func TestServiceRequiresJoin(t *testing.T) {
@@ -125,5 +127,32 @@ func TestServiceWindowsArgument(t *testing.T) {
 		if got := serviceWindowsArg(tc.input); got != tc.want {
 			t.Fatalf("%q got %q want %q", tc.input, got, tc.want)
 		}
+	}
+}
+
+func TestLegacyServiceRetirePlanAndNoManager(t *testing.T) {
+	l := planLegacyService("linux", "/home/u", "/home/u/.config/devbox", "1000")
+	if !strings.HasSuffix(l.path, "systemd/user/devbox.service") || l.commands[0][3] != "--now" && l.commands[0][2] != "disable" {
+		t.Fatalf("%+v", l)
+	}
+	d := planLegacyService("darwin", "/Users/u", "/Users/u/.config/devbox", "501")
+	if !strings.HasSuffix(d.path, "ai.shoemoney.devbox.plist") || d.commands[0][2] != "gui/501/ai.shoemoney.devbox" {
+		t.Fatalf("%+v", d)
+	}
+	if p, _ := planService("linux", "/h", "/h/.config/devbox", "/bin/devbox", "u", "1", true); !strings.Contains(p.content, "RestartPreventExitStatus=75") {
+		t.Fatal("unit lacks the already-running guard")
+	}
+	missing := func(string) (string, error) { return "", os.ErrNotExist }
+	found := func(s string) (string, error) { return "/bin/" + s, nil }
+	env := func(v string) func(string) string { return func(string) string { return v } }
+	if !noUserManager("linux", missing, env("/run/user/1")) || !noUserManager("linux", found, env("")) || noUserManager("linux", found, env("/run/user/1")) || noUserManager("darwin", missing, env("")) {
+		t.Fatal("manager detection wrong")
+	}
+	e := noUserManagerError("x")
+	if !strings.Contains(e.Error(), "[1 recommended] devbox start") || !strings.Contains(e.Error(), "[2]") || !strings.Contains(e.Error(), "[3]") {
+		t.Fatal(e)
+	}
+	if !noManagerPattern.MatchString("Failed to connect to bus: No medium found") {
+		t.Fatal("bus failure not recognised")
 	}
 }

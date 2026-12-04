@@ -23,9 +23,11 @@ All notable changes to devbox. Newest first. Dates are release dates.
 
 ### Fixed
 - Push conflicts retry with peer edits preserved; hub push acceptance is atomic; the shell installer keeps literal bin directory paths.
+- 🛟 **Managed shares no longer wipe the source box:** removing an assignment clears its sync base, a re-assigned folder starts with a pull, and the daemon refuses to push deletes from a mount with no base or a push that deletes over 25% (and over 20 files) of a share unless confirmed (`DEVBOX_ALLOW_MASS_DELETE=1` or `devbox/allow-mass-delete` file). Dashboard assignments no longer overwrite `devbox mount/unmount/deploy` edits in `daemon.toml` (re-read under a lock). `devbox service install` retires the old single `devbox` unit/agent/task so two services do not fight over the pidfile, and on boxes with no user service manager it prints options with `devbox start` recommended and exits non-zero. Removed assignments and unsupported status endpoints are no longer re-reported on every sync.
 - Removing an ignore rule can no longer cause a file to be deleted on other devices; a file/directory name clash no longer stops every pull.
 
 ### Security
+- 🔒 The daemon only accepts assignment destinations inside the managed folder (`~/devbox`) unless `allow_any_path = true` is set locally, and refuses to publish from or into dot-folders under home (`~/.ssh`, `~/.config/autostart`) and system directories.
 - Dashboard admin requests check Origin, Host, fetch-site and JSON content type; join-key minting is rate-limited; keys never appear in views, events or logs.
 - A reverse proxy on the hub machine no longer inherits admin without the dashboard token.
 - `/v1/peer-report` is rate-limited, membership-checked and pruned; LAN discovery broadcasts rotating keyed tokens instead of stable IDs.

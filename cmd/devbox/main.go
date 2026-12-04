@@ -140,12 +140,9 @@ func joinHubNamed(dir, hubURL, token, name string) (proto.JoinResponse, error) {
 	if err != nil {
 		return proto.JoinResponse{}, err
 	}
-	d, err := config.LoadDaemon(dir)
-	if err != nil {
-		return proto.JoinResponse{}, err
-	}
-	d.Hub, d.DeviceID, d.Bearer = hubURL, resp.DeviceID, resp.Bearer
-	if err := config.SaveDaemon(dir, d); err != nil {
+	if _, err := config.UpdateDaemon(dir, func(d *config.Daemon) {
+		d.Hub, d.DeviceID, d.Bearer = hubURL, resp.DeviceID, resp.Bearer
+	}); err != nil {
 		return proto.JoinResponse{}, err
 	}
 	return resp, nil
@@ -241,8 +238,9 @@ func mountCmd() *cobra.Command {
 			if err := os.MkdirAll(local, 0o755); err != nil {
 				return err
 			}
-			d.Mounts = upsertMount(d.Mounts, config.Mount{Share: share, Subpath: subpath, Local: local, Hub: d.Hub, ReadOnly: ro, Exclude: exclude})
-			if err := config.SaveDaemon(dir, d); err != nil {
+			if d, err = config.UpdateDaemon(dir, func(cur *config.Daemon) {
+				cur.Mounts = upsertMount(cur.Mounts, config.Mount{Share: share, Subpath: subpath, Local: local, Hub: d.Hub, ReadOnly: ro, Exclude: exclude})
+			}); err != nil {
 				return err
 			}
 
@@ -563,8 +561,15 @@ func unmountCmd() *cobra.Command {
 			if len(removed) == 0 {
 				return fmt.Errorf("no mount for share %q", share)
 			}
-			d.Mounts = kept
-			if err := config.SaveDaemon(dir, d); err != nil {
+			if _, err := config.UpdateDaemon(dir, func(cur *config.Daemon) {
+				var fresh []config.Mount
+				for _, m := range cur.Mounts {
+					if m.Share != share {
+						fresh = append(fresh, m)
+					}
+				}
+				cur.Mounts = fresh
+			}); err != nil {
 				return err
 			}
 			st, err := config.LoadState(dir)
@@ -743,8 +748,7 @@ func deployCmd() *cobra.Command {
 
 			// Pin the mount so the daemon holds it at this snapshot (re-mount clears it).
 			m.Pinned = true
-			d.Mounts = upsertMount(d.Mounts, m)
-			if err := config.SaveDaemon(dir, d); err != nil {
+			if _, err := config.UpdateDaemon(dir, func(cur *config.Daemon) { cur.Mounts = upsertMount(cur.Mounts, m) }); err != nil {
 				return err
 			}
 			st, err := config.LoadState(dir)

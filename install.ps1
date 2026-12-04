@@ -86,6 +86,12 @@ if ($userPath -notlike "*$BinDir*") {
 # Optional keep-alive Scheduled Task: runs `devbox start` at logon, restarts on
 # failure — the Windows equivalent of launchd KeepAlive / systemd Restart=always.
 function Install-Service {
+  # `devbox service install` registers a per-config task (devbox-<hash>); a second
+  # generic task on the same config would fight it over the pidfile.
+  if (Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -like 'devbox-*' }) {
+    Say "   ✅ a per-config devbox task already exists (devbox service install); not adding a second one"
+    return
+  }
   $exe = Join-Path $BinDir "devbox.exe"
   $action  = New-ScheduledTaskAction -Execute $exe -Argument "start"
   $trigger = New-ScheduledTaskTrigger -AtLogOn

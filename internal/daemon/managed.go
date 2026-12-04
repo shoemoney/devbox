@@ -46,12 +46,22 @@ func (d *Daemon) runManaged(ctx context.Context) {
 		return
 	}
 	c := d.management
-	report := func(s proto.AssignmentStatus) {
+	report := func(s proto.AssignmentStatus) bool {
+		if d.statusUnsupported.Load() {
+			return true // older hub without the status endpoint; nothing to retry
+		}
 		rctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
-		if e := c.ReportAssignment(rctx, s); e != nil && ctx.Err() == nil {
-			d.logf("assignment status: %v", e)
+		if e := c.ReportAssignment(rctx, s); e != nil {
+			if d.noteStatusErr(e) {
+				return true
+			}
+			if ctx.Err() == nil {
+				d.logf("assignment status: %v", e)
+			}
+			return false
 		}
+		return true
 	}
 	for _, m := range d.cfg.Mounts {
 		if !m.Managed {
@@ -123,6 +133,7 @@ func (d *Daemon) runManaged(ctx context.Context) {
 			stale := []string{}
 			for _, m := range d.cfg.Mounts {
 				if m.Managed && !desired[m.Share] {
+					d.clearBase(m)
 					stale = append(stale, m.Share)
 					if workers[mountKey(m)] != nil {
 						stop(mountKey(m))
@@ -133,7 +144,7 @@ func (d *Daemon) runManaged(ctx context.Context) {
 				d.forgetManaged(share)
 			}
 			if len(stale) > 0 {
-				if e := config.SaveDaemon(d.dir, d.cfg); e != nil {
+				if e := d.saveManaged(); e != nil {
 					d.logf("save retired assignments: %v", e)
 				}
 			}
@@ -160,17 +171,25 @@ func (d *Daemon) runManaged(ctx context.Context) {
 				}
 				status := proto.AssignmentStatus{Share: a.Share, Mode: a.Mode, Managed: true, Revision: a.Revision, Path: a.Path}
 				if a.Desired == "removed" {
+					if rev, ok := d.removedAcked[a.Share]; current == nil && ok && rev == a.Revision {
+						continue // already reported; do not repeat on every event/reconnect
+					}
 					if current != nil {
 						status.Path = current.Local
+						// Drop the sync base with the mount: a later re-assignment of
+						// the same path must start from the hub, not from this base.
+						d.clearBase(*current)
 						d.forgetManaged(a.Share)
 					}
-					if e := config.SaveDaemon(d.dir, d.cfg); e != nil {
+					if e := d.saveManaged(); e != nil {
 						status.State = "error"
 						status.Error = e.Error()
 					} else {
 						status.State = "removed"
 					}
-					report(status)
+					if report(status) && status.State == "removed" {
+						d.removedAcked[a.Share] = a.Revision
+					}
 					continue
 				}
 				m, e := d.prepareManaged(a)
@@ -182,8 +201,13 @@ func (d *Daemon) runManaged(ctx context.Context) {
 				}
 				status.Path = m.Local
 				d.forgetManaged(a.Share)
+				delete(d.removedAcked, a.Share)
+				// A new mount never inherits a base left by an earlier mount of the
+				// same path (older versions kept it forever): an empty base makes the
+				// first sync a pull, and missing local files can never read as deletes.
+				d.clearBase(m)
 				d.cfg.Mounts = append(d.cfg.Mounts, m)
-				if e = config.SaveDaemon(d.dir, d.cfg); e != nil {
+				if e = d.saveManaged(); e != nil {
 					status.State = "error"
 					status.Error = e.Error()
 					report(status)
@@ -194,6 +218,56 @@ func (d *Daemon) runManaged(ctx context.Context) {
 		}
 	}
 }
+
+// saveManaged persists the managed mounts only. daemon.toml is re-read under a
+// lock so CLI edits (mount, unmount, deploy, join) made since startup survive.
+func (d *Daemon) saveManaged() error {
+	merged, e := config.MergeManaged(d.dir, d.cfg.Mounts)
+	if e != nil {
+		return e
+	}
+	// Adopt manual-mount changes made by the CLI for later saves; the running
+	// workers are untouched until restart.
+	manual := []config.Mount{}
+	for _, m := range merged.Mounts {
+		if !m.Managed {
+			manual = append(manual, m)
+		}
+	}
+	managed := []config.Mount{}
+	for _, m := range d.cfg.Mounts {
+		if m.Managed {
+			managed = append(managed, m)
+		}
+	}
+	d.cfg.Mounts = append(manual, managed...)
+	return nil
+}
+
+// clearBase forgets a mount's last-applied snapshot.
+func (d *Daemon) clearBase(m config.Mount) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if _, ok := d.state[mountKey(m)]; ok {
+		delete(d.state, mountKey(m))
+		if err := config.SaveState(d.dir, d.state); err != nil {
+			d.logf("save state: %v", err)
+		}
+	}
+}
+
+// noteStatusErr remembers that the hub has no status endpoint (404), so the
+// daemon stops posting a doomed request after every sync.
+func (d *Daemon) noteStatusErr(e error) bool {
+	if e != nil && strings.Contains(e.Error(), "(status 404)") {
+		if !d.statusUnsupported.Swap(true) {
+			d.logf("hub does not support assignment status reports; not reporting again")
+		}
+		return true
+	}
+	return false
+}
+
 func (d *Daemon) forgetManaged(share string) {
 	kept := d.cfg.Mounts[:0]
 	for _, m := range d.cfg.Mounts {
@@ -243,6 +317,52 @@ func canonicalPath(p string) (string, error) {
 	}
 	return filepath.Join(v, filepath.Base(p)), nil
 }
+
+// checkPathPolicy keeps hub-assigned folders on this box harmless. A destination
+// must sit inside the managed root unless the box opted in locally
+// (allow_any_path in daemon.toml); a publish source may be anywhere except
+// dot-folders under home (~/.ssh, ~/.config/autostart) and system directories.
+func (d *Daemon) checkPathPolicy(root, home string, publish bool) error {
+	managedRoot := d.cfg.ManagedRoot
+	if managedRoot == "" {
+		managedRoot = filepath.Join(home, "devbox")
+	}
+	mr, e := canonicalPath(managedRoot)
+	if e != nil {
+		return e
+	}
+	inside := overlaps(mr, root) && root != mr
+	if !publish && !inside && !d.cfg.AllowAnyPath {
+		return fmt.Errorf("path %s is outside the managed folder %s; this box only accepts assignments there unless allow_any_path = true is set in daemon.toml", root, mr)
+	}
+	if inside && !publish {
+		return nil
+	}
+	if r, e := filepath.Rel(home, root); e == nil && r != "." && !strings.HasPrefix(r, "..") {
+		for _, part := range strings.Split(filepath.ToSlash(r), "/") {
+			if strings.HasPrefix(part, ".") {
+				return fmt.Errorf("refusing %s: dot-folders under the home directory hold credentials and startup files", root)
+			}
+		}
+	}
+	if systemDir(root) {
+		return fmt.Errorf("refusing system directory %s", root)
+	}
+	return nil
+}
+
+var systemDirs = []string{"/etc", "/usr", "/bin", "/sbin", "/lib", "/lib64", "/boot", "/dev", "/proc", "/sys", "/root", "/var/lib", "/var/log", "/var/spool",
+	"/System", "/Library", "/private/etc", "/private/var/db", "/Applications", `C:\Windows`, `C:\Program Files`, `C:\Program Files (x86)`, `C:\ProgramData`}
+
+func systemDir(p string) bool {
+	for _, s := range systemDirs {
+		if strings.EqualFold(p, s) || strings.HasPrefix(strings.ToLower(p), strings.ToLower(s)+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
+}
+
 func overlaps(a, b string) bool {
 	r, e := filepath.Rel(a, b)
 	return e == nil && (r == "." || (r != ".." && !strings.HasPrefix(r, ".."+string(filepath.Separator))))
@@ -281,6 +401,9 @@ func (d *Daemon) prepareManaged(a proto.Assignment) (config.Mount, error) {
 	}
 	if filepath.Dir(root) == root || root == home {
 		return m, fmt.Errorf("refusing filesystem root or home directory; choose a project folder")
+	}
+	if e = d.checkPathPolicy(root, home, a.PublishFrom != ""); e != nil {
+		return m, e
 	}
 	for _, other := range d.cfg.Mounts {
 		if other.Managed && other.Share == a.Share && other.Local == root {
@@ -360,7 +483,7 @@ func (d *Daemon) prepareManaged(a proto.Assignment) (config.Mount, error) {
 }
 
 func (d *Daemon) reportMount(m config.Mount, state, message string) {
-	if d.cfg.Hub == "" || m.Hub != d.cfg.Hub {
+	if d.cfg.Hub == "" || m.Hub != d.cfg.Hub || d.statusUnsupported.Load() {
 		return
 	}
 	if !m.Managed {
@@ -384,7 +507,9 @@ func (d *Daemon) reportMount(m config.Mount, state, message string) {
 		return
 	}
 	if e := c.ReportAssignment(ctx, status); e != nil {
-		d.logf("assignment status: %v", e)
+		if !d.noteStatusErr(e) {
+			d.logf("assignment status: %v", e)
+		}
 		return
 	}
 	d.mu.Lock()

@@ -133,6 +133,15 @@ esac
 # --- keep-alive service (optional) ----------------------------------------
 DEVBOX="$BIN_DIR/devbox"
 
+# `devbox service install` creates a per-config unit (devbox-<hash>). A second,
+# generic unit on the same config would crash-loop on the pidfile, so skip.
+has_scoped_service() {
+  case "$OS" in
+    darwin) ls "$HOME"/Library/LaunchAgents/ai.shoemoney.devbox-*.plist >/dev/null 2>&1 ;;
+    *) ls "${XDG_CONFIG_HOME:-$HOME/.config}"/systemd/user/devbox-*.service >/dev/null 2>&1 ;;
+  esac
+}
+
 install_service_macos() {
   label="ai.shoemoney.devbox"
   plist="$HOME/Library/LaunchAgents/$label.plist"
@@ -200,7 +209,9 @@ if [ "$WANT_SERVICE" = ask ]; then
 fi
 if [ "$WANT_SERVICE" = 1 ]; then
   say "🔁 setting up keep-alive service"
-  if [ "$OS" = darwin ]; then install_service_macos; else install_service_linux; fi
+  if has_scoped_service; then
+    say "   ✅ a per-config devbox service already exists (devbox service install); not adding a second one"
+  elif [ "$OS" = darwin ]; then install_service_macos; else install_service_linux; fi
 fi
 
 # --- macOS Full Disk Access -----------------------------------------------

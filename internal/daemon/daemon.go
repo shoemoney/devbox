@@ -38,6 +38,9 @@ const defaultRescanInterval = 60 * time.Second
 type Daemon struct {
 	management *transport.Client
 	reported   map[string]proto.AssignmentStatus
+	// removedAcked: share -> revision of a removal the hub has acknowledged.
+	removedAcked      map[string]int64
+	statusUnsupported atomic.Bool // hub answered 404 to a status report
 
 	lanEnabled     bool
 	peer           *peer.Manager
@@ -86,7 +89,7 @@ func New(dir string, cfg config.Daemon, host string, logf func(string, ...any)) 
 	management := transport.New(cfg.Hub)
 	management.SetBearer(cfg.Bearer)
 	return &Daemon{
-		management: management, reported: map[string]proto.AssignmentStatus{},
+		management: management, reported: map[string]proto.AssignmentStatus{}, removedAcked: map[string]int64{},
 		lanEnabled: settings.LAN.Enabled, dir: dir, cfg: cfg, host: host, guard: guard,
 		maxBytesPerSec: settings.Transfer.MaxKbps * 1024,
 		compress:       settings.Transfer.Compress,
@@ -420,7 +423,7 @@ func (d *Daemon) syncMount(c *transport.Client, m config.Mount) {
 		return
 	}
 
-	newBase, pr, err := syncer.Sync(c, m.Local, m.Share, m.Subpath, base, d.host, now, ig, d.guard, hk)
+	newBase, pr, err := d.guardedSync(c, m, base, now, ig, hk)
 	if err != nil {
 		d.logf("sync %s: %v", m.Share, err)
 		d.recordErr(m, err)
