@@ -54,6 +54,7 @@ type Server struct {
 	publishMu        sync.Mutex           // serializes publish so the case-clash check + create is atomic
 	version          string               // build version, surfaced at /healthz (set via SetVersion)
 
+	chunks       chunkSets
 	streamMu     sync.Mutex
 	streams      map[string]map[chan struct{}]struct{}
 	metricsToken string // optional; "" = open (default, matches existing behaviour)
@@ -237,6 +238,14 @@ func (s *Server) handleJoin(w http.ResponseWriter, r *http.Request) {
 		if err := s.db.SetMember(inv.Share, inv.Principal, inv.Role, inv.CanReshare); err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
+		}
+	}
+	// An enrollment line that picked a share carries it here: give the joining box
+	// a managed assignment so the dashboard can manage it. A failure must not undo
+	// the join (the token is spent); the box can be assigned from the dashboard.
+	if share, path := s.db.EnrollmentShare(HashToken(req.Token)); share != "" {
+		if _, err := s.db.AssignShareAdopt(deviceID, share, path, "rw", ""); err == nil {
+			s.broker.publish(proto.Event{Kind: "assignments", Device: deviceID})
 		}
 	}
 	if s.dash != nil {
@@ -436,6 +445,13 @@ func (s *Server) handleGetBlob(w http.ResponseWriter, r *http.Request, deviceID 
 		// key like "..%2f..%2fetc%2fpasswd" would escape the blob root. Reject as
 		// "not found" — an invalid hash is, by definition, not a stored blob.
 		writeErr(w, http.StatusNotFound, "no such blob")
+		return
+	}
+	if ok, err := s.mayReadBlob(deviceID, hash); err != nil {
+		writeErr(w, http.StatusInternalServerError, "could not check access")
+		return
+	} else if !ok {
+		writeErr(w, http.StatusForbidden, errNotAssigned)
 		return
 	}
 	b, err := s.store.Get(hash)
@@ -657,6 +673,9 @@ func (s *Server) missingBlob(hash string) (bool, error) {
 
 func (s *Server) handleHead(w http.ResponseWriter, r *http.Request, deviceID string) {
 	share := r.URL.Query().Get("share")
+	if !s.mayRead(w, deviceID, share) {
+		return
+	}
 	head, _, err := s.db.ShareHead(share)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
@@ -670,7 +689,10 @@ func (s *Server) handleHead(w http.ResponseWriter, r *http.Request, deviceID str
 	writeJSON(w, http.StatusOK, proto.HeadResponse{Head: head})
 }
 
-func (s *Server) handleLog(w http.ResponseWriter, r *http.Request, _ string) {
+func (s *Server) handleLog(w http.ResponseWriter, r *http.Request, deviceID string) {
+	if !s.mayRead(w, deviceID, r.URL.Query().Get("share")) {
+		return
+	}
 	snaps, err := s.db.SnapshotLog(r.URL.Query().Get("share"), 100)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())

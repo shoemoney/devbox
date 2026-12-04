@@ -173,6 +173,11 @@ CREATE INDEX snapshots_manifest ON snapshots(manifest_hash);
  PRIMARY KEY(device,share));
  CREATE TABLE manual_mounts (device TEXT NOT NULL, share TEXT NOT NULL, path TEXT NOT NULL,
  mode TEXT NOT NULL, state TEXT NOT NULL, error TEXT NOT NULL, PRIMARY KEY(device,share));`,
+	// 7: access-only assignments for boxes adopted from a legacy share, and the
+	// share/path an enrollment line carries so the joining box gets a managed assignment.
+	`ALTER TABLE assignments ADD COLUMN adopted INTEGER NOT NULL DEFAULT 0;
+ ALTER TABLE dashboard_enroll ADD COLUMN share TEXT NOT NULL DEFAULT '';
+ ALTER TABLE dashboard_enroll ADD COLUMN path TEXT NOT NULL DEFAULT '';`,
 }
 
 // Role levels on a share (higher = more authority). A device's effective write

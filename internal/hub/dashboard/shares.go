@@ -2,8 +2,11 @@ package dashboard
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/shoemoney/devbox/internal/hub/meta"
@@ -19,6 +22,51 @@ func (d *Dashboard) shareRoutes(m *http.ServeMux) {
 	m.HandleFunc("POST /api/shares", d.handleCreateShare)
 	m.HandleFunc("PUT /api/clients/{id}/shares/{share}", d.handleAssignShare)
 	m.HandleFunc("DELETE /api/clients/{id}/shares/{share}", d.handleUnassignShare)
+}
+
+// shareTotals caches per-manifest file counts and bytes. A manifest hash is
+// immutable, so a hit never needs the file list decoded again.
+type shareTotals struct {
+	mu sync.Mutex
+	m  map[string][2]int64
+}
+
+func (c *shareTotals) get(hash string, load func(string) ([]byte, error)) (files int, bytes int64, ok bool) {
+	c.mu.Lock()
+	v, hit := c.m[hash]
+	c.mu.Unlock()
+	if hit {
+		return int(v[0]), v[1], true
+	}
+	b, e := load(hash)
+	if e != nil {
+		return 0, 0, false
+	}
+	m, e := manifest.Unmarshal(b)
+	if e != nil {
+		return 0, 0, false
+	}
+	for _, f := range m.Entries {
+		bytes += f.Size
+	}
+	c.mu.Lock()
+	if c.m == nil || len(c.m) >= 512 {
+		c.m = map[string][2]int64{}
+	}
+	c.m[hash] = [2]int64{int64(len(m.Entries)), bytes}
+	c.mu.Unlock()
+	return len(m.Entries), bytes, true
+}
+
+// shareFailure turns an error into a plain message: meta.UserError text is
+// shown as is; anything else (database errors) becomes a generic message.
+func shareFailure(w http.ResponseWriter, e error, fallback string) {
+	var u meta.UserError
+	if errors.As(e, &u) {
+		adminError(w, 400, u.Error())
+		return
+	}
+	adminError(w, 500, fallback)
 }
 func shareBody(w http.ResponseWriter, r *http.Request, v any) bool {
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
@@ -65,19 +113,9 @@ func (d *Dashboard) handleShares(w http.ResponseWriter, r *http.Request) {
 	for _, s := range stats {
 		x := managedShare{Name: s.Name, Head: s.Head, UpdatedAt: s.UpdatedAt, Boxes: []meta.AssignmentBox{}}
 		if s.Head != "" && d.shareManifest != nil {
-			b, e := d.shareManifest(s.Head)
-			if e != nil {
-				adminError(w, 500, "Could not read share manifest.")
-				return
-			}
-			m, e := manifest.Unmarshal(b)
-			if e != nil {
-				adminError(w, 500, "Could not read share manifest.")
-				return
-			}
-			x.Files = len(m.Entries)
-			for _, f := range m.Entries {
-				x.Bytes += f.Size
+			// An unreadable list is skipped (zero totals), never a 500 for every share.
+			if files, bytes, ok := d.totals.get(s.Head, d.shareManifest); ok {
+				x.Files, x.Bytes = files, bytes
 			}
 		}
 		for _, b := range boxes {
@@ -107,7 +145,7 @@ func (d *Dashboard) handleCreateShare(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if e := d.db.CreateManagedShare(q.Name, q.FromDevice, q.FromPath); e != nil {
-		adminError(w, 400, e.Error())
+		shareFailure(w, e, "Could not create the share. Try again; if it keeps failing check the hub log.")
 		return
 	}
 	d.assignmentChanged(r, "share_create", q.FromDevice, q.Name)
@@ -141,12 +179,17 @@ func (d *Dashboard) handleAssignShare(w http.ResponseWriter, r *http.Request) {
 		adminError(w, 400, "Path is too long.")
 		return
 	}
-	if e := d.db.AssignShare(id, share, path, q.Mode, ""); e != nil {
-		adminError(w, 400, e.Error())
+	adopted, e := d.db.AssignShareAdopt(id, share, path, q.Mode, "")
+	if e != nil {
+		shareFailure(w, e, "Could not assign the share. Try again; if it keeps failing check the hub log.")
 		return
 	}
 	d.assignmentChanged(r, "share_assign", id, share)
-	writeLiveJSON(w, map[string]bool{"ok": true})
+	out := map[string]any{"ok": true, "adopted": adopted}
+	if adopted > 0 {
+		out["message"] = fmt.Sprintf("%d box(es) already syncing this share were kept with their current access (adopted).", adopted)
+	}
+	writeLiveJSON(w, out)
 }
 func (d *Dashboard) handleUnassignShare(w http.ResponseWriter, r *http.Request) {
 	id, share := r.PathValue("id"), r.PathValue("share")

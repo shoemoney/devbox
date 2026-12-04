@@ -14,6 +14,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/shoemoney/devbox/internal/hub/meta"
 )
 
 type HubURL struct {
@@ -258,6 +260,10 @@ func (d *Dashboard) handleMint(w http.ResponseWriter, r *http.Request) {
 		adminError(w, 400, "Choose a share and a local directory: absolute or ~/ path using letters, digits, spaces, dots, underscores, hyphens and slashes only.")
 		return
 	}
+	if e := meta.CheckSharePath(req.Path); e != nil {
+		adminError(w, 400, e.Error())
+		return
+	}
 	d.mintMu.Lock()
 	defer d.mintMu.Unlock()
 	now := time.Now()
@@ -282,7 +288,7 @@ func (d *Dashboard) handleMint(w http.ResponseWriter, r *http.Request) {
 	}
 	expires := now.Add(10 * time.Minute).Unix()
 	hash := sha256.Sum256([]byte(token))
-	if e := d.db.CreateEnrollment(id, hex.EncodeToString(hash[:]), now.UnixMilli(), expires); e != nil {
+	if e := d.db.CreateEnrollmentShare(id, hex.EncodeToString(hash[:]), now.UnixMilli(), expires, req.Share, req.Path); e != nil {
 		adminError(w, 500, "Could not store enrollment.")
 		return
 	}
@@ -414,9 +420,11 @@ func validEnrollPath(path string) bool {
 	return true
 }
 
-// EnrollCommands joins, optionally mounts a chosen share, and always installs the
+// EnrollCommands joins and always installs the
 // per-user background service so the box keeps running and follows shares assigned
-// later from the dashboard. Mount arguments are literals; only a leading ~/ expands.
+// later from the dashboard. A chosen share and path are not part of the line: the
+// hub records them with the token and gives the joining box a managed assignment,
+// so the dashboard can manage the mount. share and path are kept for the caller.
 func EnrollCommands(hubURL, token, share, path string) map[string]string {
 	commands := JoinCommands(hubURL, token)
 	// An older installed client may not have the service command yet. Upgrade it
@@ -426,22 +434,9 @@ func EnrollCommands(hubURL, token, share, path string) map[string]string {
 	}
 	commands["windows"] = strings.Replace(commands["windows"], "if ($dbx) { $exe=", "if ($dbx) { & $dbx.Source service --help *> $null; if ($LASTEXITCODE -ne 0) { $dbx=$null } }; if ($dbx) { $exe=", 1)
 
-	posixMount, windowsMount := "", ""
-	if share != "" {
-		if path == "" {
-			path = "~/devbox/" + share
-		}
-		posixPath, windowsPath := shQuote(path), psQuote(path)
-		if strings.HasPrefix(path, "~/") {
-			posixPath = `"$HOME"/` + shQuote(path[2:])
-			windowsPath = `(Join-Path $HOME ` + psQuote(path[2:]) + `)`
-		}
-		posixMount = `; "$dbx" mount ` + shQuote(share) + ` ` + posixPath
-		windowsMount = `; & $exe mount ` + psQuote(share) + ` ` + windowsPath + `; if ($LASTEXITCODE -ne 0) { throw 'devbox mount failed' }`
-	}
 	for _, os := range []string{"linux", "macos"} {
-		commands[os] = strings.TrimSuffix(commands[os], ")") + posixMount + `; "$dbx" service install)`
+		commands[os] = strings.TrimSuffix(commands[os], ")") + `; "$dbx" service install)`
 	}
-	commands["windows"] = strings.TrimSuffix(commands["windows"], " }") + `; if ($LASTEXITCODE -ne 0) { throw 'devbox join failed' }` + windowsMount + `; & $exe service install; if ($LASTEXITCODE -ne 0) { throw 'devbox service install failed' } }`
+	commands["windows"] = strings.TrimSuffix(commands["windows"], " }") + `; if ($LASTEXITCODE -ne 0) { throw 'devbox join failed' }` + `; & $exe service install; if ($LASTEXITCODE -ne 0) { throw 'devbox service install failed' } }`
 	return commands
 }

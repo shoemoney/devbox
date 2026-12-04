@@ -323,6 +323,14 @@ If certificate issuance fails, only the dashboard falls back to tailnet HTTP on
 port 8099; startup prints the final URL and recovery options. WebGPU and browser
 clipboard access may be unavailable over that HTTP URL. Hub startup continues.
 
+**Managed shares.** Once a share has an assignment, access is per box and
+deny-by-default: a box needs an active assignment to read it and an active `rw`
+assignment to push, and removing the assignment revokes access at once. Shares
+without assignments behave as before. Assigning a share that boxes already sync
+adopts those boxes so none loses access, and picking a share in an enrollment line
+creates a managed assignment when the box joins. The dashboard refuses
+dot-folders under a home directory and system folders as share paths.
+
 | Dashboard connection | View | Add / delete clients |
 |---|---|---|
 | Trusted loopback, no dashboard token | Allowed | Allowed |

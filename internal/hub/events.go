@@ -105,6 +105,9 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request, deviceID s
 		writeErr(w, http.StatusInternalServerError, "streaming unsupported")
 		return
 	}
+	if share := r.URL.Query().Get("share"); share != "" && !s.mayRead(w, deviceID, share) {
+		return
+	}
 	s.streamMu.Lock()
 	revoked, err := s.db.Revoked(deviceID)
 	if err != nil || revoked {
@@ -152,6 +155,12 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request, deviceID s
 		case ev := <-ch:
 			if ev.Kind == "assignments" && (ev.Device != deviceID || r.URL.Query().Get("assignments") != "1") {
 				continue
+			}
+			if ev.Kind != "assignments" && ev.Share != "" {
+				// Per-device gate: a removed assignment stops head events at once.
+				if ok, err := s.db.DeviceMayRead(deviceID, ev.Share); err != nil || !ok {
+					continue
+				}
 			}
 			b, _ := json.Marshal(ev)
 			fmt.Fprintf(w, "data: %s\n\n", b)

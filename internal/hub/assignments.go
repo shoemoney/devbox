@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/shoemoney/devbox/internal/hub/dashboard"
+	"github.com/shoemoney/devbox/internal/hub/meta"
 	"github.com/shoemoney/devbox/pkg/proto"
 )
 
@@ -27,6 +28,24 @@ func (s *Server) handleAssignmentStatus(w http.ResponseWriter, r *http.Request, 
 	if e := ValidateShareName(a.Share, nil); e != nil {
 		writeErr(w, 400, "Invalid share")
 		return
+	}
+	if !a.Managed {
+		// A manual mount report is only stored for a box that can reach the share.
+		role, _, _, e := s.db.EffectiveMember(device, a.Share)
+		may, e2 := s.db.DeviceMayRead(device, a.Share)
+		heads, e3 := s.db.ShareNames()
+		known := false
+		for _, n := range heads {
+			known = known || n == a.Share
+		}
+		if e != nil || e2 != nil || e3 != nil {
+			writeErr(w, 500, "Could not save status")
+			return
+		}
+		if !known || !may || role < meta.RoleViewer {
+			writeErr(w, 403, errNotAssigned)
+			return
+		}
 	}
 	ok, e := s.db.ReportAssignment(device, a)
 	if e != nil {

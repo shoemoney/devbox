@@ -351,7 +351,7 @@ func TestEnrollCommandsSequenceAndFailure(t *testing.T) {
 		t.Fatal(e)
 	}
 	for _, platform := range []string{"linux", "macos"} {
-		for _, fail := range []string{"", "join", "mount"} {
+		for _, fail := range []string{"", "join"} {
 			os.Remove(log)
 			line := EnrollCommands("http://hub", "secret", "studio", "~/Dev Box/studio")[platform]
 			c := exec.Command("sh", "-c", line)
@@ -362,9 +362,6 @@ func TestEnrollCommandsSequenceAndFailure(t *testing.T) {
 			}
 			got, _ := os.ReadFile(log)
 			want := "join\nhttp://hub\nsecret\n"
-			if fail != "join" {
-				want += "mount\nstudio\n" + dir + "/Dev Box/studio\n"
-			}
 			if fail == "" {
 				want += "service\ninstall\n"
 			}
@@ -374,7 +371,8 @@ func TestEnrollCommandsSequenceAndFailure(t *testing.T) {
 		}
 	}
 	ps := EnrollCommands("http://hub", "secret", "a‘b", "C:\\Dev Box")["windows"]
-	if !strings.Contains(ps, "a‘‘b") || strings.Count(ps, "$LASTEXITCODE -ne 0") != 4 {
+	// The share rides on the token (a managed assignment at join), not on the line.
+	if strings.Contains(ps, "mount") || strings.Count(ps, "$LASTEXITCODE -ne 0") != 3 {
 		t.Fatal(ps)
 	}
 }
