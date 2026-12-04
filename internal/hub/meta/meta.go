@@ -178,6 +178,9 @@ CREATE INDEX snapshots_manifest ON snapshots(manifest_hash);
 	`ALTER TABLE assignments ADD COLUMN adopted INTEGER NOT NULL DEFAULT 0;
  ALTER TABLE dashboard_enroll ADD COLUMN share TEXT NOT NULL DEFAULT '';
  ALTER TABLE dashboard_enroll ADD COLUMN path TEXT NOT NULL DEFAULT '';`,
+	// 8: which box proved it holds a blob by uploading it. Lets a box re-use content
+	// it holds itself without being able to claim another share's blobs.
+	`CREATE TABLE blob_uploaders (device TEXT NOT NULL, hash TEXT NOT NULL, PRIMARY KEY(device,hash));`,
 }
 
 // Role levels on a share (higher = more authority). A device's effective write

@@ -216,6 +216,8 @@ func (d *Dashboard) handleMint(w http.ResponseWriter, r *http.Request) {
 		HubURL string `json:"hub_url"`
 		Share  string `json:"share"`
 		Path   string `json:"path"`
+		// AllowOutside acknowledges that the box opted in to folders outside ~/devbox.
+		AllowOutside bool `json:"allow_outside"`
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
 	dec.DisallowUnknownFields()
@@ -263,6 +265,12 @@ func (d *Dashboard) handleMint(w http.ResponseWriter, r *http.Request) {
 	if e := meta.CheckSharePath(req.Path); e != nil {
 		adminError(w, 400, e.Error())
 		return
+	}
+	if !req.AllowOutside {
+		if e := meta.CheckDestination(req.Path); e != nil {
+			adminError(w, 400, e.Error())
+			return
+		}
 	}
 	d.mintMu.Lock()
 	defer d.mintMu.Unlock()

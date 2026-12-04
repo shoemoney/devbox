@@ -40,7 +40,7 @@ func TestPerDeviceShareAccess(t *testing.T) {
 		}
 		return joinWith(t, base, tok)
 	}
-	a, b, c := join("ta"), join("tb"), join("tc")
+	a, b := join("ta"), join("tb")
 	if st, body := do(t, "POST", base+proto.PathPublish, b.Bearer, mustJSON(t, proto.PublishRequest{Share: "proj"})); st != 200 {
 		t.Fatal(st, string(body))
 	}
@@ -57,11 +57,12 @@ func TestPerDeviceShareAccess(t *testing.T) {
 	if st := push(a, r2); st != 200 {
 		t.Fatalf("legacy push by a: %d", st)
 	}
-	if st, _ := do(t, "GET", base+proto.PathHead+"?share=proj", c.Bearer, nil); st != 200 {
+	if st, _ := do(t, "GET", base+proto.PathHead+"?share=proj", b.Bearer, nil); st != 200 {
 		t.Fatalf("legacy head must stay open: %d", st)
 	}
 
-	// Assign A. B already pushed to the share, so it is adopted; C was never syncing.
+	// Assign A. Every box that could read the legacy share is adopted (B; a box
+	// that only pulls leaves no trace, so adoption does not depend on history).
 	adopted, err := db.AssignShareAdopt(deviceOf(t, a), "proj", "/work/proj", "rw", "")
 	if err != nil || adopted != 1 {
 		t.Fatalf("adopted=%d err=%v", adopted, err)
@@ -74,6 +75,7 @@ func TestPerDeviceShareAccess(t *testing.T) {
 		t.Fatalf("adopted head: %d", st)
 	}
 
+	c := join("tc") // enrolled after the share became managed: never assigned
 	// C is not assigned: 403 on push, head, log, manifest blob and chunk blob.
 	chunkOf := chunk.Hash([]byte("three"))
 	r4 := uploadSnapshot(t, base, c.Bearer, "proj", r3.ManifestHash, "four")

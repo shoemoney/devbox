@@ -78,9 +78,17 @@ func TestShareAPIPathRefusalsAdoptionAndPlainErrors(t *testing.T) {
 		t.Fatal("unknown box has access")
 	}
 	// The mint records the share, so the join can assign it.
-	w = call("POST", "/api/enroll", `{"hub_url":"http://hub:8080","share":"old","path":"~/Dev/old"}`)
+	w = call("POST", "/api/enroll", `{"hub_url":"http://hub:8080","share":"old","path":"~/devbox/old"}`)
 	if w.Code != 200 {
 		t.Fatal(w.Body)
+	}
+	// Outside ~/devbox is refused unless acknowledged; the refusal never suggests ~/projects.
+	w2 := call("PUT", "/api/clients/a/shares/old", `{"mode":"rw","path":"~/projects/old"}`)
+	if w2.Code != 400 || strings.Contains(w2.Body.String(), "~/projects/<") || !strings.Contains(w2.Body.String(), "allow_outside") {
+		t.Fatalf("%d %s", w2.Code, w2.Body)
+	}
+	if w2 = call("PUT", "/api/clients/a/shares/old", `{"mode":"rw","path":"~/projects/old","allow_outside":true}`); w2.Code != 200 {
+		t.Fatalf("%d %s", w2.Code, w2.Body)
 	}
 	if strings.Contains(w.Body.String(), "mount") {
 		t.Fatalf("line still mounts by hand: %s", w.Body)

@@ -28,7 +28,7 @@ func CheckSharePath(path string) error {
 		return nil
 	}
 	refuse := func(why string) error {
-		return UserError(fmt.Sprintf("Path %q is %s, so it cannot be set up from the dashboard. Options: (1) leave the path empty to use the default folder ~/devbox/<share> (recommended); (2) choose a normal project folder such as ~/projects/<name>; (3) mount that folder on the box itself with the devbox command line.", path, why))
+		return UserError(fmt.Sprintf("Path %q is %s, so it cannot be set up from the dashboard. Options: (1) leave the path empty to use the default folder ~/devbox/<share> (recommended); (2) choose a normal folder such as ~/devbox/<name>; (3) mount that folder on the box itself with the devbox command line.", path, why))
 	}
 	p := strings.ReplaceAll(path, "\\", "/")
 	parts := []string{}
@@ -92,4 +92,19 @@ func CheckSharePath(path string) error {
 		return refuse("a hidden folder in a home directory")
 	}
 	return nil
+}
+
+// CheckDestination is the extra rule for where a box writes an assigned share:
+// under ~/devbox, which every box accepts. A box only accepts other folders when
+// its owner opted in locally, which the hub cannot see, so the dashboard asks for
+// an explicit acknowledgement. Publish sources are not destinations.
+func CheckDestination(path string) error {
+	if path == "" {
+		return nil
+	}
+	p := strings.ReplaceAll(path, "\\", "/")
+	if p == "~/devbox" || strings.HasPrefix(p, "~/devbox/") {
+		return nil
+	}
+	return UserError(fmt.Sprintf("Path %q is outside ~/devbox, and a box refuses assigned folders there unless its owner turned on allow_any_path in its devbox config. Options: (1) use ~/devbox/<name> or leave the path empty (recommended); (2) enable allow_any_path on that box, then retry with \"allow_outside\": true; (3) mount the folder on the box itself with the devbox command line.", path))
 }

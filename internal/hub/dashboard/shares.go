@@ -153,8 +153,9 @@ func (d *Dashboard) handleCreateShare(w http.ResponseWriter, r *http.Request) {
 }
 func (d *Dashboard) handleAssignShare(w http.ResponseWriter, r *http.Request) {
 	var q struct {
-		Mode string  `json:"mode"`
-		Path *string `json:"path"`
+		Mode         string  `json:"mode"`
+		Path         *string `json:"path"`
+		AllowOutside bool    `json:"allow_outside"`
 	}
 	if !shareBody(w, r, &q) {
 		return
@@ -178,6 +179,12 @@ func (d *Dashboard) handleAssignShare(w http.ResponseWriter, r *http.Request) {
 	if len(path) > 4096 {
 		adminError(w, 400, "Path is too long.")
 		return
+	}
+	if !q.AllowOutside {
+		if e := meta.CheckDestination(path); e != nil {
+			adminError(w, 400, e.Error())
+			return
+		}
 	}
 	adopted, e := d.db.AssignShareAdopt(id, share, path, q.Mode, "")
 	if e != nil {

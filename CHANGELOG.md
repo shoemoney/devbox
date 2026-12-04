@@ -22,7 +22,8 @@ All notable changes to devbox. Newest first. Dates are release dates.
 - 🪶 **Much lighter on big trees:** push reads only the chunks the hub is missing, unchanged files are not re-read on rescans (cached hashes with racy-timestamp protection), and pulls write up to 8 files at a time with durable fsyncs. Measured on one machine with 50,000 files (3 GiB): sender peak memory 174 MiB (was 5.3 GiB) and a full first sync in 227 s (the previous build had about 750 files across after 17 minutes).
 
 ### Fixed
-- Hub: assigning a legacy share adopts every box already syncing it (pushes, manual mount reports, pulls, access rows) as an access-only assignment, so no box loses access; the dashboard response reports how many were adopted.
+- Hub: assigned folders outside `~/devbox` are refused unless the request sets `allow_outside` (publish sources are exempt); a join-time assignment that fails is recorded and shown on the dashboard as an error for that box.
+- Hub: assigning a legacy share adopts every box that could read it under the old rules (including pull-only boxes) as an access-only assignment, so no box loses access; the dashboard response reports how many were adopted.
 - Hub: `GET /api/shares` caches file and byte totals per manifest hash and skips an unreadable file list instead of returning 500.
 - Hub: share create/assign errors are plain messages; database errors are never returned to the dashboard.
 - Hub: an enrollment line that picks a share now creates a managed assignment when the box joins (the line no longer runs `devbox mount`), so the dashboard can manage it.
@@ -31,6 +32,7 @@ All notable changes to devbox. Newest first. Dates are release dates.
 - Removing an ignore rule can no longer cause a file to be deleted on other devices; a file/directory name clash no longer stops every pull.
 
 ### Security
+- Hub: closed the share-laundering route. `/v1/peers`, `/v1/peer-report` and `/v1/members` need share access, LAN rosters list only assigned boxes, a push may not claim a manifest or chunks of a protected share the box cannot read (unless it uploads the bytes itself), `/v1/have` answers "missing" for such content, and downloads never use the uploader exemption. A chunk-to-share index keeps the checks cheap.
 - 🔒 The daemon only accepts assignment destinations inside the managed folder (`~/devbox`) unless `allow_any_path = true` is set locally, and refuses to publish from or into dot-folders under home (`~/.ssh`, `~/.config/autostart`) and system directories.
 - Hub: shares with assignments are per-device and deny-by-default. Push needs an active rw assignment, and head, log, manifest, chunk and event reads need an active assignment; removing it revokes access at once. Shares without assignments keep the old behaviour.
 - Hub: `from_path` and `path` that point at dot-folders under a home directory, whole home folders, filesystem roots or system folders (`/etc`, `/usr`, `/var`, `C:\Windows` ...) are refused with a message listing options.

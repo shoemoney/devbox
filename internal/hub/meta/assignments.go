@@ -84,11 +84,12 @@ func grantMember(tx *sql.Tx, share, principal string) error {
 
 // adoptSyncingBoxes runs on a share's first assignment. Until then access is
 // open (legacy) or principal-based, and from then on it is per device and
-// deny-by-default, so every box the hub already knows to be syncing the share
-// (snapshots it pushed, manual mount reports, pulls, access rows, activity) and
-// that could reach it under the old rules is recorded as an access-only
-// ("adopted") assignment: rw if it could write, ro otherwise. Adopted rows are
-// never sent to the box as desired state; its own mount keeps running.
+// deny-by-default, so every box that could read the share under the old rules
+// (every enrolled box for a legacy share, the members' boxes for an explicit one;
+// pull-only boxes leave no durable trace, so history is not used) is recorded as
+// an access-only ("adopted") assignment: rw if it could write, ro otherwise.
+// Adopted rows are never sent to the box as desired state; its own mount keeps
+// running. A manual mount report supplies the path and a ro mode when known.
 func adoptSyncingBoxes(tx *sql.Tx, share, except string) (int, map[string]bool, error) {
 	principals := map[string]bool{}
 	var existing int
@@ -104,13 +105,7 @@ FROM devices d
 LEFT JOIN members m ON m.share=? AND m.principal_id=d.principal_id
 LEFT JOIN access a ON a.device_id=d.id AND a.share=?
 LEFT JOIN manual_mounts mm ON mm.device=d.id AND mm.share=?
-WHERE d.revoked=0 AND d.id<>? AND d.id IN (
- SELECT device_id FROM snapshots WHERE share=?
- UNION SELECT device FROM manual_mounts WHERE share=?
- UNION SELECT device FROM dashboard_known WHERE share=?
- UNION SELECT device_id FROM access WHERE share=?
- UNION SELECT device FROM dashboard_activity WHERE share=? AND type NOT LIKE 'share\_%' ESCAPE '\')`,
-		share, share, share, except, share, share, share, share, share)
+WHERE d.revoked=0 AND d.id<>?`, share, share, share, except)
 	if e != nil {
 		return 0, principals, e
 	}
@@ -147,6 +142,26 @@ WHERE d.revoked=0 AND d.id<>? AND d.id IN (
 		principals[b.principal] = true
 	}
 	return len(boxes), principals, nil
+}
+
+// RecordUpload notes that a box proved it holds a blob by uploading its bytes.
+func (d *DB) RecordUpload(device, hash string) error {
+	_, e := d.sql.Exec(`INSERT OR IGNORE INTO blob_uploaders(device,hash) VALUES(?,?)`, device, hash)
+	return e
+}
+
+// Uploaded reports whether the box uploaded this blob itself.
+func (d *DB) Uploaded(device, hash string) (bool, error) {
+	var n int
+	e := d.sql.QueryRow(`SELECT EXISTS(SELECT 1 FROM blob_uploaders WHERE device=? AND hash=?)`, device, hash).Scan(&n)
+	return n == 1, e
+}
+
+// RecordAssignFailure keeps a failed join-time assignment visible: the dashboard
+// lists it as a box in state "error" next to the share.
+func (d *DB) RecordAssignFailure(device, share, path, msg string) error {
+	_, e := d.sql.Exec(`INSERT INTO manual_mounts VALUES(?,?,?,?,?,?) ON CONFLICT(device,share) DO UPDATE SET path=excluded.path,mode=excluded.mode,state=excluded.state,error=excluded.error`, device, share, path, "rw", "error", msg)
+	return e
 }
 
 // ShareProtected reports whether a share has ever had an assignment. From then

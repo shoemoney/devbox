@@ -8,6 +8,7 @@ import (
 )
 
 const errNotAssigned = "this box is not assigned to this share; ask for an assignment in the dashboard"
+const errForeignContent = "this push claims content that belongs to a share this box cannot read; upload the content itself or ask for an assignment"
 
 // mayRead applies the per-device read gate. A share without assignments keeps
 // the legacy open behaviour; one with assignments needs an active one.
@@ -23,72 +24,162 @@ func (s *Server) mayRead(w http.ResponseWriter, device, share string) bool {
 	return ok
 }
 
-// chunkSets caches the chunk set of a manifest by its (immutable) hash.
-type chunkSets struct {
-	mu sync.Mutex
-	m  map[string]map[string]bool
+// chunkIndex is an inverted index chunk -> shares whose head manifest references
+// it. It is maintained per share as heads move, so a lookup never scans every
+// share. Older snapshots' chunks are not indexed: their hashes are only
+// reachable through the (gated) manifests.
+type chunkIndex struct {
+	mu     sync.Mutex
+	heads  map[string]string   // share -> head manifest the index was built from
+	chunks map[string][]string // share -> its chunk hashes (for removal)
+	inv    map[string]map[string]struct{}
 }
 
-func (c *chunkSets) get(hash string, load func(string) ([]byte, error)) (map[string]bool, bool) {
-	c.mu.Lock()
-	set, ok := c.m[hash]
-	c.mu.Unlock()
-	if ok {
-		return set, true
+// sync brings the index in line with the protected shares' current heads.
+func (c *chunkIndex) sync(heads map[string]string, load func(string) ([]byte, error)) {
+	if c.inv == nil {
+		c.heads, c.chunks, c.inv = map[string]string{}, map[string][]string{}, map[string]map[string]struct{}{}
 	}
-	b, err := load(hash)
-	if err != nil {
-		return nil, false
-	}
-	mf, err := manifest.Unmarshal(b)
-	if err != nil {
-		return nil, false
-	}
-	set = map[string]bool{}
-	for _, e := range mf.Entries {
-		for _, h := range e.Chunks {
-			set[h] = true
+	for share := range c.heads {
+		if h, ok := heads[share]; !ok || h != c.heads[share] {
+			c.drop(share)
 		}
 	}
-	c.mu.Lock()
-	if c.m == nil || len(c.m) >= 128 {
-		c.m = map[string]map[string]bool{}
+	for share, head := range heads {
+		if _, ok := c.heads[share]; ok || head == "" {
+			continue
+		}
+		c.heads[share] = head
+		b, err := load(head)
+		if err != nil {
+			continue
+		}
+		mf, err := manifest.Unmarshal(b)
+		if err != nil {
+			continue
+		}
+		seen := map[string]bool{}
+		for _, e := range mf.Entries {
+			for _, h := range e.Chunks {
+				if seen[h] {
+					continue
+				}
+				seen[h] = true
+				if c.inv[h] == nil {
+					c.inv[h] = map[string]struct{}{}
+				}
+				c.inv[h][share] = struct{}{}
+				c.chunks[share] = append(c.chunks[share], h)
+			}
+		}
 	}
-	c.m[hash] = set
-	c.mu.Unlock()
-	return set, true
+}
+func (c *chunkIndex) drop(share string) {
+	for _, h := range c.chunks[share] {
+		delete(c.inv[h], share)
+		if len(c.inv[h]) == 0 {
+			delete(c.inv, h)
+		}
+	}
+	delete(c.chunks, share)
+	delete(c.heads, share)
 }
 
-// mayReadBlob gates blob downloads. A blob is a share's manifest (matched
-// exactly through the snapshot table) or a chunk of a share's head manifest. It
-// is refused only when it belongs to shares the box has no access to and to no
-// share the box can read; unreferenced blobs stay readable (uploads in flight).
-func (s *Server) mayReadBlob(device, hash string) (bool, error) {
+// refreshIndex brings the chunk index up to date; call it once per request.
+func (s *Server) refreshIndex() error {
+	heads, err := s.db.ShareHeads()
+	if err != nil {
+		return err
+	}
+	s.chunks.mu.Lock()
+	defer s.chunks.mu.Unlock()
+	s.chunks.sync(heads, s.store.Get)
+	return nil
+}
+
+// chunkOwners returns the shares whose head references the chunk.
+func (s *Server) chunkOwners(hash string) []string {
+	s.chunks.mu.Lock()
+	defer s.chunks.mu.Unlock()
+	var out []string
+	for share := range s.chunks.inv[hash] {
+		out = append(out, share)
+	}
+	return out
+}
+
+// foreign reports whether the blob belongs to a protected share (other than
+// except) that the box cannot read. A manifest is matched through the snapshot
+// table, a chunk through the index.
+func (s *Server) foreign(device, hash, except string, isManifest bool) (bool, error) {
+	var owners []string
+	var err error
+	if isManifest {
+		owners, err = s.db.ManifestShares(hash)
+	} else {
+		owners = s.chunkOwners(hash)
+	}
+	if err != nil {
+		return false, err
+	}
+	blocked := false
+	for _, o := range owners {
+		if o == except {
+			continue
+		}
+		prot, err := s.db.ShareProtected(o)
+		if err != nil {
+			return false, err
+		}
+		ok := !prot
+		if prot {
+			if ok, err = s.db.DeviceMayRead(device, o); err != nil {
+				return false, err
+			}
+		}
+		if ok {
+			return false, nil // reachable through a share the box may read
+		}
+		blocked = true
+	}
+	return blocked, nil
+}
+
+// mayHold answers whether a box may learn that a blob exists, read it, or build
+// a snapshot on it. Blobs of shares the box can read, unreferenced blobs and
+// blobs the box uploaded itself (it holds the bytes anyway) are fine when
+// uploaderOK; downloads never take that exemption, so removal revokes at once.
+func (s *Server) mayHold(device, hash, except string, uploaderOK bool) (bool, error) {
 	any, err := s.db.AnyProtected()
 	if err != nil || !any {
 		return true, err
 	}
-	owners, err := s.db.ManifestShares(hash)
-	if err != nil {
+	if err := s.refreshIndex(); err != nil {
 		return false, err
 	}
-	if len(owners) == 0 {
-		heads, err := s.db.ShareHeads()
+	return s.mayHoldIndexed(device, hash, except, uploaderOK)
+}
+
+// mayHoldIndexed is mayHold for callers that refreshed the index themselves.
+func (s *Server) mayHoldIndexed(device, hash, except string, uploaderOK bool) (bool, error) {
+	for _, manifestKind := range []bool{true, false} {
+		f, err := s.foreign(device, hash, except, manifestKind)
 		if err != nil {
 			return false, err
 		}
-		for share, head := range heads {
-			set, ok := s.chunks.get(head, s.store.Get)
-			if ok && set[hash] {
-				owners = append(owners, share)
+		if f {
+			if !uploaderOK {
+				return false, nil
 			}
+			return s.db.Uploaded(device, hash)
 		}
 	}
-	for _, share := range owners {
-		ok, err := s.db.DeviceMayRead(device, share)
-		if err != nil || ok {
-			return ok, err
-		}
-	}
-	return len(owners) == 0, nil
+	return true, nil
+}
+
+// mayReadBlob gates blob downloads. A blob a box can reach through a share it
+// may read is always readable; otherwise it is refused when it belongs to a
+// protected share the box may not read.
+func (s *Server) mayReadBlob(device, hash string) (bool, error) {
+	return s.mayHold(device, hash, "", false)
 }
