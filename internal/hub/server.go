@@ -107,6 +107,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET "+proto.PathMembers, s.auth(s.handleMembers))
 	mux.HandleFunc("POST "+proto.PathInvite, s.auth(s.handleInvite))
 	mux.HandleFunc("GET "+proto.PathEvents, s.auth(s.handleEvents))
+	mux.HandleFunc("GET "+proto.PathPeers, s.auth(s.handlePeers))
+	mux.HandleFunc("POST "+proto.PathPeerReport, s.auth(s.handlePeerReport))
 	mux.HandleFunc("GET "+proto.PathMetrics, s.handleMetrics)
 	mux.HandleFunc("GET /healthz", s.handleHealthz)
 	mux.HandleFunc("GET /readyz", s.handleReadyz)

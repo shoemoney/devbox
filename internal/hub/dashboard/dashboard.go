@@ -71,6 +71,7 @@ const onlineWindow = 2 * time.Minute
 // Event is one live activity event streamed to the dashboard UI. It is NOT wire-
 // versioned (UI feed only), so it can change freely without breaking clients.
 type Event struct {
+	Peer       string          `json:"peer,omitempty"` // LAN source device for peer byte reports
 	Rate       *Rate           `json:"rate,omitempty"`
 	Rates      map[string]Rate `json:"rates,omitempty"`
 	Activity   *Activity       `json:"activity,omitempty"`

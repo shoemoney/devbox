@@ -123,6 +123,14 @@ func Push(c *transport.Client, root, share, subpath string, ig *ignore.Matcher, 
 		return Result{}, err
 	}
 	if !resp.Conflict {
+		// Only accepted, secret-filtered local chunks enter the LAN cache.
+		for _, e := range localM.Entries {
+			for _, h := range e.Chunks {
+				if b, ok := blobs[h]; ok {
+					c.SeedChunk(share, resp.Snapshot, h, b)
+				}
+			}
+		}
 		_ = hk.Run(hooks.PostPush, paths, resp.Snapshot) // best-effort; never aborts
 	}
 	return Result{

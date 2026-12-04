@@ -97,6 +97,9 @@ func SaveDaemon(dir string, d Daemon) error {
 
 // Settings is config.toml: per-machine tunables (separate from daemon.toml).
 type Settings struct {
+	LAN struct {
+		Enabled bool `toml:"enabled"` // trusted-LAN chunk exchange; off by default
+	} `toml:"lan"`
 	Transfer struct {
 		MaxKbps  int  `toml:"max_kbps"` // blob transfer cap; 0 = unlimited
 		Compress bool `toml:"compress"` // gzip blob uploads (helps over WAN; off by default)
