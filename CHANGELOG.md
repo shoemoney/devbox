@@ -2,6 +2,10 @@
 
 All notable changes to devbox. Newest first. Dates are release dates.
 
+## [2.5.2] — 2026-12-04
+### Fixed
+- Keep the DEVBOX wordmark visible on narrow phones; compact header spacing preserves the Live, GitHub star and help controls.
+
 ## [2.5.1] — 2026-12-04
 ### Fixed
 - Empty mobile dashboard onboarding now flows between the transfer header and renderer footer, preventing overlap with Show me how.
