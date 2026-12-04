@@ -100,16 +100,18 @@ func TestServicePlans(t *testing.T) {
 		t.Fatal("config collision")
 	}
 }
-func TestServiceRequiresMount(t *testing.T) {
+// Install needs a joined box; mounts are optional (dashboard assigns shares later).
+// The check must fail before anything is written, so the test never installs a unit.
+func TestServiceRequiresJoin(t *testing.T) {
 	xdg := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", xdg)
 	dir := filepath.Join(xdg, "devbox")
-	if e := config.SaveDaemon(dir, config.Daemon{Hub: "hub", Bearer: "secret"}); e != nil {
+	if e := config.SaveDaemon(dir, config.Daemon{Hub: "hub"}); e != nil {
 		t.Fatal(e)
 	}
 	c := serviceCmd()
 	c.SetArgs([]string{"install"})
-	if e := c.Execute(); e == nil || !strings.Contains(e.Error(), "join and mount first") {
+	if e := c.Execute(); e == nil || !strings.Contains(e.Error(), "join first") {
 		t.Fatalf("install %v", e)
 	}
 }

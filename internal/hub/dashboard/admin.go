@@ -414,34 +414,34 @@ func validEnrollPath(path string) bool {
 	return true
 }
 
-// EnrollCommands extends legacy join-only commands only when a share is chosen.
-// Mount arguments are literals; only an explicit leading ~/ expands at runtime.
+// EnrollCommands joins, optionally mounts a chosen share, and always installs the
+// per-user background service so the box keeps running and follows shares assigned
+// later from the dashboard. Mount arguments are literals; only a leading ~/ expands.
 func EnrollCommands(hubURL, token, share, path string) map[string]string {
 	commands := JoinCommands(hubURL, token)
-	if share == "" {
-		return commands
-	}
-	if path == "" {
-		path = "~/devbox/" + share
-	}
 	// An older installed client may not have the service command yet. Upgrade it
-	// with the same installer before enrolling (release the new client first).
+	// with the same installer before enrolling.
 	for _, platform := range []string{"linux", "macos"} {
 		commands[platform] = strings.Replace(commands[platform], "if command -v devbox >/dev/null 2>&1;", "if command -v devbox >/dev/null 2>&1 && devbox service --help >/dev/null 2>&1;", 1)
 	}
 	commands["windows"] = strings.Replace(commands["windows"], "if ($dbx) { $exe=", "if ($dbx) { & $dbx.Source service --help *> $null; if ($LASTEXITCODE -ne 0) { $dbx=$null } }; if ($dbx) { $exe=", 1)
 
-	posixPath := shQuote(path)
-	windowsPath := psQuote(path)
-	if strings.HasPrefix(path, "~/") {
-		posixPath = `"$HOME"/` + shQuote(path[2:])
-		windowsPath = `(Join-Path $HOME ` + psQuote(path[2:]) + `)`
+	posixMount, windowsMount := "", ""
+	if share != "" {
+		if path == "" {
+			path = "~/devbox/" + share
+		}
+		posixPath, windowsPath := shQuote(path), psQuote(path)
+		if strings.HasPrefix(path, "~/") {
+			posixPath = `"$HOME"/` + shQuote(path[2:])
+			windowsPath = `(Join-Path $HOME ` + psQuote(path[2:]) + `)`
+		}
+		posixMount = `; "$dbx" mount ` + shQuote(share) + ` ` + posixPath
+		windowsMount = `; & $exe mount ` + psQuote(share) + ` ` + windowsPath + `; if ($LASTEXITCODE -ne 0) { throw 'devbox mount failed' }`
 	}
 	for _, os := range []string{"linux", "macos"} {
-		s := commands[os]
-		commands[os] = strings.TrimSuffix(s, ")") + `; "$dbx" mount ` + shQuote(share) + ` ` + posixPath + `; "$dbx" service install)`
+		commands[os] = strings.TrimSuffix(commands[os], ")") + posixMount + `; "$dbx" service install)`
 	}
-	s := strings.TrimSuffix(commands["windows"], " }")
-	commands["windows"] = s + `; if ($LASTEXITCODE -ne 0) { throw 'devbox join failed' }; & $exe mount ` + psQuote(share) + ` ` + windowsPath + `; if ($LASTEXITCODE -ne 0) { throw 'devbox mount failed' }; & $exe service install; if ($LASTEXITCODE -ne 0) { throw 'devbox service install failed' } }`
+	commands["windows"] = strings.TrimSuffix(commands["windows"], " }") + `; if ($LASTEXITCODE -ne 0) { throw 'devbox join failed' }` + windowsMount + `; & $exe service install; if ($LASTEXITCODE -ne 0) { throw 'devbox service install failed' } }`
 	return commands
 }

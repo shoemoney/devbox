@@ -132,8 +132,9 @@ func serviceCmd() *cobra.Command {
 				if e != nil {
 					return e
 				}
-				if cfg.Hub == "" || cfg.Bearer == "" || len(cfg.Mounts) == 0 {
-					return fmt.Errorf("join and mount first: devbox join <hub> <token>; devbox mount <share> <dir>; then retry devbox service install")
+				// No mounts is fine: shares assigned from the dashboard arrive later.
+				if cfg.Hub == "" || cfg.Bearer == "" {
+					return fmt.Errorf("join first: devbox join <hub> <token>; then retry devbox service install")
 				}
 			}
 			home, err := os.UserHomeDir()
