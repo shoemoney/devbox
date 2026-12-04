@@ -2,12 +2,15 @@ package syncer
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 
+	"github.com/shoemoney/devbox/internal/chunk"
 	"github.com/shoemoney/devbox/internal/hooks"
 	"github.com/shoemoney/devbox/internal/ignore"
 	"github.com/shoemoney/devbox/internal/manifest"
@@ -102,6 +105,44 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 		}
 		return paths[i] < paths[j]
 	})
+	// Only independent hub additions are parallelized. Rule files and all
+	// three-way/conflict decisions stay ordered. Every worker retains the same
+	// file+directory fsync durability as serial writes.
+	type outcome struct {
+		path  string
+		fsErr bool
+		err   error
+	}
+	jobs := make(chan manifest.Entry)
+	outcomes := make(chan outcome, len(paths))
+	var workers sync.WaitGroup
+	var failed atomic.Bool
+	for i := 0; i < downloadConcurrency; i++ {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			for e := range jobs {
+				if failed.Load() {
+					continue
+				}
+				fsErr, err := writeEntryMode(c, root, e, true)
+				if err != nil && !fsErr {
+					failed.Store(true)
+				}
+				outcomes <- outcome{e.Path, fsErr, err}
+			}
+		}()
+	}
+	finished := false
+	finish := func() {
+		if !finished {
+			close(jobs)
+			workers.Wait()
+			close(outcomes)
+			finished = true
+		}
+	}
+	defer finish()
 	for _, p := range paths {
 		if ig != nil && ig.Match(p, false) {
 			if _, ok := ti[p]; ok {
@@ -158,6 +199,16 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 		case !oursCh:
 			// Hub-only change: apply it verbatim.
 			if tOK {
+				if !oOK && !w[p] && !ignore.IsFile(p) {
+					// An existing filtered path must still take the ordinary safety path.
+					dst, serr := safeJoin(root, p)
+					if serr == nil {
+						if _, err := os.Lstat(dst); os.IsNotExist(err) {
+							jobs <- te
+							continue
+						}
+					}
+				}
 				if fsErr, err := writeEntry(c, root, te); err != nil {
 					if !fsErr {
 						return PullResult{}, err // network error: abort, retry whole sync
@@ -232,6 +283,20 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 			ig.Refresh()
 		}
 	}
+
+	finish()
+	for out := range outcomes {
+		if out.err != nil {
+			if !out.fsErr {
+				return PullResult{}, out.err
+			}
+			res.Skipped = append(res.Skipped, out.path)
+		} else {
+			res.Written = append(res.Written, out.path)
+		}
+	}
+	sort.Strings(res.Written)
+	sort.Strings(res.Skipped)
 
 	if len(res.Conflicts) > 0 {
 		if err := hk.Run(hooks.OnConflict, res.Conflicts, head); err != nil {
@@ -444,85 +509,82 @@ func unionKeys(maps ...map[string]manifest.Entry) map[string]struct{} {
 	return u
 }
 
-// writeEntry downloads e's content and writes it atomically. A network/download
-// error returns fsErr=false (the caller should abort and retry the whole sync);
-// a filesystem error — e.g. the path is currently a directory — returns
-// fsErr=true so the caller can skip just that path instead of wedging the mount.
-// downloadConcurrency bounds parallel chunk fetches when reassembling one file.
+// downloadConcurrency bounds both cross-file additions and each streaming
+// chunk window. At most 64 chunks (4 MiB) are buffered across eight files.
 const downloadConcurrency = 8
 
-// fetchChunks downloads a file's chunks (up to downloadConcurrency in flight) and
-// concatenates them IN ORDER. Memory is bounded to this one file's content — the
-// same as the old sequential append. ponytail: parallelism is within-file; a
-// many-tiny-files clone is still one file at a time — a cross-file prefetch
-// window is the upgrade path if that ever dominates.
-func fetchChunks(c *transport.Client, hashes []string) ([]byte, error) {
-	if len(hashes) == 0 {
-		return nil, nil
-	}
-	if len(hashes) == 1 {
-		return c.GetChunk(hashes[0])
-	}
-	parts := make([][]byte, len(hashes))
-	sem := make(chan struct{}, downloadConcurrency)
-	var wg sync.WaitGroup
-	var mu sync.Mutex
-	var firstErr error
-	for i, h := range hashes {
-		mu.Lock()
-		stop := firstErr != nil
-		mu.Unlock()
-		if stop {
-			break
-		}
-		sem <- struct{}{}
-		wg.Add(1)
-		go func(i int, h string) {
-			defer wg.Done()
-			defer func() { <-sem }()
-			b, err := c.GetChunk(h)
-			if err != nil {
-				mu.Lock()
-				if firstErr == nil {
-					firstErr = err
-				}
-				mu.Unlock()
-				return
-			}
-			parts[i] = b
-		}(i, h)
-	}
-	wg.Wait()
-	if firstErr != nil {
-		return nil, firstErr
-	}
-	var buf []byte
-	for _, p := range parts {
-		buf = append(buf, p...)
-	}
-	return buf, nil
+// Share network slots across files and mounts, matching the LAN peer transport
+// limit so concurrent clones do not fall back to the hub merely due to fanout.
+var downloadSlots = make(chan struct{}, downloadConcurrency)
+
+// writeEntry streams verified chunks into a private temporary file. Only a
+// fully fetched, fsynced file is renamed over the destination. Memory is bounded
+// by a small chunk window per worker even for files much larger than RAM.
+// Network errors return fsErr=false; local filesystem errors return fsErr=true.
+func writeEntry(c *transport.Client, root string, e manifest.Entry) (fsErr bool, err error) {
+	return writeEntryMode(c, root, e, false)
 }
 
-func writeEntry(c *transport.Client, root string, e manifest.Entry) (fsErr bool, err error) {
-	buf, gerr := fetchChunks(c, e.Chunks)
-	if gerr != nil {
-		return false, gerr // network
+func writeEntryMode(c *transport.Client, root string, e manifest.Entry, exclusive bool) (fsErr bool, err error) {
+	dst, err := safeJoin(root, e.Path)
+	if err != nil {
+		return true, err
 	}
-	dst, serr := safeJoin(root, e.Path)
-	if serr != nil {
-		return true, serr // unsafe manifest path: skip it, don't apply outside root
-	}
-	if merr := os.MkdirAll(filepath.Dir(dst), 0o755); merr != nil {
-		return true, merr
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return true, err
 	}
 	mode := os.FileMode(e.Mode)
 	if mode == 0 {
 		mode = 0o644
 	}
-	if werr := atomicWrite(dst, buf, mode); werr != nil {
-		return true, werr
-	}
-	return false, nil
+	network := false
+	err = atomicWriteStreamMode(dst, mode, exclusive, func(w io.Writer) error {
+		var size int64
+		for start := 0; start < len(e.Chunks); start += downloadConcurrency {
+			end := start + downloadConcurrency
+			if end > len(e.Chunks) {
+				end = len(e.Chunks)
+			}
+			parts := make([][]byte, end-start)
+			errs := make([]error, len(parts))
+			var wg sync.WaitGroup
+			for i, h := range e.Chunks[start:end] {
+				downloadSlots <- struct{}{}
+				wg.Add(1)
+				go func(i int, h string) {
+					defer wg.Done()
+					defer func() { <-downloadSlots }()
+					b, err := c.GetChunk(h)
+					if err == nil && (len(b) > chunk.MaxSize || chunk.Hash(b) != h) {
+						err = fmt.Errorf("invalid chunk %s", h)
+					}
+					parts[i], errs[i] = b, err
+				}(i, h)
+			}
+			wg.Wait()
+			for i, b := range parts {
+				if errs[i] != nil {
+					network = true
+					return errs[i]
+				}
+				size += int64(len(b))
+				if size > e.Size {
+					network = true
+					return fmt.Errorf("file size exceeds manifest: %s", e.Path)
+				}
+				if _, err := w.Write(b); err != nil {
+					return err
+				}
+			}
+		}
+
+		if size != e.Size {
+			network = true
+			return fmt.Errorf("file size differs from manifest: %s", e.Path)
+		}
+		return nil
+	})
+	return !network, err
 }
 
 func deleteFile(root, relPath string) error {
@@ -660,13 +722,25 @@ func captureUncommitted(c *transport.Client, root, share, subpath, snapshot, onl
 // atomicWrite writes data to path via a temp file + rename (atomic on POSIX and
 // Windows; never leaves a half-written file in place).
 func atomicWrite(path string, data []byte, perm os.FileMode) error {
+	return atomicWriteStream(path, perm, func(w io.Writer) error { _, err := w.Write(data); return err })
+}
+
+func atomicWriteStream(path string, perm os.FileMode, write func(io.Writer) error) error {
+	return atomicWriteStreamMode(path, perm, false, write)
+}
+
+func atomicWriteStreamMode(path string, perm os.FileMode, exclusive bool, write func(io.Writer) error) error {
 	f, err := os.CreateTemp(filepath.Dir(path), ".devbox-tmp-*")
 	if err != nil {
 		return err
 	}
 	tmp := f.Name()
 	defer os.Remove(tmp)
-	if _, err := f.Write(data); err != nil {
+	if err := write(f); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Chmod(perm); err != nil {
 		f.Close()
 		return err
 	}
@@ -679,10 +753,13 @@ func atomicWrite(path string, data []byte, perm os.FileMode) error {
 	if err := f.Close(); err != nil {
 		return err
 	}
-	if err := os.Chmod(tmp, perm); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
+	if exclusive {
+		// Publish additions without replacing a file created locally during download.
+		// A hard link is atomic and fails if the destination appeared meanwhile.
+		if err := os.Link(tmp, path); err != nil {
+			return err
+		}
+	} else if err := os.Rename(tmp, path); err != nil {
 		return err
 	}
 	// fsync the parent dir so the rename entry itself survives a crash.

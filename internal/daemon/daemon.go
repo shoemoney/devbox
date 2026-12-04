@@ -17,6 +17,7 @@ import (
 	"github.com/shoemoney/devbox/internal/hooks"
 	"github.com/shoemoney/devbox/internal/identity"
 	"github.com/shoemoney/devbox/internal/ignore"
+	"github.com/shoemoney/devbox/internal/manifest"
 	"github.com/shoemoney/devbox/internal/peer"
 	"github.com/shoemoney/devbox/internal/secret"
 	"github.com/shoemoney/devbox/internal/syncer"
@@ -171,6 +172,7 @@ func (d *Daemon) setBase(m config.Mount, base string) {
 }
 
 func (d *Daemon) runMount(ctx context.Context, m config.Mount) {
+	defer manifest.Forget(m.Local)
 	if m.Pinned {
 		// Deployed to a fixed snapshot; never live-advance it. Held until re-mount.
 		d.logf("📌 %s pinned to %s — not live-syncing", m.Share, d.getBase(m))

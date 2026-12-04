@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/shoemoney/devbox/internal/chunk"
 	"github.com/shoemoney/devbox/internal/ignore"
@@ -34,11 +36,72 @@ type Manifest struct {
 // matches, chunks each remaining regular file, and returns the manifest plus the
 // sorted list of secret paths that were blocked from sync. ig and guard may be nil.
 func Build(root string, ig *ignore.Matcher, guard *secret.Guard) (Manifest, []string, error) {
+	m, blocked, _, err := BuildWithSources(root, ig, guard)
+	return m, blocked, err
+}
+
+// Source identifies a chunk without retaining its bytes. Offsets come from the
+// same read that built the manifest, so upload can verify each bounded read.
+type Source struct {
+	Path         string
+	Offset, Size int64
+}
+type cachedFile struct {
+	info    os.FileInfo
+	chunks  []chunk.Chunk
+	scanned time.Time
+}
+type treeCache struct {
+	mu    sync.Mutex
+	files map[string]cachedFile
+}
+
+var caches = struct {
+	sync.Mutex
+	roots map[string]*treeCache
+}{roots: map[string]*treeCache{}}
+
+// Forget releases a mount's hash metadata when its daemon worker stops.
+func Forget(root string) {
+	root, err := filepath.Abs(root)
+	if err != nil {
+		return
+	}
+	caches.Lock()
+	delete(caches.roots, root)
+	caches.Unlock()
+}
+
+// BuildWithSources reuses hashes only for stable stat identities. Caches contain
+// metadata, never file bytes; the root count is capped at sixteen.
+func BuildWithSources(root string, ig *ignore.Matcher, guard *secret.Guard) (Manifest, []string, map[string]Source, error) {
+	root, err := filepath.Abs(root)
+	if err != nil {
+		return Manifest{}, nil, nil, err
+	}
+	caches.Lock()
+	cache := caches.roots[root]
+	if cache == nil {
+		if len(caches.roots) >= 16 {
+			for k := range caches.roots {
+				delete(caches.roots, k)
+				break
+			}
+		}
+		cache = &treeCache{files: map[string]cachedFile{}}
+		caches.roots[root] = cache
+	}
+	caches.Unlock()
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	started := time.Now()
+	next := make(map[string]cachedFile, len(cache.files))
+	sources := map[string]Source{}
 	ig.Refresh()
 	var entries []Entry
 	var blocked []string
 
-	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -81,14 +144,33 @@ func Build(root string, ig *ignore.Matcher, guard *secret.Guard) (Manifest, []st
 		if err != nil {
 			return err
 		}
-		f, err := os.Open(p)
-		if err != nil {
-			return err
+		old, hit := cache.files[rel]
+		cs := old.chunks
+		// Like git's racy-index check, timestamps in the scan's clock tick are
+		// not trusted. ctime/inode additionally detect restored mtimes and replacement.
+		if !hit || !stableIdentity(old.info, info, old.scanned) {
+			f, err := os.Open(p)
+			if err != nil {
+				return err
+			}
+			cs, err = chunk.SplitReader(f)
+			after, serr := f.Stat()
+			f.Close()
+			if err != nil {
+				return fmt.Errorf("chunk %s: %w", rel, err)
+			}
+			if serr != nil {
+				return serr
+			}
+			if !sameIdentity(info, after) {
+				return fmt.Errorf("file changed while hashing: %s", rel)
+			}
 		}
-		cs, err := chunk.SplitReader(f) // streams in bounded memory — no whole-file read
-		f.Close()                       // explicit (not defer): WalkDir calls this closure per file
-		if err != nil {
-			return fmt.Errorf("chunk %s: %w", rel, err)
+		next[rel] = cachedFile{info: info, chunks: cs, scanned: started}
+		for _, c := range cs {
+			if _, exists := sources[c.Hash]; !exists {
+				sources[c.Hash] = Source{Path: p, Offset: c.Offset, Size: c.Size}
+			}
 		}
 		var hashes []string
 		for _, c := range cs {
@@ -106,11 +188,12 @@ func Build(root string, ig *ignore.Matcher, guard *secret.Guard) (Manifest, []st
 		err = ig.Err()
 	}
 	if err != nil {
-		return Manifest{}, nil, err
+		return Manifest{}, nil, nil, err
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Path < entries[j].Path })
 	sort.Strings(blocked)
-	return Manifest{Entries: entries}, blocked, nil
+	cache.files = next
+	return Manifest{Entries: entries}, blocked, sources, nil
 }
 
 // BuildFile re-stats and re-hashes a single file at root/relPath, the way Build
