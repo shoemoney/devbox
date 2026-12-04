@@ -143,7 +143,7 @@ html.present .hbtn.pr span{display:inline}
 .rate.down .rn b{color:#ffe3f8;text-shadow:0 0 24px rgba(255,79,216,.8)}
 .rate .rn i{font-style:normal;font-size:clamp(.95rem,3.4vw,1.35rem);font-weight:700;color:var(--ink2)}
 .rate .rs{font-size:.9375rem;color:var(--ink2);font-variant-numeric:tabular-nums}
-.hero-foot{position:absolute;left:0;right:0;bottom:0;display:flex;align-items:center;gap:10px;padding:6px 12px;height:62px;min-height:62px;overflow:hidden;background:linear-gradient(0deg,rgba(3,5,11,.94),rgba(3,5,11,.55) 70%,rgba(3,5,11,0));isolation:isolate}
+.hero-foot{position:absolute;left:0;right:0;bottom:0;display:flex;align-items:center;gap:10px;padding:6px 12px 10px;height:68px;min-height:68px;overflow:hidden;background:linear-gradient(0deg,rgba(3,5,11,.94),rgba(3,5,11,.55) 70%,rgba(3,5,11,0));isolation:isolate}
 .hero-foot canvas.rchart{position:absolute;inset:0;width:100%;height:100%;opacity:.38;pointer-events:none;z-index:-1}
 .lg{display:none;gap:12px;font-size:.875rem;font-weight:600;color:var(--ink2);flex-wrap:nowrap;flex:none}
 .lg span{display:inline-flex;align-items:center;gap:6px}
@@ -405,6 +405,10 @@ html.present .hbtn.pr span{display:inline}
 .shc .chead h3 a:hover{text-decoration:underline}
 .shc .chead h3{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;line-height:1.2}
 .shc .chead .pill{flex:none}
+.now.idle{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:5px}
+.now.idle .idle-t{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.9375rem}
+.now.idle .idle-act{white-space:nowrap;flex:none;min-height:32px;padding:4px 12px;font-size:.9375rem}
+@media(min-width:700px){.now.idle{flex-direction:row;align-items:center;gap:14px}.now.idle .idle-t{flex:0 1 auto}}
 .admtag{margin-left:8px;font:700 .7rem var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--share);border:1px solid rgba(169,139,255,.45);border-radius:6px;padding:1px 6px;vertical-align:.1em}
 .frow.adm{background:rgba(169,139,255,.06)}
 .mini{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
@@ -742,7 +746,7 @@ function durShort(sec){
 function ago(ms){ if(!ms) return "never"; const s=(Date.now()-ms)/1000; return s<2?"just now":durShort(s)+" ago"; }
 function clock(ms){ const d=new Date(ms); return d.toLocaleTimeString([], {hour:"2-digit",minute:"2-digit",second:"2-digit"}); }
 function dayTime(ms){ const d=new Date(ms); const now=new Date(); const t=d.toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"}); return d.toDateString()===now.toDateString()?t:d.toLocaleDateString([], {month:"short",day:"numeric"})+" "+t; }
-function plural(n,w,p){ return n+" "+(n===1?w:(p||w+"s")); }
+function plural(n,w,p){ return n+" "+(n===1?w:(p||(/(x|s|ch|sh)$/.test(w)?w+"es":w+"s"))); }
 function shortId(id){ id=str(id); return id.length>10?id.slice(0,8):id; }
 
 /* ---- state ------------------------------------------------------------ */
@@ -1208,7 +1212,7 @@ const scene=(function(){
     sc.cx=w/2;
     const m=Math.max(60,Math.min(w*0.5,uh*0.5)-18); sc.R=m; sc.sizeK=clamp(m/150,0.8,1.6);
     // Safe frame: every node and its label stays inside it. Top is the rate overlay, bottom is the caption band.
-    const yT=top+10, yB=hh-bot-24; const ry=Math.max(52,(yB-yT)/2-4); sc.cy=(yT+yB)/2; if(sc.cy-ry<6) sc.cy=ry+6;
+    const yT=top+10, yB=hh-bot-38; const ry=Math.max(52,(yB-yT)/2-4); sc.cy=(yT+yB)/2; if(sc.cy-ry<6) sc.cy=ry+6;
     const rx=Math.max(70,Math.min(w/2-46,m*1.5));
     const devs=sc.nodes.filter(n=>n.kind==="dev"), shs=sc.nodes.filter(n=>n.kind==="share");
     const per=10, tiers=Math.max(1,Math.min(3,Math.ceil(devs.length/per)));
@@ -1607,12 +1611,12 @@ const hero=(function(){
       if(many&&!isHot&&!(n.kind==="share")&&(n.upN+n.dnN)<0.2) continue;
       if(shown>=cap&&!isHot) continue;
       const fs=(isHot?14.5:13)*k; lctx.font=(isHot?800:700)+" "+fs+"px "+ff;
-      const text=trunc(n.name,isHot?24:16); const tw=lctx.measureText(text).width, th=fs+4;
+      let text=trunc(n.name,isHot?24:16); let tw=lctx.measureText(text).width; const th=fs+4; while(tw>W-12&&text.length>3){ text=text.slice(0,-2)+"…"; tw=lctx.measureText(text).width; }
       const g=n.size*2.2+3;
       const cands=[[n.x-tw/2,n.y+g],[n.x-tw/2,n.y-g-th],[n.x+g,n.y-th/2],[n.x-g-tw,n.y-th/2],[n.x-tw/2,n.y+g+th],[n.x-tw/2,n.y-g-th*2]];
       let pos=null;
       for(const c of cands){ const r={x:clamp(c[0],4,W-tw-4),y:c[1],w:tw,h:th}; if(placed.every(p=>!hit(r,p)||p.node===n)){ pos=r; break; } }
-      if(!pos){ if(!isHot) continue; pos={x:clamp(cands[0][0],4,W-tw-4),y:cands[0][1],w:tw,h:th}; }
+      if(!pos){ if(!isHot) continue; pos={x:clamp(cands[0][0],4,W-tw-4),y:clamp(cands[0][1],topBand,Math.max(topBand,botBand-th)),w:tw,h:th}; }
       placed.push(pos); shown++;
       const col=n.kind==="share"?"#d4c8ff":(n.connected?(isHot?"#ffffff":boxCSS(n.id)):"#8391b3");
       lctx.lineWidth=4; lctx.strokeStyle="rgba(3,5,11,.94)"; lctx.strokeText(text,pos.x,pos.y+th/2); lctx.fillStyle=col; lctx.fillText(text,pos.x,pos.y+th/2);
@@ -1812,7 +1816,7 @@ function updateCrow(el,c,showAddr){
   const r=el._r; el.className="crow"+(c.connected?" on":"")+(c.revoked?" rv":"");
   clear(r.nm); r.nm.append(...nameNodes(c.id,c.name)); r.nm.title=nameOf(c.id); el.style.setProperty("--bx",boxCSS(c.id));
   if(c.connected&&c.stream_count>1){ r.nm.append(h("em",{text:c.stream_count+" streams"})); }
-  r.sub.textContent=c.connected?(c.connected_since?"connected "+durShort((Date.now()-c.connected_since)/1000):"connected"):"offline";
+  r.sub.textContent=c.connected?(c.connected_since?relText("s",c.connected_since,"connected "):"connected"):"offline"; if(c.connected&&c.connected_since) r.sub.dataset.rel="s|"+c.connected_since+"|connected |"; else delete r.sub.dataset.rel;
   const [u,d]=rateCell(c);
   if(!u&&!d){ if(r.ru._k!=="idle"){ r.ru._k="idle"; r.rd._k="idle"; r.ru.className="z"; r.rd.className="z"; r.ru.textContent=c.connected?"idle":"offline"; r.rd.textContent=""; } }
   else { if(r.ru._k==="idle"){ r.ru._k=r.rd._k=null; } setRateSpan(r.ru,"up",u,"u"); setRateSpan(r.rd,"down",d,"d"); }
@@ -1907,9 +1911,12 @@ function setNow(a){
   el.append(h("span",{class:"route"},boxSpan(a.device),h("span",{class:"hubw",text:a.type==="connect"?"connected":a.type==="disconnect"?"disconnected":str(a.type)})));
 }
 function idleText(){ const n=connectedClients().length; if(!n) return "Waiting for a box to connect.";
-  const syncing=S.sh.supported===true?S.sh.list.filter(x=>(x.boxes||[]).some(b=>b.state==="syncing")).length:0; const total=S.sh.supported===true?S.sh.list.length:Math.max(S.shares.length,num(S.totals.shares));
-  return plural(n,"box")+" connected"+(total?" · "+(S.sh.supported===true?plural(syncing,"share")+" syncing":plural(total,"share")):"")+". Waiting for the next file."; }
-function setNowIdle(){ const el=$("#nowLine"); if(!el) return; if(el.classList.contains("idle")){ const sp=el.firstChild; const t=idleText(); if(sp&&sp.textContent!==t) sp.textContent=t; return; } clear(el); el.className="now idle"; el.append(h("span",{text:idleText()})); }
+  const syncing=S.sh.supported===true?S.sh.list.filter(x=>(x.boxes||[]).some(b=>b.state==="syncing"||b.state==="manual")).length:0; const total=S.sh.supported===true?S.sh.list.length:Math.max(S.shares.length,num(S.totals.shares));
+  return plural(n,"box")+" connected"+(total?" · "+(S.sh.supported===true?plural(syncing,"share")+" syncing":plural(total,"share")):""); }
+function idleAction(){ if(!connectedClients().length&&!activeClients().length) return ["Add a box",()=>go("#/setup/add")]; const n=S.sh.supported===true?S.sh.list.length:Math.max(S.shares.length,num(S.totals.shares)); if(!n&&S.sh.supported!==false) return ["Make a share",()=>go("#/shares/new")]; return ["Open Shares",()=>go("#/shares")]; }
+function setNowIdle(){ const el=$("#nowLine"); if(!el) return; const [lab,fn]=idleAction();
+  if(el.classList.contains("idle")){ const sp=el.firstChild, bt=el.lastChild; const t=idleText(); if(sp&&sp.textContent!==t) sp.textContent=t; if(bt&&bt.tagName==="BUTTON"){ if(bt._lab!==lab){ bt._lab=lab; bt.lastChild.textContent=lab; } bt._fn=fn; } return; }
+  clear(el); el.className="now idle"; const bt=h("button",{type:"button",class:"btn sm idle-act","data-tour":"idle-act"},icon("chev"),lab); bt._lab=lab; bt._fn=fn; bt.addEventListener("click",()=>bt._fn()); el.append(h("span",{class:"idle-t",text:idleText()}),bt); }
 
 function buildFrow(it){
   const el=h("button",{type:"button",class:"frow"}); el._r={};
@@ -1936,7 +1943,7 @@ function updateFrow(el,it){
   el.setAttribute("aria-label",(it.text||"")+" "+nameOf(it.device,it.name));
 }
 renderers.feed=function(){
-  const list=$("#fList"); const lim=document.documentElement.classList.contains("present")?6:(mqNarrow.matches?6:9); const items=S.feed.slice(0,lim);
+  const list=$("#fList"); const lim=document.documentElement.classList.contains("present")?6:(mqNarrow.matches?6:9); const adm=S.feed.filter(x=>x.admin).slice(0,2), items=S.feed.filter(x=>!x.admin).slice(0,lim-adm.length).concat(adm);
   if(!items.length){
     for(const ch of Array.from(list.children)) ch.remove();
     list.append(optionsBlock("No files have moved yet","Files appear here the instant a box syncs one, with its real path and size.",[
@@ -1976,6 +1983,7 @@ window.addEventListener("resize",applyPresent);
 /* ---- relative timestamps: one cheap timer, only while visible ------------ */
 setInterval(()=>{ if(document.hidden) return;
   for(const el of document.querySelectorAll("[data-ago]")){ const t=num(el.dataset.ago); let s=ago(t); if(el.dataset.bare) s=s.replace(" ago",""); if(el.textContent!==s) el.textContent=s; }
+  for(const el of document.querySelectorAll("[data-rel]")){ const q=el.dataset.rel.split("|"); const t=relText(q[0],num(q[1]),q[2],q.slice(3).join("|")); if(el.textContent!==t) el.textContent=t; }
   if(S.nowAt&&Date.now()-S.nowAt>30000) setNowIdle();
   mark("stats");
 },5000);
@@ -1986,7 +1994,9 @@ function buildCard(c){
   const el=h("article",{class:"card","data-tour":"boxcard"}); el._r={};
   return el;
 }
-function kvRow(label,val,cls){ return h("div",null,h("dt",{text:label}),h("dd",{class:cls||"",text:val})); }
+function relText(kind,ts,pre,post){ const sec=(Date.now()-ts)/1000; return (pre||"")+(kind==="s"?durShort(sec):kind==="d"?dur(sec):ago(ts))+(post||""); }
+function relAttr(kind,ts,pre,post){ return {"data-rel":kind+"|"+ts+"|"+(pre||"")+"|"+(post||"")}; }
+function kvRow(label,val,cls,extra){ return h("div",null,h("dt",{text:label}),h("dd",Object.assign({class:cls||"",text:val},extra||{}))); }
 function updateCard(el,c){
   const sig=[nameOf(c.id),c.connected,c.revoked,c.remote_address,c.connected_since,c.last_seen,c.bytes_up,c.bytes_down,JSON.stringify(assignmentsOn(c.id)),c.principal,c.up_bps,c.down_bps,S.admin,c.peer_bytes_in,c.peer_bytes_out].join("|");
   if(el._sig===sig) return; el._sig=sig;
@@ -1996,8 +2006,8 @@ function updateCard(el,c){
   const kv=h("dl",{class:"kv"});
   kv.append(kvRow("Box ID",c.id,"mono"));
   kv.append(kvRow("Address",c.connected?(c.remote_address||"unknown"):"not connected","mono"));
-  kv.append(kvRow("Connected since",c.connected&&c.connected_since?dur((Date.now()-c.connected_since)/1000)+" ago · "+dayTime(c.connected_since):"not connected"));
-  kv.append(kvRow("Last seen",c.connected?"now":(c.last_seen?ago(c.last_seen):(c.last_transfer?ago(c.last_transfer.ts):"never"))));
+  kv.append(kvRow("Connected since",c.connected&&c.connected_since?relText("d",c.connected_since,""," ago · "+dayTime(c.connected_since)):"not connected","",c.connected&&c.connected_since?relAttr("d",c.connected_since,""," ago · "+dayTime(c.connected_since)):null));
+  { const ls=c.last_seen||(c.last_transfer&&c.last_transfer.ts)||0; kv.append(kvRow("Last seen",c.connected?"now":(ls?ago(ls):"never"),"",!c.connected&&ls?relAttr("a",ls,"",""):null)); }
   if(c.principal) kv.append(kvRow("Signed in as",c.principal));
   const asg=assignmentsOn(c.id);
   kv.append(kvRow("Sent to hub",fmtB(c.bytes_up)+(c.connected&&c.up_bps>0?" · "+fmtRateS(c.up_bps):""),"mono"));
@@ -2323,8 +2333,8 @@ function refreshDrawerTop(){
   const stSig=[c.connected,c.revoked,c.remote_address,c.connected_since,S.base].join("|");
   if(E._st!==stSig){ E._st=stSig; clear(E.status);
     E.status.append(h("span",{class:"pill "+(c.revoked?"bad":c.connected?"ok":""),text:c.revoked?"Revoked":c.connected?"Connected":"Offline"}));
-    if(c.connected&&c.connected_since) E.status.append(h("span",{style:"color:var(--ink2)",text:"for "+dur((Date.now()-c.connected_since)/1000)}));
-    if(!c.connected&&!c.revoked&&(c.last_seen||(c.last_transfer&&c.last_transfer.ts))) E.status.append(h("span",{style:"color:var(--ink2)",text:"last seen "+ago(c.last_seen||c.last_transfer.ts)}));
+    if(c.connected&&c.connected_since) E.status.append(h("span",Object.assign({style:"color:var(--ink2)",text:relText("d",c.connected_since,"for ")},relAttr("d",c.connected_since,"for ",""))));
+    if(!c.connected&&!c.revoked&&(c.last_seen||(c.last_transfer&&c.last_transfer.ts))) E.status.append(h("span",Object.assign({style:"color:var(--ink2)",text:"last seen "+ago(c.last_seen||c.last_transfer.ts)},relAttr("a",c.last_seen||c.last_transfer.ts,"last seen ",""))));
     if(c.connected&&c.remote_address&&S.base==="setup") E.status.append(h("span",{class:"mono",style:"color:var(--ink2)",text:c.remote_address}));
   }
   const rs=[["Up now",c.connected?c.up_bps:0,"up","rate"],["Down now",c.connected?c.down_bps:0,"down","rate"],["Sent total",c.bytes_up,"up","bytes"],["Received total",c.bytes_down,"down","bytes"]];
@@ -2781,7 +2791,7 @@ function deleteShare(name){
   inp.addEventListener("keydown",e=>{ if(e.key==="Enter"){ e.preventDefault(); if(inp.value===name) go2(); } });
   function step1(){ clear(body); m.setTitle("Delete share "+name+"?"); clear(msg);
     body.append(h("div",{class:"note bad"},h("b",{text:"What happens"}),h("br"),bx.length?plural(bx.length,"box")+" will stop syncing "+name+":":"No box has "+name+" right now.",list,h("br"),"Every file stays on every box. The hub's copy of "+name+" and its history are removed. This cannot be undone."),
-      h("div",{class:"fld"},h("label",{for:"delConfirm",text:"Type "+name+" to confirm"}),inp),msg,optsHost); drawOpts(); setTimeout(()=>inp.focus(),40); }
+      h("div",{class:"fld"},h("label",{for:"delConfirm",text:"Type "+name+" to confirm"}),inp),msg,optsHost); drawOpts(); setTimeout(()=>{ const k=optsHost.querySelector("button"); (k||inp).focus({preventScroll:true}); },40); }
   async function go2(){
     clear(body); body.append(h("div",{class:"note",role:"status"},"Deleting "+name+"…"));
     const r=await mutate("DELETE","/api/shares/"+encodeURIComponent(name),{confirm:name});
