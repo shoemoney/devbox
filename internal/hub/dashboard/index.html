@@ -2518,9 +2518,9 @@ function wizCelebrate(b){
   b.append(h("div",{class:"celebrate"},
     h("div",{class:"radar","aria-hidden":"true",style:j.syncing?"filter:hue-rotate(60deg)":""},h("i"),h("i"),h("i"),h("b",{style:j.syncing?"background:var(--ok);box-shadow:0 0 28px var(--ok)":""})),
     h("div",{class:"big",role:"status",text:j.syncing?nm+" is syncing":nm+" joined"}),
-    h("p",{style:"color:var(--ink2)",text:j.syncing?"Files are moving between it and the hub. You can watch them on the live map.":hasShares?"It joined the hub and has a share. This screen turns green the moment its first file moves.":"It joined the hub and runs in the background now. It has no share yet, so nothing syncs until you give it one. This screen turns green when its first file moves."})),
+    h("p",{style:"color:var(--ink2)",text:j.syncing?"Files are moving between it and the hub. You can watch them on the live map.":hasShares?"It joined the hub and has a share. This screen turns green the moment its first file moves.":"It joined the hub and the background service is installed. It has no share yet, so nothing syncs until you give it one here. This screen turns green when its first file moves."})),
     optionsList([
-      {label:hasShares?"See its shares":"Give it a share",hint:"Pick from your shares, or make a new one. No commands needed.",icon:"share",rec:!j.syncing,tour:"w-share-next",run:addShare},
+      {label:"Give it a share",hint:hasShares?"It has one already. Add more, change read-write or read-only, or take one away.":"Pick from your shares, or make a new one. Paste once, then manage everything here.",,icon:"share",rec:!j.syncing,tour:"w-share-next",run:addShare},
       {label:"Watch it on the live map",hint:"Jumps to the dashboard, where it just arrived.",icon:"live",rec:!!j.syncing,run:()=>{ wiz.w.close(true); wizardOpen=null; wiz.w=null; S.pushed=0; go("#/",true); }},
       {label:"Add another box",icon:"plus",run:()=>{ wiz.joined=null; wiz.res=null; wiz.step=0; wiz._exp=false; wizRender(); }},
       {label:"Done",hint:"Stay on the Boxes page.",icon:"check",run:()=>wiz.w.close()}]));
@@ -2557,6 +2557,7 @@ function normManaged(r){
     boxes:(Array.isArray(r.boxes)?r.boxes:[]).filter(b=>b&&b.device_id).map(b=>({device_id:str(b.device_id),device_name:str(b.device_name),path:str(b.path),mode:b.mode==="ro"?"ro":"rw",state:SH_STATES.includes(b.state)?b.state:"pending",error:str(b.error)}))};
 }
 function findShare(n){ return S.sh.list.find(s=>s.name===n); }
+function shareExists(n){ const l=str(n).toLowerCase(); return S.sh.list.some(s=>s.name.toLowerCase()===l); }
 function shareNodes(){ const m=new Map(); for(const s of S.shares) m.set(s.name,{name:s.name}); for(const s of S.sh.list) m.set(s.name,{name:s.name}); return Array.from(m.values()); }
 function liveBoxes(s){ return s.boxes.filter(b=>b.state!=="removed"); }
 async function loadShares(force){
@@ -2691,7 +2692,7 @@ function pickField(o){
   const lst=h("div",{class:"sug flow",id:id+"l",role:"listbox",hidden:true,"aria-label":o.label+" choices"});
   const badge=h("span",{class:"tag rb","aria-hidden":"true",text:"Recommended"});
   const wrap=h("div",{class:"fld tpick","data-tour":o.tour},h("label",{for:id,text:o.label}),h("div",{class:"pfw"},inp,badge),lst);
-  const paintBadge=()=>{ const it=items().find(x=>x.value===cur); badge.hidden=!(it&&it.rec&&!o.free); }; paintBadge();
+  const paintBadge=()=>{ const it=items().find(x=>x.value===cur); badge.hidden=!(it&&it.rec&&!o.free&&!open); }; paintBadge();
   function draw(){
     clear(lst); const ql=q.trim().toLowerCase(); const all=items();
     shown=ql?all.filter(x=>x.label.toLowerCase().includes(ql)||str(x.sub).toLowerCase().includes(ql)):all;
@@ -2700,7 +2701,7 @@ function pickField(o){
       h("span",{style:"flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"+(o.free?";font-family:var(--mono)":"")},...hl(it.label,q.trim())),it.sub?h("small",{text:it.sub}):null,it.rec?h("span",{class:"tag",text:"Recommended"}):null);
       el.addEventListener("pointerdown",e=>{ e.preventDefault(); choose(i); }); lst.append(el); });
     if(open&&!shown.length) lst.append(h("div",{style:"padding:12px;color:var(--ink2)",text:o.free?"No suggestion. What you type is used as it is.":"Nothing matches. Clear the text to see every choice."}));
-    lst.hidden=!open; inp.setAttribute("aria-expanded",open?"true":"false");
+    lst.hidden=!open; paintBadge(); inp.setAttribute("aria-expanded",open?"true":"false");
     if(open&&shown.length) inp.setAttribute("aria-activedescendant",id+"o"+si); else inp.removeAttribute("aria-activedescendant");
     const sel=$("[aria-selected=true]",lst); if(open&&sel&&sel.scrollIntoView) sel.scrollIntoView({block:"nearest"});
   }
@@ -2805,7 +2806,7 @@ function sanitizeName(s){ return s.replace(/\/+$/,"").split("/").pop().replace(/
 function nsProblem(){
   if(ns.kind==="folder"){ if(!ns.device||!S.clients.has(ns.device)) return "Pick the box that has the folder."; if(!ns.path.trim()) return "Type the folder path on that box, for example ~/projects/myapp."; }
   if(!NAME_OK.test(ns.name)) return "Give it a name: letters, numbers, dots, dashes or underscores, starting with a letter or number.";
-  if(findShare(ns.name)) return "A share named "+ns.name+" already exists.";
+  if(shareExists(ns.name)) return "A share named "+ns.name+" already exists.";
   return "";
 }
 function nsRender(){
@@ -2839,7 +2840,7 @@ function nsRender(){
     form.append(h("div",{class:"fld"},h("label",{for:"nsName",text:"Share name"}),nameIn));
     function refresh(){
       const p=nsProblem(); prob.hidden=!p; clear(prob);
-      if(p){ prob.append(p); if(findShare(ns.name)){ let n=2; while(findShare(ns.name+"-"+n)) n++; const alt=ns.name+"-"+n; prob.append(h("div",{style:"margin-top:8px"},h("button",{class:"btn sm",type:"button",on:{click:()=>{ ns.name=alt; nameIn.value=alt; ns.touched=true; refresh(); }}},"Use "+alt+" (recommended)"))); } }
+      if(p){ prob.append(p); if(shareExists(ns.name)){ let n=2; while(shareExists(ns.name+"-"+n)) n++; const alt=ns.name+"-"+n; prob.append(h("div",{style:"margin-top:8px"},h("button",{class:"btn sm",type:"button",on:{click:()=>{ ns.name=alt; nameIn.value=alt; ns.touched=true; refresh(); }}},"Use "+alt+" (recommended)"))); } }
       clear(sumL); const bn=ns.device?nameOf(ns.device):"the box";
       sumL.append(...(ns.kind==="folder"?["Creates ",h("b",{text:ns.name||"…"})," from ",h("b",{class:"mono",text:ns.path.trim()||"a folder"})," on ",h("b",{text:bn}),". ",bn," uploads it first; the row says Pending until it does."]:["Creates an empty share named ",h("b",{text:ns.name||"…"}),". You choose the boxes next."]));
       clear(foot); foot.append(optionsList([{label:"Create "+(ns.name||"the share"),hint:p?"Fix the note above first.":"Sends it to the hub now.",icon:"plus",rec:true,tour:"ns-create",run:()=>{ const q=nsProblem(); if(q){ toast(q,"bad"); (q.startsWith("Pick")||q.startsWith("Type")?(pathPick&&pathPick.input):nameIn).focus(); } else nsCreate(); }},
@@ -3097,7 +3098,7 @@ function humanErr(status,j){
   const m=j&&j.error?String(j.error):"";
   const techy=/content-type|application\/json|header|origin|http\b|json|payload|decode|unknown field/i.test(m);
   if(status===429) return m&&!techy?m:"The hub asked us to slow down. Wait a minute, then try again.";
-  if((status===401||status===403||status===404||status===409||status===503)&&m&&!techy) return m;
+  if((status===400||status===401||status===403||status===404||status===409||status===422||status===503)&&m&&!techy) return m;
   return "The hub could not complete that just now, and nothing was changed.";
 }
 async function apiFetch(path,opts){
