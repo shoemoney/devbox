@@ -14,11 +14,15 @@
   Pages (hash routes, so links and the back button work):
     #/        live dashboard. Read-only, shows no secrets, safe on an open tailnet.
     #/setup   boxes: every enrolled client with its configuration, delete, and "+".
+    #/shares  every share, which boxes have it (rw/ro, live state), New share, Give to boxes.
+    #/s/<name> one share's sheet.  #/shares/new the New share wizard.
     #/log     persistent, searchable, filterable, paginated activity log.
     #/c/<id>  one box's detail sheet, over whichever page you came from.
   Hero renderer tiers: WebGPU, then WebGL2, then Canvas 2D. Force one with
   ?renderer=webgpu|webgl2|canvas. Demo data: ?demo=1[&clients=30]. Mock the add-a-box
-  endpoints against a real hub: ?mockenroll=1.
+  endpoints against a real hub: ?mockenroll=1. Mock managed shares (contract of
+  GET/POST /api/shares, PUT/DELETE /api/clients/{id}/shares/{share}, SSE "assignment")
+  against a real hub that lacks them: ?mockshares=1 (add =404 to see the unsupported state).
 -->
 <style>
 /* ===== tokens: the hub's own world: signal cyan up, signal magenta down, shares in violet ===== */
@@ -75,9 +79,11 @@ svg.i{width:1.25em;height:1.25em;flex:none;fill:none;stroke:currentColor;stroke-
 .hbtn{display:inline-flex;align-items:center;gap:8px;min-height:44px;min-width:44px;justify-content:center;padding:0 12px;border-radius:12px;border:1px solid var(--edge);background:var(--plate);font-weight:600;font-size:1rem;color:var(--ink)}
 .hbtn:hover{border-color:var(--edge2);background:var(--plate2)}
 .hbtn span{display:none}
+.hbtn.pr{display:none}
+.hbtn[aria-pressed=true]{border-color:var(--up);background:rgba(39,232,255,.12)}
 
 /* nav: bottom tab bar on phones, inline tabs on wide screens */
-.tabs{position:fixed;left:0;right:0;bottom:0;z-index:45;display:grid;grid-template-columns:repeat(3,1fr);gap:6px;padding:8px 10px calc(8px + env(safe-area-inset-bottom));background:rgba(4,6,12,.96);border-top:1px solid var(--edge)}
+.tabs{position:fixed;left:0;right:0;bottom:0;z-index:45;display:grid;grid-template-columns:repeat(4,1fr);gap:6px;padding:8px 10px calc(8px + env(safe-area-inset-bottom));background:rgba(4,6,12,.96);border-top:1px solid var(--edge)}
 .tabs a{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:50px;border-radius:14px;color:var(--ink2);font-size:.875rem;font-weight:600;position:relative;transition:background .2s,color .2s}
 .tabs a svg{width:24px;height:24px}
 .tabs a[aria-current=page]{color:#fff;background:linear-gradient(180deg,var(--plate3),var(--plate2));box-shadow:inset 0 0 0 1px var(--edge2)}
@@ -93,7 +99,7 @@ svg.i{width:1.25em;height:1.25em;flex:none;fill:none;stroke:currentColor;stroke-
 
 .view{padding:12px var(--gut) 0;max-width:2000px;margin:0 auto}
 .view>*+*{margin-top:14px}
-#v-setup{padding-bottom:84px}
+#v-setup{padding-bottom:24px}
 
 /* ===== decision list: the never-guess component ===== */
 .opts{display:flex;flex-direction:column;gap:8px;list-style:none}
@@ -122,7 +128,7 @@ svg.i{width:1.25em;height:1.25em;flex:none;fill:none;stroke:currentColor;stroke-
 .btn.sm{min-height:44px;font-size:1rem;padding:0 14px}
 
 /* ===== front page ===== */
-.hero{position:relative;border-radius:var(--r3);overflow:hidden;border:1px solid var(--edge);background:#03050b;min-height:min(78vw,430px);height:clamp(400px,62dvh,640px);box-shadow:0 24px 60px rgba(0,0,0,.5),inset 0 0 0 1px rgba(255,255,255,.02);touch-action:manipulation}
+.hero{position:relative;border-radius:var(--r3);overflow:hidden;border:1px solid var(--edge);background:#03050b;min-height:300px;height:clamp(318px,46dvh,440px);box-shadow:0 24px 60px rgba(0,0,0,.5),inset 0 0 0 1px rgba(255,255,255,.02);touch-action:manipulation}
 .hero canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
 #lbl{pointer-events:none}
 .hero-top{position:absolute;left:0;right:0;top:0;display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:12px 14px;pointer-events:none;background:linear-gradient(180deg,rgba(3,5,11,.82),rgba(3,5,11,0))}
@@ -135,20 +141,40 @@ svg.i{width:1.25em;height:1.25em;flex:none;fill:none;stroke:currentColor;stroke-
 .rate.down .rn b{color:#ffe3f8;text-shadow:0 0 24px rgba(255,79,216,.8)}
 .rate .rn i{font-style:normal;font-size:clamp(.95rem,3.4vw,1.35rem);font-weight:700;color:var(--ink2)}
 .rate .rs{font-size:.9375rem;color:var(--ink2);font-variant-numeric:tabular-nums}
-.hero canvas.rchart{position:absolute;inset:auto 0 40px 0;width:100%;height:46px;opacity:.75;pointer-events:none}
-.hero-foot{position:absolute;left:0;right:0;bottom:0;display:flex;align-items:center;gap:10px;padding:8px 12px;background:linear-gradient(0deg,rgba(3,5,11,.9),rgba(3,5,11,0));min-height:48px}
-.lg{display:flex;gap:12px;font-size:.875rem;font-weight:600;color:var(--ink2);flex-wrap:wrap}
+.hero-foot{position:absolute;left:0;right:0;bottom:0;display:flex;align-items:center;gap:10px;padding:8px 12px;min-height:58px;background:linear-gradient(0deg,rgba(3,5,11,.94),rgba(3,5,11,.55) 70%,rgba(3,5,11,0));isolation:isolate}
+.hero-foot canvas.rchart{position:absolute;inset:0;width:100%;height:100%;opacity:.38;pointer-events:none;z-index:-1}
+.lg{display:none;gap:12px;font-size:.875rem;font-weight:600;color:var(--ink2);flex-wrap:nowrap;flex:none}
 .lg span{display:inline-flex;align-items:center;gap:6px}
 .lg i{width:10px;height:10px;border-radius:50%}
-.tier{margin-left:auto;font:600 .8125rem/1 var(--mono);color:var(--ink3);padding:8px 10px;min-height:36px;border-radius:999px;border:1px dashed var(--edge2);background:rgba(3,5,11,.6)}
+.tier{flex:none;font:600 .8125rem/1 var(--mono);color:var(--ink3);padding:8px 10px;min-height:36px;border-radius:999px;border:1px dashed var(--edge2);background:rgba(3,5,11,.6)}
 .tier:hover{color:var(--ink)}
-.hero-empty{position:absolute;inset:0;display:flex;align-items:flex-end;justify-content:center;padding:150px 14px 56px;pointer-events:none}
+.now{flex:1;min-width:0;font-size:1rem;line-height:1.3;color:var(--ink);animation:nowIn .5s var(--ease)}
+.now .route{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 7px;font-weight:700}
+.now .route .arr,.frow .route .arr{color:var(--ink3);font-weight:500}
+.route .hubw{color:var(--ink2);font-weight:600}
+.route .sh{color:var(--share);font:600 .9375em var(--mono)}
+.now .nf{display:flex;gap:8px;align-items:baseline;min-width:0;color:var(--ink2);font:500 .9375rem var(--mono)}
+.now .nf .fn{color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.now .nf .sz{flex:none}
+.now.idle{color:var(--ink2)}
+@keyframes nowIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.hero-empty{position:absolute;inset:0;display:flex;align-items:flex-end;justify-content:center;padding:150px 14px 66px;pointer-events:none}
 .hero-empty .opt{min-height:48px;padding:6px 12px}
 .hero-empty .box{pointer-events:auto;width:min(480px,100%);padding:14px;border-radius:var(--r2);background:rgba(6,10,20,.88);border:1px solid var(--edge2)}
 .hero-empty h3{font-size:1.1875rem;margin-bottom:2px}
 .hero-empty p{color:var(--ink2);font-size:1rem;margin-bottom:10px}
 .hero-tip{position:absolute;left:12px;right:12px;top:50%;transform:translateY(-50%);pointer-events:none}
 
+.strip{display:flex;gap:8px;overflow-x:auto;scroll-snap-type:x proximity;padding:2px;margin:0 -2px;scrollbar-width:none}
+.strip::-webkit-scrollbar{display:none}
+.strip:empty{display:none}
+.chipb{flex:none;scroll-snap-align:start;display:flex;align-items:center;gap:9px;min-height:48px;padding:0 13px;border-radius:14px;border:1px solid var(--edge);background:var(--plate);white-space:nowrap;font-size:1rem}
+.chipb:hover{background:var(--plate2)}
+.chipb .sw{width:14px;height:14px;border-radius:50%;background:var(--bx);box-shadow:0 0 0 2px var(--plate),0 0 0 4px var(--ring,var(--ink3))}
+.chipb.on{--ring:var(--ok)}
+.chipb b{font-weight:700}
+.chipb .r{font:600 .875rem var(--mono);color:var(--ink2)}
+.chipb .r.u{color:var(--up)} .chipb .r.d{color:var(--down)}
 .panel{border:1px solid var(--edge);border-radius:var(--r3);background:linear-gradient(180deg,var(--plate),var(--hull));overflow:hidden}
 .panel>h2{display:flex;align-items:center;gap:10px;padding:14px 14px 10px;font:700 1.0625rem/1.2 var(--ui)}
 .panel>h2 .n{margin-left:auto;font:700 .9375rem var(--mono);color:var(--ink2)}
@@ -166,10 +192,11 @@ svg.i{width:1.25em;height:1.25em;flex:none;fill:none;stroke:currentColor;stroke-
 .crow:first-child{border-top:0}
 .crow:hover{background:var(--plate2)}
 .crow:active{background:var(--plate3)}
-.crow .st{grid-area:st;width:12px;height:12px;border-radius:50%;background:var(--ink3);align-self:start;margin-top:9px}
+.crow .st{grid-area:st;width:14px;height:14px;border-radius:50%;background:var(--bx,var(--ink3));box-shadow:0 0 0 2px var(--plate),0 0 0 4px var(--ring,var(--ink3));align-self:start;margin:9px 6px 0 4px}
 .crow .sub{grid-area:sub;color:var(--ink3);font-size:.9375rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.crow.on .st{background:var(--ok);box-shadow:0 0 10px var(--ok)}
-.crow.rv .st{background:var(--alarm)}
+.crow.on{--ring:var(--ok)}
+.crow.rv{--ring:var(--alarm)}
+.nm .tg,.chead .tg,.sheet .tg,.route .tg{font:600 .75em var(--mono);color:var(--ink3);background:var(--plate3);border-radius:6px;padding:1px 6px;margin-left:6px;vertical-align:.1em}
 .crow .nm{grid-area:nm;font-weight:700;font-size:1.1875rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;gap:8px;align-items:center;min-width:0}
 .crow .nm em{font-style:normal;flex:none;font:700 .75rem/1 var(--ui);letter-spacing:.08em;text-transform:uppercase;padding:4px 7px;border-radius:999px;background:var(--plate3);color:var(--ink2)}
 .crow .rts{grid-area:rts;text-align:right;font:700 1rem/1.3 var(--mono);font-variant-numeric:tabular-nums;min-width:7.2em}
@@ -190,6 +217,9 @@ svg.i{width:1.25em;height:1.25em;flex:none;fill:none;stroke:currentColor;stroke-
 /* feed row */
 .frow{display:grid;grid-template-columns:40px minmax(0,1fr) auto;gap:2px 12px;padding:10px 14px;border-top:1px solid var(--edge);align-items:center;width:100%;text-align:left;min-height:64px;animation:rowIn .5s var(--ease)}
 .frow:first-child{border-top:0}
+.frow{box-shadow:inset 3px 0 0 var(--bx,transparent)}
+.frow .route{display:flex;flex-wrap:wrap;gap:0 6px;align-items:baseline;font-size:1rem}
+.frow .route .bx{font-weight:700}
 .frow:hover{background:var(--plate2)}
 @keyframes rowIn{from{opacity:0;transform:translateY(-10px);background:rgba(39,232,255,.14)}to{opacity:1;transform:none}}
 .fic{grid-row:1/3;width:40px;height:40px;border-radius:12px;display:grid;place-items:center;background:var(--plate2);border:1px solid var(--edge)}
@@ -219,19 +249,14 @@ svg.i{width:1.25em;height:1.25em;flex:none;fill:none;stroke:currentColor;stroke-
 .addhero p{color:var(--ink2);font-size:1rem;margin-top:4px}
 .addhero.locked{border-color:var(--edge2);background:var(--plate)}
 .addhero.locked .plus{background:var(--plate3);color:var(--ink2);animation:none;box-shadow:none}
-.fab{position:fixed;right:16px;bottom:calc(var(--nav) + env(safe-area-inset-bottom) + 18px);z-index:44;width:68px;height:68px;border-radius:50%;display:grid;place-items:center;background:linear-gradient(135deg,#2fe3ff,#ff4fd8);color:#06101a;box-shadow:0 12px 36px rgba(39,232,255,.5),0 0 0 0 rgba(39,232,255,.7);animation:plusPulse 2.4s ease-out infinite}
-.fab svg{width:38px;height:38px;stroke-width:3.4}
-.fab.locked{background:var(--plate3);color:var(--ink2);animation:none;box-shadow:0 8px 24px rgba(0,0,0,.5)}
-.fab .lk{position:absolute;right:-2px;top:-2px;width:26px;height:26px;border-radius:50%;background:var(--warn);color:#201400;display:grid;place-items:center}
-.fab .lk svg{width:15px;height:15px;stroke-width:3}
 .sumrow{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
 .sumrow .stat b{font-size:1.5rem}
 .card{border:1px solid var(--edge);border-radius:var(--r3);background:linear-gradient(180deg,var(--plate),var(--hull));padding:14px}
 .card.rv{opacity:.7;border-style:dashed}
 .chead{display:flex;align-items:center;gap:10px}
-.chead .st{width:13px;height:13px;border-radius:50%;background:var(--ink3);flex:none}
-.card.on .st{background:var(--ok);box-shadow:0 0 12px var(--ok)}
-.card.rv .st{background:var(--alarm)}
+.chead .st{width:16px;height:16px;border-radius:50%;background:var(--bx,var(--ink3));flex:none;box-shadow:0 0 0 2px var(--plate),0 0 0 4px var(--ring,var(--ink3));margin:0 4px}
+.card.on{--ring:var(--ok)}
+.card.rv{--ring:var(--alarm)}
 .chead h3{font:800 1.3125rem/1.15 var(--ui);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pill{flex:none;font:700 .8125rem/1 var(--ui);letter-spacing:.06em;text-transform:uppercase;padding:6px 10px;border-radius:999px;border:1px solid var(--edge2);color:var(--ink2)}
 .pill.ok{color:var(--ok);border-color:rgba(182,255,58,.45);background:rgba(182,255,58,.08)}
@@ -271,6 +296,10 @@ svg.i{width:1.25em;height:1.25em;flex:none;fill:none;stroke:currentColor;stroke-
 .lrow:first-child{border-top:0}
 .lhead{display:grid;grid-template-columns:40px minmax(0,1fr) auto;gap:2px 12px;padding:10px 14px;width:100%;text-align:left;align-items:center;min-height:68px}
 .lhead:hover{background:var(--plate2)}
+.lhead .l1{display:flex;flex-wrap:wrap;gap:0 8px;align-items:baseline;min-width:0}
+.lhead .l1 b{overflow-wrap:anywhere}
+.lrow .path{display:block;white-space:normal;overflow-wrap:anywhere;flex:1 1 0;min-width:0}
+.lrow .path .dir,.lrow .path .base{display:inline;white-space:normal;overflow:visible}
 .lbody{padding:0 14px 12px 66px;font-size:.9375rem;color:var(--ink2)}
 .files{list-style:none;display:flex;flex-direction:column;gap:2px;margin-top:6px}
 .files li{display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:center;min-height:36px}
@@ -343,12 +372,88 @@ svg.i{width:1.25em;height:1.25em;flex:none;fill:none;stroke:currentColor;stroke-
 .tip .ts{font:700 .8125rem/1 var(--ui);letter-spacing:.14em;text-transform:uppercase;color:var(--up)}
 .tip h4{font-size:1.1875rem;margin:6px 0 4px}
 .tip p{color:var(--ink2);font-size:1rem}
-.tip .tb{display:flex;gap:8px;margin-top:12px;align-items:center}
+.tip .tb{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px;align-items:center}
 .tip .tb .btn{min-height:46px}
-.tip .skip2{margin-left:auto;color:var(--ink2);text-decoration:underline;min-height:44px;padding:0 6px}
+.tip .nxt{display:inline-flex}
+.tip .tag2{align-self:center;margin-left:8px;font:800 .6875rem/1 var(--ui);letter-spacing:.08em;text-transform:uppercase;background:var(--up);color:#001a21;padding:5px 8px;border-radius:999px;pointer-events:none;white-space:nowrap}
+.tip .opts{margin-top:10px}
+.tip .skip2{margin-left:auto;white-space:nowrap;color:var(--ink2);text-decoration:underline;min-height:44px;padding:0 6px}
+
+/* ===== shares: the violet half of the hub ===== */
+.addhero.shr{border-color:rgba(169,139,255,.7);background:radial-gradient(120% 160% at 0% 0%,rgba(169,139,255,.34),rgba(255,79,216,.14) 60%,rgba(8,12,22,.9))}
+.addhero.shr .plus{background:linear-gradient(135deg,#b79dff,#ff4fd8);box-shadow:0 0 0 0 rgba(169,139,255,.7),0 10px 40px rgba(169,139,255,.4);animation:plusPulseV 2.4s ease-out infinite}
+@keyframes plusPulseV{0%{box-shadow:0 0 0 0 rgba(169,139,255,.6),0 10px 40px rgba(169,139,255,.4)}80%,100%{box-shadow:0 0 0 30px rgba(169,139,255,0),0 10px 40px rgba(169,139,255,.4)}}
+.addhero.shr.locked{border-color:var(--edge2);background:var(--plate)}
+.addhero.shr.locked .plus{background:var(--plate3);color:var(--ink2);animation:none;box-shadow:none}
+#v-shares{padding-bottom:24px}
+.shc .shi{width:36px;height:36px;border-radius:12px;display:grid;place-items:center;color:var(--share);background:rgba(169,139,255,.12);border:1px solid rgba(169,139,255,.4);flex:none}
+.shc .chead h3 a:hover{text-decoration:underline}
+.mini{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
+.mini div{padding:8px 10px;border-radius:12px;background:var(--void);border:1px solid var(--edge);min-width:0}
+.mini b{display:block;font:800 1.125rem/1.15 var(--mono);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mini span{font-size:.875rem;color:var(--ink3)}
+.asgs{margin-top:8px}
+.asg{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:2px 10px;align-items:center;padding:10px 0;border-top:1px solid var(--edge)}
+.asg:first-child{border-top:0}
+.asg .st{grid-row:1;width:12px;height:12px;border-radius:50%;background:var(--bx,var(--ink3));box-shadow:0 0 0 2px var(--plate),0 0 0 4px var(--ring,var(--ink3));margin:0 4px}
+.asg .an{font-weight:700;font-size:1.0625rem;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.asg .an.sn{color:var(--share);font-family:var(--mono)}
+.asg .ap{grid-column:2/4;font:500 .9375rem var(--mono);color:var(--ink2);overflow-wrap:anywhere;min-width:0}
+.asg .ar{grid-column:3;grid-row:1;display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end;max-width:50vw}
+.asg .aerr{grid-column:1/-1;padding:8px 10px;border-radius:10px;border:1px solid rgba(255,92,120,.5);background:rgba(255,92,120,.08);font-size:.9375rem;color:#ffd0d8;overflow-wrap:anywhere}
+.asg .ctl{grid-column:1/-1;display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:6px}
+.asg .opts{grid-column:1/-1;margin-top:6px}
+.asg[data-state=removed]{opacity:.55}
+.asg .ctl .seg button{padding:0 10px;font-size:.9375rem}.asg .ctl .btn.sm{padding:0 12px}
+.pill i.d{display:inline-block;width:8px;height:8px;border-radius:50%;background:currentColor;margin-right:6px;animation:beat 1.5s ease-in-out infinite}
+.pill.sync{color:var(--up);border-color:rgba(39,232,255,.5);background:rgba(39,232,255,.08)}
+.pill.viol{color:#d8ccff;border-color:rgba(169,139,255,.45);background:rgba(169,139,255,.1)}
+.pill.warn i.d,.pill.bad i.d{animation-duration:.8s}
+.chip .sdot{width:8px;height:8px;border-radius:50%;background:var(--ok)}
+.chip.s-pending .sdot{background:var(--warn)} .chip.s-error .sdot{background:var(--alarm)}
+.chip.s-error{border-color:rgba(255,92,120,.55);background:rgba(255,92,120,.08);color:#ffd0d8}
+.tpick .sug.flow{position:static;margin-top:6px;box-shadow:none;max-height:min(34dvh,300px)}
+.tpick .pfw{position:relative}.tpick .pfw input{width:100%;padding-right:140px}.tpick .rb{font:700 .6875rem var(--ui);letter-spacing:.08em;text-transform:uppercase;padding:3px 7px;border-radius:999px;background:rgba(39,232,255,.16);color:var(--up);border:1px solid rgba(39,232,255,.4);position:absolute;right:10px;top:50%;transform:translateY(-50%);margin:0;pointer-events:none}
+.tpick input{min-height:52px;padding:0 14px;border-radius:12px;border:1px solid var(--edge2);background:var(--void)}
+.sug .tag{margin-left:auto;font:700 .6875rem var(--ui);letter-spacing:.08em;text-transform:uppercase;padding:3px 7px;border-radius:999px;background:rgba(39,232,255,.16);color:var(--up);border:1px solid rgba(39,232,255,.4)}
+.chk{border:1px solid var(--edge);border-radius:14px;background:var(--plate);overflow:hidden}
+.chk.on{border-color:var(--share);background:linear-gradient(180deg,rgba(169,139,255,.14),rgba(169,139,255,.04))}
+.chk .top{display:flex;align-items:center;gap:12px;width:100%;min-height:60px;padding:8px 14px;text-align:left}
+.chk .bx{width:26px;height:26px;border-radius:8px;border:2px solid var(--ink3);display:grid;place-items:center;flex:none;color:#10081f}
+.chk.on .bx{background:var(--share);border-color:var(--share)}
+.chk .top .nb{flex:1;min-width:0;display:flex;flex-direction:column;align-items:flex-start;gap:3px}.chk .top .nb b{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chk .tag{font:700 .6875rem var(--ui);letter-spacing:.08em;text-transform:uppercase;padding:3px 7px;border-radius:999px;background:rgba(39,232,255,.16);color:var(--up);border:1px solid rgba(39,232,255,.4)}
+.chk .more input,.sbsearch{width:100%}
+.chk .more{display:flex;flex-direction:column;gap:8px;padding:0 14px 14px}
+.chk .more input{min-height:48px;padding:0 12px;border-radius:12px;border:1px solid var(--edge2);background:var(--void)}
+.chk .more .seg{align-self:flex-start}
+.sumline{padding:10px 12px;border-radius:12px;background:var(--void);border:1px dashed var(--edge2);color:var(--ink2);font-size:1rem}
+.sumline b{color:var(--ink)}
+
+/* ===== phones: dense first screen. Hero shorter, rows one sentence each, newest four transfers above the nav ===== */
+@media (max-width:719px){
+  .hero{min-height:290px;height:clamp(290px,39dvh,336px)}
+  .rate .rn b{font-size:clamp(2rem,9.6vw,3rem)}
+  .hero-top{padding:10px 14px 8px}
+  .strip{margin-top:-4px}
+  .chipb{min-height:44px}
+  .frow{grid-template-columns:minmax(0,1fr) auto;padding:8px 12px;min-height:58px;gap:1px 10px}
+  .frow .fic{display:none}
+  .frow .inf{display:none}
+  .frow .l1,.frow .l2{grid-column:1}
+  .frow .route{font-size:.9375rem}
+  .frow .rt{grid-column:2}
+  .panel>h2{padding:12px 14px 8px}
+  .crow{min-height:64px;padding:8px 12px}
+  .crow .lt{margin-top:3px}
+  .lhead{grid-template-columns:34px minmax(0,1fr) auto;gap:2px 10px}
+  .lhead .fic{width:34px;height:34px}
+  .lhead .inf{display:none}
+}
 
 /* ===== wider screens: the same page, more of it ===== */
 @media (min-width:720px){
+  .lg{display:flex}
   .brand small{display:block}
   .hbtn span{display:inline}
   .stats{grid-template-columns:repeat(4,1fr)}
@@ -359,6 +464,7 @@ svg.i{width:1.25em;height:1.25em;flex:none;fill:none;stroke:currentColor;stroke-
   .sheet .grab{display:none}
 }
 @media (min-width:1000px){
+  .hbtn.pr{display:inline-flex}
   :root{--nav:0px;--gut:22px}
   #app{padding-bottom:30px}
   .top{padding:12px var(--gut)}
@@ -367,28 +473,41 @@ svg.i{width:1.25em;height:1.25em;flex:none;fill:none;stroke:currentColor;stroke-
   .tabs a[aria-current=page]::after{top:auto;bottom:-13px;left:18%;right:18%}
   .tabs a svg{width:20px;height:20px}
   #toasts{bottom:24px}
-  .fab{bottom:28px;right:28px;width:84px;height:84px}
   #v-front{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(380px,1fr);gap:18px;align-items:start}
   #v-front>*{margin:0!important}
   #v-front .hero{grid-column:1;grid-row:1/4;height:calc(100dvh - 130px);min-height:520px}
   #v-front .side{grid-column:2}
   #v-front .stats{grid-column:2}
+  .strip{display:none}
+  .hero{min-height:520px}
   .logbar{top:78px}
   .rate .rn b{font-size:clamp(3.2rem,5vw,6rem)}
-  #v-setup .grid{display:grid;grid-template-columns:repeat(2,1fr);gap:14px;align-items:start}
-  #v-setup .grid>*+*{margin-top:0}
+  #v-setup .grid,#v-shares .grid{display:grid;grid-template-columns:repeat(2,1fr);gap:14px;align-items:start}
+  #v-setup .grid>*+*,#v-shares .grid>*+*{margin-top:0}
   .addhero{padding:26px 30px;min-height:150px}
   .addhero .plus{width:112px;height:112px}
   .addhero .plus svg{width:62px;height:62px}
   .sheet.wide{width:min(680px,100vw)}
 }
-@media (min-width:1700px){
+@media (min-width:1600px){
   html{font-size:20px}
-  #v-setup .grid{grid-template-columns:repeat(3,1fr)}
+  html:not(.present) #v-front{grid-template-columns:minmax(0,1.6fr) minmax(460px,1fr)}
 }
+@media (min-width:1900px){
+  html{font-size:22px}
+}
+@media (min-width:1700px){
+  #v-setup .grid,#v-shares .grid{grid-template-columns:repeat(3,1fr)}
+}
+html.present{font-size:22px}
+html.present #v-front .stats,html.present .crow .lt{display:none}
+html.present .rate .rn b{font-size:clamp(4rem,6vw,8rem)}
+html.present .now{font-size:1.35rem}
+html.present .now .nf{font-size:1.1rem}
+html.present #v-front .hero{height:calc(100dvh - 120px)}
 @media (prefers-reduced-motion:reduce){
   *,*::before,*::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important}
-  .addhero .plus,.fab{animation:none!important}
+  .addhero .plus,.pill i.d{animation:none!important}
 }
 </style>
 </head>
@@ -418,6 +537,7 @@ svg.i{width:1.25em;height:1.25em;flex:none;fill:none;stroke:currentColor;stroke-
   <symbol id="i-share" viewBox="0 0 24 24"><path d="M12 3 20 7.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5 12 12l8-4.5M12 12v9"/></symbol>
   <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 3 5 13.5h6L10 21l8-10.5h-6z"/></symbol>
   <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M12 3v5M12 16v5M3 12h5M16 12h5M6 6l3 3M15 15l3 3M18 6l-3 3M9 15l-3 3"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 6.5A2.5 2.5 0 0 1 5.5 4H10l2 2.5h6.5A2.5 2.5 0 0 1 21 9v8.5a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z"/></symbol>
   <symbol id="i-bin" viewBox="0 0 24 24"><path d="M3 12h4l2-6 4 12 2-6h6"/></symbol>
 </defs></svg>
 
@@ -430,9 +550,11 @@ svg.i{width:1.25em;height:1.25em;flex:none;fill:none;stroke:currentColor;stroke-
   <div class="sp"></div>
   <div class="conn" id="conn" role="status" aria-live="polite"><i class="dot"></i><span id="connTxt">connecting</span></div>
   <button class="hbtn" id="tourBtn" data-tour="help" aria-haspopup="dialog"><svg class="i"><use href="#i-help"/></svg><span>Show me how</span><b class="sr">Show me how</b></button>
+  <button class="hbtn pr" id="presentBtn" type="button" aria-pressed="false" title="Bigger text for a projector"><svg class="i"><use href="#i-monitor"/></svg><span>Present</span></button>
   <nav class="tabs" aria-label="Pages">
     <a href="#/" data-nav="front" data-tour="nav-front"><svg class="i"><use href="#i-live"/></svg>Live</a>
     <a href="#/setup" data-nav="setup" data-tour="nav-setup"><svg class="i"><use href="#i-boxes"/></svg>Boxes</a>
+    <a href="#/shares" data-nav="shares" data-tour="nav-shares"><svg class="i"><use href="#i-share"/></svg>Shares</a>
     <a href="#/log" data-nav="log" data-tour="nav-log"><svg class="i"><use href="#i-log"/></svg>Log</a>
   </nav>
 </header>
@@ -448,24 +570,27 @@ svg.i{width:1.25em;height:1.25em;flex:none;fill:none;stroke:currentColor;stroke-
       <div class="rate up"><span class="rl"><svg class="i"><use href="#i-up"/></svg>Uploading</span><span class="rn"><b id="upN">0</b><i id="upU">B/s</i></span><span class="rs" id="upS">0 B sent</span></div>
       <div class="rate down"><span class="rl"><svg class="i"><use href="#i-down"/></svg>Downloading</span><span class="rn"><b id="dnN">0</b><i id="dnU">B/s</i></span><span class="rs" id="dnS">0 B received</span></div>
     </div>
-    <canvas class="rchart" id="rchart" aria-hidden="true"></canvas>
     <div class="hero-empty" id="heroEmpty" hidden></div>
     <div class="hero-foot">
-      <div class="lg"><span><i style="background:var(--up);box-shadow:0 0 8px var(--up)"></i>up</span><span><i style="background:var(--down);box-shadow:0 0 8px var(--down)"></i>down</span><span><i style="background:var(--share);box-shadow:0 0 8px var(--share)"></i>share</span></div>
+      <canvas class="rchart" id="rchart" aria-hidden="true"></canvas>
+      <div class="now" id="nowLine" role="status" aria-live="polite" data-tour="now"></div>
+      <div class="lg" aria-hidden="true"><span><i style="background:var(--up);box-shadow:0 0 8px var(--up)"></i>up</span><span><i style="background:var(--down);box-shadow:0 0 8px var(--down)"></i>down</span><span><i style="background:var(--share);box-shadow:0 0 8px var(--share)"></i>share</span></div>
       <button class="tier" id="tier" type="button" aria-live="polite">renderer</button>
     </div>
   </div>
 
-  <section class="panel side" id="p-clients" aria-labelledby="h-clients">
-    <h2 id="h-clients"><svg class="i"><use href="#i-boxes"/></svg>Connected now<span class="n" id="cCount"></span></h2>
-    <div class="list" id="cList"></div>
-    <a class="more" href="#/setup" id="cMore" data-tour="more-boxes">Boxes and setup <svg class="i"><use href="#i-chev"/></svg></a>
-  </section>
+  <nav class="strip" id="strip" aria-label="Connected boxes"></nav>
 
   <section class="panel side" id="p-feed" aria-labelledby="h-feed">
     <h2 id="h-feed"><svg class="i"><use href="#i-file"/></svg>Latest files<i class="live-dot" style="margin-left:auto" aria-hidden="true"></i></h2>
     <div class="list" id="fList" aria-live="off"></div>
     <a class="more" href="#/log">Open the full log <svg class="i"><use href="#i-chev"/></svg></a>
+  </section>
+
+  <section class="panel side" id="p-clients" aria-labelledby="h-clients">
+    <h2 id="h-clients"><svg class="i"><use href="#i-boxes"/></svg>Connected now<span class="n" id="cCount"></span></h2>
+    <div class="list" id="cList"></div>
+    <a class="more" href="#/setup" id="cMore" data-tour="more-boxes">Boxes and setup <svg class="i"><use href="#i-chev"/></svg></a>
   </section>
 
   <div class="stats" id="stats">
@@ -487,6 +612,17 @@ svg.i{width:1.25em;height:1.25em;flex:none;fill:none;stroke:currentColor;stroke-
   <div id="setupEmpty"></div>
 </section>
 
+<!-- ============ SHARES: create, give to boxes, watch state ============ -->
+<section class="view" id="v-shares" aria-label="Shares" hidden>
+  <button class="addhero shr" id="newShare" data-tour="new-share" type="button" aria-label="New share">
+    <span class="plus"><svg class="i"><use href="#i-share"/></svg></span>
+    <span><h2>New share</h2><p id="newShareSub">From a folder on a box, or empty. Then choose which boxes get it.</p></span>
+  </button>
+  <div class="sumrow" id="shSum"></div>
+  <div class="grid" id="shList" data-tour="sharelist"></div>
+  <div id="shEmpty"></div>
+</section>
+
 <!-- ============ LOG ============ -->
 <section class="view" id="v-log" aria-label="Activity log" hidden>
   <div class="logbar">
@@ -505,11 +641,11 @@ svg.i{width:1.25em;height:1.25em;flex:none;fill:none;stroke:currentColor;stroke-
 </main>
 
 <div id="drawerHost"></div>
+<div id="shareHost"></div>
 <div id="modalHost"></div>
 <div id="tour" hidden></div>
 <div id="toasts" aria-live="polite"></div>
 </div>
-<button class="fab" id="fab" hidden aria-label="Add a box"><svg class="i"><use href="#i-plus"/></svg></button>
 
 <script>
 "use strict";
@@ -528,6 +664,7 @@ const qs=new URLSearchParams(location.search);
 const DEMO=qs.get("demo")==="1";
 const ENROLL_MODE=qs.get("mockenroll")||(DEMO?"1":"");
 const MOCKENROLL=!!ENROLL_MODE;
+const MOCKSHARES=DEMO||!!qs.get("mockshares");
 const FORCE=qs.get("renderer")||"";
 const mqRM=window.matchMedia("(prefers-reduced-motion: reduce)");
 let REDUCED=mqRM.matches;
@@ -592,7 +729,7 @@ const S={
   admin:null,                                  // from GET /api/enroll
   conn:"connecting", reachable:true, authed:true,
   base:"front", drawerId:"", activity:false,
-  newLog:0, lastShare:new Map(),               // deviceId -> {share,ts}
+  newLog:0, lastShare:new Map(), sh:{list:[],loaded:false,supported:null,loading:false,err:""}, assignAt:new Map(),               // deviceId -> {share,ts}
 };
 const FEED_MAX=30, RATE_MAX=60, HIST_MAX=60;
 
@@ -606,7 +743,7 @@ function normClient(r,prev){
   c.up_bps=num(r.up_bps); c.down_bps=num(r.down_bps);
   c.history=Array.isArray(r.history)?r.history.slice(-HIST_MAX).map(x=>({up_bps:num(x&&x.up_bps),down_bps:num(x&&x.down_bps)})):(c.history||[]);
   c.last_transfer=r.last_transfer&&typeof r.last_transfer==="object"?r.last_transfer:(r.last_transfer===null?null:(c.last_transfer||null));
-  c.shares=Array.isArray(r.shares)?r.shares.map(s=>({name:str(s&&s.name),role:str(s&&s.role),writable:s&&s.writable!==false})):(c.shares||null);
+  c.shares=Array.isArray(r.shares)?r.shares.map(s=>{ const mode=s&&s.mode==="ro"?"ro":s&&s.mode==="rw"?"rw":""; return {name:str(s&&s.name),role:str(s&&s.role),writable:mode?mode==="rw":!(s&&s.writable===false),path:str(s&&s.path),mode,state:str(s&&s.state),error:str(s&&s.error),managed:!!(s&&s.managed)}; }):(c.shares||null);
   c.revoked=!!r.revoked; c.principal=str(r.principal)||c.principal||"";
   c.last_seen=num(r.last_seen)||c.last_seen||0;   // normalised to ms below
   if(c.last_seen&&c.last_seen<1e11) c.last_seen*=1000;
@@ -617,6 +754,7 @@ function ingestClients(arr){
   const seen=new Set();
   for(const r of arr){ if(!r||!r.id) continue; seen.add(str(r.id)); const c=normClient(r,S.clients.get(str(r.id))); S.clients.set(c.id,c); S.names.set(c.id,c.name); }
   for(const id of Array.from(S.clients.keys())) if(!seen.has(id)) S.clients.delete(id);
+  recomputeNames();
 }
 function ingestStateDevices(devs){
   // older hub (no /api/clients): derive rows from /api/state.devices
@@ -626,8 +764,24 @@ function ingestStateDevices(devs){
     c.name=str(d.name)||c.name; c.connected=!!d.online; c.revoked=!!d.revoked; c.principal=str(d.principal);
     c.last_seen=num(d.last_seen)*1000; S.clients.set(c.id,c); S.names.set(c.id,c.name); }
   for(const id of Array.from(S.clients.keys())) if(!seen.has(id)) S.clients.delete(id);
+  recomputeNames();
 }
-function nameOf(id,hint){ return S.names.get(id)||hint||shortId(id)||"unknown box"; }
+/* names: a short stable tag is added whenever two boxes share a name, everywhere */
+function recomputeNames(){
+  const cnt=new Map(); for(const c of S.clients.values()){ if(c.revoked) continue; cnt.set(c.name,(cnt.get(c.name)||0)+1); }
+  S.dups=new Set(); for(const [n,k] of cnt) if(k>1) S.dups.add(n);
+}
+function idTag(id){ return str(id).slice(-4); }
+function nameOf(id,hint){
+  const n=S.names.get(id)||hint||shortId(id)||"unknown box"; const c=S.clients.get(id);
+  return c&&S.dups&&S.dups.has(c.name)&&!c.revoked?n+" #"+idTag(id):n;
+}
+function isDup(id){ const c=S.clients.get(id); return !!(c&&S.dups&&S.dups.has(c.name)&&!c.revoked); }
+/* each box keeps one colour for its dot, its node, its particles and its sentences */
+const BOX_COLORS=["#ffb23d","#b6ff3a","#6fa8ff","#ff6b57","#35e0a1","#ffd93d","#ff9f6b","#cfe3ff","#ff8fa3"];
+const boxIdx=new Map();
+function boxCSS(id){ let i=boxIdx.get(id); if(i==null){ i=boxIdx.size%BOX_COLORS.length; boxIdx.set(id,i); } return BOX_COLORS[i]; }
+function boxRGB(id){ const h=boxCSS(id); return [parseInt(h.slice(1,3),16)/255,parseInt(h.slice(3,5),16)/255,parseInt(h.slice(5,7),16)/255]; }
 function clientList(){
   return Array.from(S.clients.values());
 }
@@ -709,8 +863,8 @@ function openSheet(host,{title,cls,onClose,label}){
 function openModal(o){ const m=openSheet($("#modalHost"),Object.assign({cls:"modal"},o)); return m; }
 
 /* ---- router: hash routes so links and the back button work -------------- */
-const TITLES={front:"devbox hub live",setup:"Boxes · devbox hub",log:"Log · devbox hub"};
-let drawer=null, wizardOpen=null;
+const TITLES={front:"devbox hub live",setup:"Boxes · devbox hub",shares:"Shares · devbox hub",log:"Log · devbox hub"};
+let drawer=null, wizardOpen=null, shSheet=null, nsOpen=null;
 const routeHooks={};
 function parseRoute(){
   const raw=location.hash.replace(/^#/,"")||"/";
@@ -723,25 +877,31 @@ function go(hash,replace){
 }
 function route(){
   const {path,q}=parseRoute();
-  let base=S.base, dId="", wiz=false;
+  let base=S.base, dId="", wiz=false, sName="", newShare=false;
   if(path==="/"||path==="") base="front";
   else if(path==="/setup") base="setup";
   else if(path==="/setup/add"){ base="setup"; wiz=true; }
   else if(path==="/log") base="log";
+  else if(path==="/shares") base="shares";
+  else if(path==="/shares/new"){ base="shares"; newShare=true; }
+  else if(path.startsWith("/s/")){ sName=decodeURIComponent(path.slice(3)); }
   else if(path.startsWith("/c/")){ dId=decodeURIComponent(path.slice(3)); }
   else base="front";
   const changed=base!==S.base;
   S.base=base;
-  for(const v of ["front","setup","log"]){ const el=$("#v-"+v); el.hidden=v!==base; }
+  for(const v of ["front","setup","shares","log"]){ const el=$("#v-"+v); el.hidden=v!==base; }
   $$(".tabs a").forEach(a=>{ if(a.dataset.nav===base) a.setAttribute("aria-current","page"); else a.removeAttribute("aria-current"); });
   document.title=TITLES[base];
-  $("#fab").hidden=!(base==="setup"&&!wiz&&!drawer);
   if(changed) window.scrollTo(0,0);
   if(changed&&routeHooks.show) routeHooks.show(base,q);
   if(base==="log"&&routeHooks.logQuery) routeHooks.logQuery(q);
   // overlays follow the URL
   if(dId){ if(!drawer||drawer.id!==dId) routeHooks.openDrawer&&routeHooks.openDrawer(dId); }
   else if(drawer){ drawer.api.close(true); drawer=null; $("#drawerHost").replaceChildren(); }
+  if(sName){ if(!shSheet||shSheet.name!==sName) routeHooks.openShare&&routeHooks.openShare(sName); }
+  else if(shSheet){ shSheet.api.close(true); shSheet=null; $("#shareHost").replaceChildren(); }
+  if(newShare){ if(!nsOpen&&routeHooks.openNewShare) routeHooks.openNewShare(); }
+  else if(nsOpen){ nsOpen.close(true); nsOpen=null; }
   if(wiz){ if(!wizardOpen&&routeHooks.openWizard) routeHooks.openWizard(); }
   else if(wizardOpen){ wizardOpen.close(true); wizardOpen=null; }
   mark("view");
@@ -749,7 +909,7 @@ function route(){
 // Back-button friendly overlay close: if the overlay's URL is the current one, step back; else just navigate.
 function closeOverlayRoute(){
   const {path}=parseRoute();
-  if(path.startsWith("/c/")||path==="/setup/add"){
+  if(path.startsWith("/c/")||path.startsWith("/s/")||path==="/setup/add"||path==="/shares/new"){
     if(S.pushed>0){ S.pushed--; history.back(); } else go("#/"+(S.base==="front"?"":S.base),true);
   }
 }
@@ -767,7 +927,7 @@ window.addEventListener("hashchange",route);
    node, -1 straight, -2 curved arc (peer to peer, deliberately not via the hub).
    colors: 0 up cyan, 1 down magenta, 2 share violet, 3 peer lime, 4 red, 5 white, 6 amber, 7 idle grey
    ========================================================================= */
-const MAXN=128, IF=12;
+const MAXN=128, IF=16;
 const WGSL_COMMON=`
 struct U{ res:vec2f, tgt:vec2f, now:f32, flare:f32, up:f32, down:f32, rm:f32, hx:f32, hy:f32, pad:f32 };
 @group(0) @binding(0) var<uniform> u:U;
@@ -796,10 +956,10 @@ fn evalRoute(a0:vec4f,uu:f32)->Rt{
 }
 struct VO{ @builtin(position) pos:vec4f, @location(0) q:vec2f, @location(1) @interpolate(flat) kind:f32, @location(2) col:vec3f,
   @location(3) a:vec4f, @location(4) @interpolate(flat) shape:f32, @location(5) w:vec2f, @location(6) env:f32 };
-@vertex fn vs(@builtin(vertex_index) vi:u32,@location(0) a0:vec4f,@location(1) a1:vec4f,@location(2) a2:vec4f)->VO{
+@vertex fn vs(@builtin(vertex_index) vi:u32,@location(0) a0:vec4f,@location(1) a1:vec4f,@location(2) a2:vec4f,@location(3) a3:vec4f)->VO{
   var cs=array<vec2f,6>(vec2f(-1,-1),vec2f(1,-1),vec2f(-1,1),vec2f(-1,1),vec2f(1,-1),vec2f(1,1));
   let c=cs[vi]; var o:VO; let k=a0.x;
-  o.q=c; o.kind=k; o.col=pal(a1.w); o.a=a2; o.shape=a0.w; o.w=vec2f(0.0); o.env=1.0;
+  o.q=c; o.kind=k; o.col=pal(a1.w); if(a3.w>0.5){ o.col=a3.xyz; } o.a=a2; o.shape=a0.w; o.w=vec2f(0.0); o.env=1.0;
   var center=vec2f(0.0); var ax=vec2f(1.0,0.0); var hx=1.0; var hy=1.0; var dead=false;
   let uu=(u.now-a1.x)/max(a1.y,0.001);
   if(k<0.5){
@@ -897,7 +1057,7 @@ uniform vec4 uC; // rm,hx,hy,pad
 uniform vec4 nodes[${MAXN}];
 `;
 const GLSL_VS=GLSL_COMMON+`
-layout(location=0) in vec4 a0; layout(location=1) in vec4 a1; layout(location=2) in vec4 a2;
+layout(location=0) in vec4 a0; layout(location=1) in vec4 a1; layout(location=2) in vec4 a2; layout(location=3) in vec4 a3;
 out vec2 vq; flat out float vkind; out vec3 vcol; out vec4 va; flat out float vshape; out vec2 vw; out float venv;
 vec3 pal(float i){
   if(i<0.5) return vec3(0.15,0.91,1.0); if(i<1.5) return vec3(1.0,0.31,0.85); if(i<2.5) return vec3(0.66,0.55,1.0);
@@ -917,7 +1077,7 @@ void evalRoute(vec4 q0,float uu,out vec2 p,out vec2 d){
 void main(){
   int vi=gl_VertexID;
   vec2 c=vec2((vi==1||vi==4||vi==5)?1.0:-1.0,(vi==2||vi==3||vi==5)?1.0:-1.0);
-  float k=a0.x; vq=c; vkind=k; vcol=pal(a1.w); va=a2; vshape=a0.w; vw=vec2(0.0); venv=1.0;
+  float k=a0.x; vq=c; vkind=k; vcol=pal(a1.w); if(a3.w>0.5) vcol=a3.xyz; va=a2; vshape=a0.w; vw=vec2(0.0); venv=1.0;
   vec2 center=vec2(0.0); vec2 ax=vec2(1.0,0.0); float hx=1.0, hy=1.0; bool dead=false;
   float now=uB.x; float uu=(now-a1.x)/max(a1.y,0.001);
   if(k<0.5){
@@ -1042,11 +1202,11 @@ const scene=(function(){
   };
   sc.sync=function(clients,shares){
     const want=new Set(["hub"]);
-    const devs=clients.filter(c=>!c.revoked).sort((a,b)=>a.name.localeCompare(b.name));
+    const devs=clients.filter(c=>!c.revoked).sort((a,b)=>(nameOf(a.id).localeCompare(nameOf(b.id)))||a.id.localeCompare(b.id));
     for(const c of devs){
       const key="d:"+c.id; want.add(key); let n=sc.byKey.get(key);
       if(!n){ n={key,kind:"dev",id:c.id,name:c.name,x:sc.cx,y:sc.cy,tx:sc.cx,ty:sc.cy,pulse:0,glow:0,upN:0,dnN:0,upT:0,dnT:0,connected:false,appear:0,shape:0,size:9,acc:{u:0,d:0},isNew:0}; sc.byKey.set(key,n); sc.nodes.push(n); }
-      n.name=c.name; n.connected=!!c.connected;
+      n.name=nameOf(c.id); n.connected=!!c.connected; n.rgb=boxRGB(c.id);
       n.upT=n.connected?normR(c.up_bps):0; n.dnT=n.connected?normR(c.down_bps):0;
     }
     for(const s of shares){
@@ -1058,32 +1218,33 @@ const scene=(function(){
     if(removed) sc.nodes=sc.nodes.filter(n=>n.key==="hub"||want.has(n.key));
     // order: hub, devices (alpha), shares: stable indices for the GPU node table
     const hubN=sc.nodes[0];
-    const d=sc.nodes.filter(n=>n.kind==="dev").sort((a,b)=>a.name.localeCompare(b.name));
+    const d=sc.nodes.filter(n=>n.kind==="dev").sort((a,b)=>a.name.localeCompare(b.name)||a.id.localeCompare(b.id));
     const s2=sc.nodes.filter(n=>n.kind==="share").sort((a,b)=>a.name.localeCompare(b.name));
     sc.nodes=[hubN,...d,...s2].slice(0,MAXN);
     sc.nodes.forEach((n,i)=>n.idx=i);
     sc.layout();
   };
   sc.node=function(kind,id){ return sc.byKey.get((kind==="dev"?"d:":"s:")+id); };
-  function put(i,kind,from,to,via,t0,dur,size,col,e0,e1,e2,e3){
-    const o=i*IF, p=sc.part; p[o]=kind;p[o+1]=from;p[o+2]=to;p[o+3]=via;p[o+4]=t0;p[o+5]=dur;p[o+6]=size;p[o+7]=col;p[o+8]=e0||0;p[o+9]=e1||0;p[o+10]=e2||0;p[o+11]=e3||0;
+  function put(i,kind,from,to,via,t0,dur,size,col,rgb){
+    const o=i*IF, p=sc.part; p[o]=kind;p[o+1]=from;p[o+2]=to;p[o+3]=via;p[o+4]=t0;p[o+5]=dur;p[o+6]=size;p[o+7]=col;p[o+8]=0;p[o+9]=0;p[o+10]=0;p[o+11]=0;
+    if(rgb){ p[o+12]=rgb[0];p[o+13]=rgb[1];p[o+14]=rgb[2];p[o+15]=1; } else { p[o+12]=0;p[o+13]=0;p[o+14]=0;p[o+15]=0; }
   }
-  sc.spawn=function(kind,from,to,via,t0,dur,size,col){
-    const i=sc.head; put(i,kind,from,to,via,t0,dur,size,col);
+  sc.spawn=function(kind,from,to,via,t0,dur,size,col,rgb){
+    const i=sc.head; put(i,kind,from,to,via,t0,dur,size,col,rgb);
     sc.head=(sc.head+1)%sc.cap; if(sc.used<sc.cap) sc.used++;
     if(sc.pendN===0) sc.pendA=i; sc.pendN=Math.min(sc.cap,sc.pendN+1);
   };
   sc.buildStatic=function(){
-    const s=sc.stat; let k=0; const set=(kind,from,to,via,size,col,e0,e1,e2,e3)=>{ const o=k*IF; s[o]=kind;s[o+1]=from;s[o+2]=to;s[o+3]=via;s[o+4]=0;s[o+5]=1;s[o+6]=size;s[o+7]=col;s[o+8]=e0;s[o+9]=e1;s[o+10]=e2;s[o+11]=e3; k++; };
+    const s=sc.stat; let k=0; const set=(kind,from,to,via,size,col,e0,e1,e2,e3,rgb)=>{ const o=k*IF; s[o]=kind;s[o+1]=from;s[o+2]=to;s[o+3]=via;s[o+4]=0;s[o+5]=1;s[o+6]=size;s[o+7]=col;s[o+8]=e0;s[o+9]=e1;s[o+10]=e2;s[o+11]=e3; if(rgb){ s[o+12]=rgb[0];s[o+13]=rgb[1];s[o+14]=rgb[2];s[o+15]=1; } else { s[o+12]=0;s[o+13]=0;s[o+14]=0;s[o+15]=0; } k++; };
     const N=sc.nodes;
     for(let i=1;i<N.length;i++){ const n=N[i]; if(n.appear<0.05) continue;
-      if(n.kind==="dev") set(3,0,i,0,1,n.connected?0:7,n.upN*n.appear,n.dnN*n.appear,n.connected?1:0,0);
+      if(n.kind==="dev") set(3,0,i,0,1,n.connected?0:7,n.upN*n.appear,n.dnN*n.appear,n.connected?1:0,0,n.connected?n.rgb:null);
       else set(3,0,i,0,1,2,0,0,0.5,0);
     }
     for(let i=1;i<N.length;i++){ const n=N[i]; const ap=n.appear; if(ap<0.02) continue;
-      const col=n.kind==="share"?2:(n.connected?0:7);
+      const col=n.kind==="share"?2:(n.connected?0:7); const rgbN=n.kind==="dev"&&n.connected?n.rgb:null;
       const sz=n.size*(0.35+0.65*ap)*(1+0.5*n.pulse)*(1+0.05*Math.sin(sc.T*1.6+i));
-      set(1,i,0,n.shape,sz,col,n.pulse,n.connected?0.18+n.glow:0.04,n.kind==="dev"&&n.connected?n.upN:0,n.kind==="dev"&&n.connected?n.dnN:0);
+      set(1,i,0,n.shape,sz,col,n.pulse,n.connected?0.18+n.glow:0.04,n.kind==="dev"&&n.connected?n.upN:0,n.kind==="dev"&&n.connected?n.dnN:0,rgbN);
     }
     const hb=N[0]; set(1,0,0,2,hb.size*(1+0.06*Math.sin(sc.T*1.1)+sc.flare*0.25),0,sc.flare,clamp(sc.energy,0,1.6),0,0);
     sc.nStat=k;
@@ -1112,7 +1273,7 @@ async function makeWebGPU(canvas,sc,onLost){
   const mod=device.createShaderModule({code:WGSL_COMMON}); const bmod=device.createShaderModule({code:WGSL_BG});
   const info=await mod.getCompilationInfo(); if(info.messages.some(m=>m.type==="error")) throw new Error("WGSL: "+info.messages.filter(m=>m.type==="error").map(m=>m.lineNum+": "+m.message).join(" | "));
   const binfo=await bmod.getCompilationInfo(); if(binfo.messages.some(m=>m.type==="error")) throw new Error("WGSL bg: "+binfo.messages.filter(m=>m.type==="error").map(m=>m.lineNum+": "+m.message).join(" | "));
-  const attrs=[0,1,2].map(i=>({shaderLocation:i,offset:i*16,format:"float32x4"}));
+  const attrs=[0,1,2,3].map(i=>({shaderLocation:i,offset:i*16,format:"float32x4"}));
   const add={color:{srcFactor:"one",dstFactor:"one",operation:"add"},alpha:{srcFactor:"one",dstFactor:"one",operation:"add"}};
   const main=device.createRenderPipeline({layout:"auto",
     vertex:{module:mod,entryPoint:"vs",buffers:[{arrayStride:IF*4,stepMode:"instance",attributes:attrs}]},
@@ -1163,7 +1324,7 @@ function makeWebGL2(canvas,sc,onLost){
   const loc=(p,n)=>gl.getUniformLocation(p,n);
   const L={m:{A:loc(pm,"uA"),B:loc(pm,"uB"),C:loc(pm,"uC"),N:loc(pm,"nodes")},b:{A:loc(pbg,"uA"),B:loc(pbg,"uB"),C:loc(pbg,"uC")}};
   const mkVao=(buf)=>{ const v=gl.createVertexArray(); gl.bindVertexArray(v); gl.bindBuffer(gl.ARRAY_BUFFER,buf);
-    for(let i=0;i<3;i++){ gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i,4,gl.FLOAT,false,IF*4,i*16); gl.vertexAttribDivisor(i,1); } return v; };
+    for(let i=0;i<4;i++){ gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i,4,gl.FLOAT,false,IF*4,i*16); gl.vertexAttribDivisor(i,1); } return v; };
   const sbuf=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,sbuf); gl.bufferData(gl.ARRAY_BUFFER,sc.stat.byteLength,gl.DYNAMIC_DRAW);
   let pbuf=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,pbuf); gl.bufferData(gl.ARRAY_BUFFER,sc.part.byteLength,gl.DYNAMIC_DRAW);
   let vs=mkVao(sbuf), vp=mkVao(pbuf);
@@ -1208,7 +1369,9 @@ function makeCanvas2D(canvas,sc){
     const Cx=mx+ox/ol*L*.5, Cy=my+oy/ol*L*.5, f=ease(uu), g=1-f;
     return [g*g*A.x+2*g*f*Cx+f*f*B.x, g*g*A.y+2*g*f*Cy+f*f*B.y, 2*g*(Cx-A.x)+2*f*(B.x-Cx), 2*g*(Cy-A.y)+2*f*(B.y-Cy)];
   }
-  function spr(i,x,y,r,a){ ctx.globalAlpha=clamp(a,0,1); ctx.drawImage(sprites[i],x-r,y-r,r*2,r*2); }
+  const custom=new Map();
+  function spriteRGB(rgb){ const k=((rgb[0]*255)|0)+","+((rgb[1]*255)|0)+","+((rgb[2]*255)|0); let s=custom.get(k); if(!s){ s=document.createElement("canvas"); s.width=s.height=64; const x=s.getContext("2d"); const g=x.createRadialGradient(32,32,0,32,32,32); g.addColorStop(0,"rgba(255,255,255,1)"); g.addColorStop(.18,"rgba("+k+",.95)"); g.addColorStop(.5,"rgba("+k+",.28)"); g.addColorStop(1,"rgba("+k+",0)"); x.fillStyle=g; x.fillRect(0,0,64,64); if(custom.size>40) custom.clear(); custom.set(k,s); } return s; }
+  function spr(i,x,y,r,a,rgb){ ctx.globalAlpha=clamp(a,0,1); ctx.drawImage(rgb?spriteRGB(rgb):sprites[i],x-r,y-r,r*2,r*2); }
   return {name:"Canvas 2D",cap:260,
     setCap(){},
     resize(w,h){ canvas.width=w; canvas.height=h; dpr=w/sc.W; bgc=null; },
@@ -1235,17 +1398,17 @@ function makeCanvas2D(canvas,sc){
       // particles (CPU route evaluation, small cap)
       const p=sc2.part;
       for(let j=0;j<sc2.used;j++){ const o2=j*IF, k=p[o2]; const uu=(T-p[o2+4])/Math.max(p[o2+5],.001); if(uu<0||uu>1) continue;
-        const col=p[o2+7]|0, size=p[o2+6];
-        if(k===2){ const A=N[p[o2+1]]; if(!A) continue; const R=size*(1-Math.pow(1-uu,3)); ctx.globalAlpha=(1-uu)*.8; ctx.strokeStyle=`rgb(${COLS[col]})`; ctx.lineWidth=2; ctx.beginPath(); ctx.arc(A.x,A.y,R,0,TAU); ctx.stroke(); continue; }
+        const col=p[o2+7]|0, size=p[o2+6]; const crgb=p[o2+15]>0.5?[p[o2+12],p[o2+13],p[o2+14]]:null; const cstr=crgb?((crgb[0]*255)|0)+","+((crgb[1]*255)|0)+","+((crgb[2]*255)|0):COLS[col].join(",");
+        if(k===2){ const A=N[p[o2+1]]; if(!A) continue; const R=size*(1-Math.pow(1-uu,3)); ctx.globalAlpha=(1-uu)*.8; ctx.strokeStyle=`rgb(${cstr})`; ctx.lineWidth=2; ctx.beginPath(); ctx.arc(A.x,A.y,R,0,TAU); ctx.stroke(); continue; }
         const r=route(p,o2,uu); if(!r) continue; const env=Math.min(uu/.1,1)*Math.min((1-uu)/.1,1);
         if(k===4){ const dl=Math.hypot(r[2],r[3])||1, dx=r[2]/dl, dy=r[3]/dl, tl=size*7;
-          const gr=ctx.createLinearGradient(r[0],r[1],r[0]-dx*tl,r[1]-dy*tl); const c=COLS[col]; gr.addColorStop(0,`rgba(${c},${env})`); gr.addColorStop(1,`rgba(${c},0)`);
+          const gr=ctx.createLinearGradient(r[0],r[1],r[0]-dx*tl,r[1]-dy*tl); gr.addColorStop(0,`rgba(${cstr},${env})`); gr.addColorStop(1,`rgba(${cstr},0)`);
           ctx.globalAlpha=1; ctx.strokeStyle=gr; ctx.lineWidth=size*.9; ctx.lineCap="round"; ctx.beginPath(); ctx.moveTo(r[0],r[1]); ctx.lineTo(r[0]-dx*tl,r[1]-dy*tl); ctx.stroke(); spr(5,r[0],r[1],size*2.2,env); }
-        else spr(col,r[0],r[1],size*2.4,env*.9);
+        else spr(col,r[0],r[1],size*2.4,env*.9,crgb);
       }
       // nodes
-      for(let i=N.length-1;i>=1;i--){ const n=N[i]; if(n.appear<.02) continue; const col=n.kind==="share"?2:(n.connected?0:7);
-        const sz=n.size*(.35+.65*n.appear)*(1+.5*n.pulse); spr(col,n.x,n.y,sz*3.6,.45+.5*clamp(n.glow+n.pulse,0,1)); spr(5,n.x,n.y,sz*.9,.9);
+      for(let i=N.length-1;i>=1;i--){ const n=N[i]; if(n.appear<.02) continue; const col=n.kind==="share"?2:(n.connected?0:7); const nrgb=n.kind==="dev"&&n.connected?n.rgb:null;
+        const sz=n.size*(.35+.65*n.appear)*(1+.5*n.pulse); spr(col,n.x,n.y,sz*3.6,.45+.5*clamp(n.glow+n.pulse,0,1),nrgb); spr(5,n.x,n.y,sz*.9,.9);
         ctx.globalAlpha=.9; ctx.lineWidth=2.2; if(n.kind==="dev"&&n.connected){
           if(n.upN>.02){ ctx.strokeStyle="#27e8ff"; ctx.beginPath(); ctx.arc(n.x,n.y,sz*1.6,-Math.PI/2,-Math.PI/2-n.upN*TAU,true); ctx.stroke(); }
           if(n.dnN>.02){ ctx.strokeStyle="#ff4fd8"; ctx.beginPath(); ctx.arc(n.x,n.y,sz*1.92,-Math.PI/2,-Math.PI/2+n.dnN*TAU); ctx.stroke(); } }
@@ -1265,7 +1428,7 @@ const hero=(function(){
   const COARSE=window.matchMedia("(pointer: coarse)").matches||mqNarrow.matches;
   const CAPS={webgpu:2048,webgl2:1024,canvas:260};
   let be=null, tier="", notes=[], raf=0, last=0, visible=true, W=0, H=0, resScale=1, ema=16, slowN=0, ready=false;
-  let pending=[], lastActive=0, ldpr=1, labelsDirty=true, hover=null, destroyed=false, failCount=0;
+  let hadLinks=false, frames=0, pending=[], lastActive=0, ldpr=1, labelsDirty=true, hover=null, destroyed=false, failCount=0;
   const sc=scene;
   const intervalFor=()=>REDUCED?400:((sc.T-lastActive>2.5)?66:(COARSE?33:16));
   const tierName={webgpu:"WebGPU",webgl2:"WebGL2",canvas:"Canvas 2D"};
@@ -1320,7 +1483,7 @@ const hero=(function(){
     const dpr=Math.min(window.devicePixelRatio||1,COARSE?1.5:2)*resScale;
     if(!force&&w===W&&hh===H&&dpr===ldpr) return;
     W=w; H=hh; ldpr=dpr;
-    const top=($(".hero-top")?$(".hero-top").offsetHeight:90)-14, bot=60;
+    const top=($(".hero-top")?$(".hero-top").offsetHeight:90)-14, bot=($(".hero-foot")?$(".hero-foot").offsetHeight:60)+6;
     sc.layout(W,H,top,bot);
     if(be) be.resize(Math.max(1,Math.floor(W*dpr)),Math.max(1,Math.floor(H*dpr)));
     lbl.width=Math.floor(W*Math.min(dpr,2)); lbl.height=Math.floor(H*Math.min(dpr,2)); labelsDirty=true;
@@ -1365,35 +1528,66 @@ const hero=(function(){
     sc.energy+=((sc.up+sc.down)*0.9-sc.energy)*kr;
     sc.nodes[0].x=sc.cx; sc.nodes[0].y=sc.cy;
     if(pending.length){ for(let i=pending.length-1;i>=0;i--){ if(pending[i].at<=sc.T){ try{pending[i].fn();}catch(_){} pending.splice(i,1); } } }
-    for(let i=sc.chips.length-1;i>=0;i--) if(sc.T-sc.chips[i].t>3.4) sc.chips.splice(i,1);
-    if(sc.up>0.05||sc.down>0.05||sc.chips.length) active();
+    if(sc.up>0.05||sc.down>0.05) active();
     return moving;
   }
 
-  /* labels (2D overlay) ---------------------------------------------------- */
+  /* labels (2D overlay): placed greedily so they never overlap each other,
+     the nodes, the rate numbers or the caption strip ---------------------- */
   function trunc(s,n){ s=str(s); return s.length>n?s.slice(0,n-1)+"…":s; }
+  function labelScale(){ return clamp(window.innerWidth/1000,1,1.9)*(document.documentElement.classList.contains("present")?1.12:1); }
+  function hit(a,b){ return a.x<b.x+b.w&&a.x+a.w>b.x&&a.y<b.y+b.h&&a.y+a.h>b.y; }
+  /* box -> share links: dashed amber while pending, red when wrong, violet and alive while syncing */
+  function linkList(){
+    const out=[]; if(!S.sh.list.length) return out;
+    for(const s of S.sh.list){ const sn=sc.node("share",s.name); if(!sn||sn.appear<0.3) continue;
+      for(const b of s.boxes){ if(b.state==="removed") continue; const dn=sc.node("dev",b.device_id); if(!dn||dn.appear<0.3) continue;
+        const at=S.assignAt.get(b.device_id+"|"+s.name); const age=at==null?99:sc.T-at; const flash=Math.max(0,1-age/20);
+        const act=Math.min(1,(dn.upN+dn.dnN)*1.2); const near=hover===dn.key||hover===sn.key?0.5:0;
+        let a=b.state==="error"?1:b.state==="pending"?(dn.connected?0.8:0.3):Math.max(flash,act*0.7,near);
+        if(a>0.05) out.push({dn,sn,a,st:b.state,age}); } }
+    return out;
+  }
+  function drawAssignLinks(dp){
+    const L=linkList(); if(!L.length) return;
+    for(const l of L){
+      const A=l.sn, B=l.dn; const mx=(A.x+B.x)/2, my=(A.y+B.y)/2, len=Math.hypot(B.x-A.x,B.y-A.y)||1; let ox=mx-sc.cx, oy=my-sc.cy; let ol=Math.hypot(ox,oy); if(ol<1){ ox=-(B.y-A.y); oy=B.x-A.x; ol=Math.hypot(ox,oy)||1; }
+      const cx=mx+ox/ol*len*0.5, cy=my+oy/ol*len*0.5;
+      const col=l.st==="error"?"255,92,120":l.st==="pending"?"255,178,61":"169,139,255";
+      lctx.save(); lctx.lineCap="round"; lctx.beginPath(); lctx.moveTo(A.x,A.y); lctx.quadraticCurveTo(cx,cy,B.x,B.y);
+      lctx.strokeStyle="rgba("+col+","+(0.12+0.28*l.a)+")"; lctx.lineWidth=7; lctx.stroke();
+      lctx.setLineDash(l.st==="syncing"?[10,9]:[5,9]); lctx.lineDashOffset=REDUCED?0:-sc.T*(l.st==="syncing"?46:10);
+      lctx.strokeStyle="rgba("+col+","+(0.45+0.5*l.a)+")"; lctx.lineWidth=2.2; lctx.stroke(); lctx.restore();
+    }
+  }
   function drawLabels(){
     const dp=Math.min(ldpr,2); lctx.setTransform(dp,0,0,dp,0,0); lctx.clearRect(0,0,W,H);
-    lctx.textAlign="center"; lctx.textBaseline="middle"; lctx.lineJoin="round";
-    const devs=sc.nodes.filter(n=>n.kind==="dev"); const many=devs.length>12;
-    const font=(w,s)=>lctx.font=w+" "+s+"px "+getComputedStyle(document.body).fontFamily;
-    const txt=(t,x,y,col,stroke)=>{ lctx.lineWidth=4; lctx.strokeStyle="rgba(3,5,11,.92)"; lctx.strokeText(t,x,y); lctx.fillStyle=col; lctx.fillText(t,x,y); };
-    for(let i=1;i<sc.nodes.length;i++){
-      const n=sc.nodes[i]; if(n.appear<0.4) continue;
-      const show=!many||n.kind==="share"||n.pulse>0.15||n.isNew||hover===n.key||(n.upN+n.dnN>0.2);
-      if(!show) continue;
-      font(700,13*Math.min(1.25,sc.sizeK));
-      const y=n.y+n.size*2.5+11;
-      const nm2=trunc(n.name,13); const hw=lctx.measureText(nm2).width/2+4;
-      txt(nm2,clamp(n.x,hw,W-hw),y,n.kind==="share"?"#cdbfff":(n.connected?"#eaf1ff":"#8391b3"));
-      if(n.isNew){ const a=0.6+0.4*Math.sin(sc.T*8); font(800,12); const w=lctx.measureText("NEW BOX").width+14; lctx.fillStyle=`rgba(182,255,58,${a})`; const yy=n.y-n.size*2.9-10;
-        lctx.beginPath(); lctx.roundRect?lctx.roundRect(n.x-w/2,yy-10,w,20,10):lctx.rect(n.x-w/2,yy-10,w,20); lctx.fill(); lctx.fillStyle="#102000"; lctx.fillText("NEW BOX",n.x,yy+1); }
+    lctx.textAlign="left"; lctx.textBaseline="middle"; lctx.lineJoin="round";
+    const ff=getComputedStyle(document.body).fontFamily; const k=labelScale()*(COARSE?1.04:1);
+    drawAssignLinks(dp);
+    const placed=[]; const topBand=Math.max(0,sc.padT+10), botBand=Math.max(0,H-sc.padB);
+    placed.push({x:0,y:0,w:W,h:topBand},{x:0,y:botBand,w:W,h:H-botBand});
+    for(const n of sc.nodes){ const r=Math.max(n.size*2.4,12); placed.push({x:n.x-r,y:n.y-r,w:r*2,h:r*2}); }
+    const hot=n=>sc.T-(n.hot||-9)<2.6;
+    const order=sc.nodes.slice(1).filter(n=>n.appear>=0.4).sort((a,b)=>((hot(b)|0)+(b.isNew?2:0)+(hover===b.key?2:0))-((hot(a)|0)+(a.isNew?2:0)+(hover===a.key?2:0))||((b.kind==="dev"&&b.connected)|0)-((a.kind==="dev"&&a.connected)|0));
+    const many=order.length>14; let shown=0; const cap=COARSE?16:28;
+    for(const n of order){
+      const isHot=hot(n)||n.isNew||hover===n.key;
+      if(many&&!isHot&&!(n.kind==="share")&&(n.upN+n.dnN)<0.2) continue;
+      if(shown>=cap&&!isHot) continue;
+      const fs=(isHot?14.5:13)*k; lctx.font=(isHot?800:700)+" "+fs+"px "+ff;
+      const text=trunc(n.name,isHot?24:16); const tw=lctx.measureText(text).width, th=fs+4;
+      const g=n.size*2.2+3;
+      const cands=[[n.x-tw/2,n.y+g],[n.x-tw/2,n.y-g-th],[n.x+g,n.y-th/2],[n.x-g-tw,n.y-th/2],[n.x-tw/2,n.y+g+th],[n.x-tw/2,n.y-g-th*2]];
+      let pos=null;
+      for(const c of cands){ const r={x:clamp(c[0],4,W-tw-4),y:c[1],w:tw,h:th}; if(placed.every(p=>!hit(r,p)||p.node===n)){ pos=r; break; } }
+      if(!pos){ if(!isHot) continue; pos={x:clamp(cands[0][0],4,W-tw-4),y:cands[0][1],w:tw,h:th}; }
+      placed.push(pos); shown++;
+      const col=n.kind==="share"?"#d4c8ff":(n.connected?(isHot?"#ffffff":boxCSS(n.id)):"#8391b3");
+      lctx.lineWidth=4; lctx.strokeStyle="rgba(3,5,11,.94)"; lctx.strokeText(text,pos.x,pos.y+th/2); lctx.fillStyle=col; lctx.fillText(text,pos.x,pos.y+th/2);
+      if(n.isNew){ const a=0.6+0.4*Math.sin(sc.T*8); lctx.font="800 "+(12*k)+"px "+ff; const lab="NEW BOX"; const w=lctx.measureText(lab).width+14; const yy=n.y-n.size*3.3-10;
+        lctx.fillStyle="rgba(182,255,58,"+a+")"; lctx.beginPath(); lctx.roundRect?lctx.roundRect(n.x-w/2,yy-10,w,20,10):lctx.rect(n.x-w/2,yy-10,w,20); lctx.fill(); lctx.fillStyle="#102000"; lctx.textAlign="center"; lctx.fillText(lab,n.x,yy+1); lctx.textAlign="left"; }
     }
-    sc.chips.forEach((c,ci)=>{
-      const n=sc.nodes[c.idx]; if(!n) return; const age=sc.T-c.t; const rise=REDUCED?0:Math.min(1,age/2.2);
-      const a=clamp(1-Math.pow(age/3.4,3),0,1); const y=n.y-n.size*2.5-16-rise*28-(ci%3)*16; lctx.globalAlpha=a; font(700,13*Math.min(1.2,sc.sizeK));
-      const tw=lctx.measureText(c.text).width/2+8; txt(c.text,clamp(n.x,tw,W-tw),y,c.col); lctx.globalAlpha=1;
-    });
     labelsDirty=false;
   }
 
@@ -1405,10 +1599,11 @@ const hero=(function(){
     const need=intervalFor();
     if(now-last<need-2){ raf=requestAnimationFrame(loop); return; }
     const dtms=now-last; const dt=Math.min(dtms,100)/1000; last=now;
-    const moving=update(dt,now);
+    const moving=update(dt,now); frames++;
     sc.buildStatic();
     try{ be.frame(sc,{tw:cv.width,th:cv.height}); }catch(e){ console.error("frame",e); if(++failCount>2){ notes.push(tier+": "+e.message); fallbackFrom(tier); return; } }
-    if(labelsDirty||moving||sc.chips.length||sc.nodes.some(n=>n.isNew)) drawLabels();
+    const nLinks=linkList().length;
+    if(labelsDirty||moving||sc.nodes.some(n=>n.isNew||(sc.T-(n.hot||-9)<2.8))||nLinks||hadLinks) drawLabels(); hadLinks=nLinks>0;
     // governor: if frames take much longer than the budget, step the resolution down (never up: keeps it calm)
     if(need<=33&&!REDUCED){ ema=ema*0.92+dtms*0.08; if(ema>need*1.7){ if(++slowN>60&&resScale>0.55){ resScale=Math.max(0.55,resScale*0.8); slowN=0; ema=need; sizeAll(true); } } else slowN=Math.max(0,slowN-1); }
     raf=requestAnimationFrame(loop);
@@ -1418,49 +1613,60 @@ const hero=(function(){
   mqRM.addEventListener&&mqRM.addEventListener("change",e=>{ REDUCED=e.matches; kick(); });
 
   /* public: real events -> motion ---------------------------------------- */
-  function chip(idx,text,col){ while(sc.chips.length>=(REDUCED?3:6)) sc.chips.shift(); sc.chips.push({idx,text,col,t:sc.T}); active(); kick(); }
-  function ripple(idx,col,size,delay){ sc.spawn(2,idx,0,0,sc.T+(delay||0),1.2,size,col); }
-  const cA={0:"#7df3ff",1:"#ff9de9",3:"#d4ff7a",4:"#ff9aab",5:"#ffffff"};
-  function transfer(a,label){
+  function ripple(idx,col,size,delay,rgb){ sc.spawn(2,idx,0,0,sc.T+(delay||0),1.2,size,col,rgb); }
+  function hotOn(n){ if(n) n.hot=sc.T; labelsDirty=true; }
+  function transfer(a){
     const dev=sc.node("dev",a.device); if(!dev||!ready) return;
     active(); kick();
-    const up=a.direction!=="down"; const sh=a.share?sc.node("share",a.share):null;
-    const size=clamp(3+Math.log10(num(a.bytes)+10)*0.9,3.6,8);
-    if(dev.lastC&&sc.T-dev.lastC<0.18&&sc.chips.length>3) { dev.pulse=Math.max(dev.pulse,0.6); return; }
+    const up=a.direction!=="down"; const sh=a.share?sc.node("share",a.share):null; const rgb=dev.rgb||[1,1,1];
+    const size=clamp(3.4+Math.log10(num(a.bytes)+10)*0.95,4,8.5);
+    hotOn(dev); if(sh) hotOn(sh);
+    if(dev.lastC&&sc.T-dev.lastC<0.15) { dev.pulse=Math.max(dev.pulse,0.6); return; }
     dev.lastC=sc.T;
-    if(REDUCED){ dev.pulse=1; if(sh) sh.pulse=1; sc.flare=Math.min(1.2,sc.flare+0.4); chip(dev.idx,label,up?cA[0]:cA[1]); return; }
+    if(REDUCED){ dev.pulse=1; if(sh) sh.pulse=1; sc.flare=Math.min(1.2,sc.flare+0.4); return; }
     if(up){
       dev.pulse=1;
-      if(sh){ sc.spawn(4,dev.idx,sh.idx,0,sc.T,1.7,size,0); after(0.85,()=>{ sc.flare=Math.min(1.4,sc.flare+0.5); }); after(1.7,()=>{ sh.pulse=1; ripple(sh.idx,2,34*sc.sizeK); }); }
-      else { sc.spawn(4,dev.idx,0,-1,sc.T,1.1,size,0); after(1.1,()=>{ sc.flare=Math.min(1.4,sc.flare+0.5); }); }
-      ripple(dev.idx,0,26*sc.sizeK);
+      if(sh){ sc.spawn(4,dev.idx,sh.idx,0,sc.T,1.7,size,0,rgb); after(0.85,()=>{ sc.flare=Math.min(1.4,sc.flare+0.5); }); after(1.7,()=>{ sh.pulse=1; ripple(sh.idx,2,34*sc.sizeK,0,rgb); }); }
+      else { sc.spawn(4,dev.idx,0,-1,sc.T,1.1,size,0,rgb); after(1.1,()=>{ sc.flare=Math.min(1.4,sc.flare+0.5); }); }
+      ripple(dev.idx,0,28*sc.sizeK,0,rgb);
     } else {
-      if(sh){ sc.spawn(4,sh.idx,dev.idx,0,sc.T,1.7,size,1); sh.pulse=0.8; after(0.85,()=>{ sc.flare=Math.min(1.4,sc.flare+0.35); }); }
-      else sc.spawn(4,0,dev.idx,-1,sc.T,1.1,size,1);
-      after(sh?1.7:1.1,()=>{ dev.pulse=1; ripple(dev.idx,1,30*sc.sizeK); });
+      if(sh){ sc.spawn(4,sh.idx,dev.idx,0,sc.T,1.7,size,1,rgb); sh.pulse=0.9; after(0.85,()=>{ sc.flare=Math.min(1.4,sc.flare+0.35); }); }
+      else sc.spawn(4,0,dev.idx,-1,sc.T,1.1,size,1,rgb);
+      after(sh?1.7:1.1,()=>{ dev.pulse=1; hotOn(dev); ripple(dev.idx,1,32*sc.sizeK,0,rgb); });
     }
-    chip(dev.idx,label,up?cA[0]:cA[1]);
   }
-  function peer(reqId,srvId,bytes,label){
+  function peer(reqId,srvId,bytes){
     const A=sc.node("dev",srvId), B=sc.node("dev",reqId); if(!B||!ready) return;
-    active(); kick();
-    if(!A){ B.pulse=1; chip(B.idx,label,cA[3]); return; }
-    if(REDUCED){ A.pulse=B.pulse=1; chip(B.idx,label,cA[3]); return; }
-    const size=clamp(3.6+Math.log10(num(bytes)+10)*0.8,4,8);
-    sc.spawn(4,A.idx,B.idx,-2,sc.T,1.6,size,3);
-    for(let i=0;i<12;i++) sc.spawn(0,A.idx,B.idx,-2,sc.T+i*0.09,1.5,2.6,3);
-    A.pulse=1; after(1.6,()=>{ B.pulse=1; ripple(B.idx,3,36*sc.sizeK); });
-    chip(B.idx,label,cA[3]);
+    active(); kick(); hotOn(A); hotOn(B);
+    if(!A){ B.pulse=1; return; }
+    if(REDUCED){ A.pulse=B.pulse=1; return; }
+    const size=clamp(3.8+Math.log10(num(bytes)+10)*0.8,4.4,8.5); const lime=[0.71,1,0.23];
+    sc.spawn(4,A.idx,B.idx,-2,sc.T,1.6,size,3,lime);
+    for(let i=0;i<12;i++) sc.spawn(0,A.idx,B.idx,-2,sc.T+i*0.09,1.5,2.6,3,lime);
+    A.pulse=1; after(1.6,()=>{ B.pulse=1; ripple(B.idx,3,36*sc.sizeK,0,lime); });
   }
-  function connected(id,on){ const n=sc.node("dev",id); if(!n||!ready) return; n.pulse=1; if(on){ ripple(n.idx,3,30*sc.sizeK); } else { ripple(n.idx,4,24*sc.sizeK); } active(); kick(); }
+  function connected(id,on){ const n=sc.node("dev",id); if(!n||!ready) return; n.pulse=1; hotOn(n); if(on){ ripple(n.idx,3,30*sc.sizeK); } else { ripple(n.idx,4,24*sc.sizeK); } active(); kick(); }
   function arrive(id,name){
-    const n=sc.node("dev",id); if(!n) return; n.isNew=sc.T; n.pulse=1; sc.flare=1.4; labelsDirty=true;
+    const n=sc.node("dev",id); if(!n) return; n.isNew=sc.T; n.pulse=1; sc.flare=1.4; labelsDirty=true; hotOn(n);
     for(let i=0;i<3;i++){ ripple(n.idx,3,60*sc.sizeK+i*26,i*0.28); ripple(0,0,sc.R*0.9,i*0.4); }
     if(!REDUCED) for(let i=0;i<24;i++) sc.spawn(0,0,n.idx,-1,sc.T+i*0.04,1.0,3.4,3);
-    chip(n.idx,"joined: "+trunc(name||n.name,14),cA[3]); active(); kick();
+    active(); kick();
+  }
+  function assign(devId,share,state){
+    const dev=sc.node("dev",devId), sh=sc.node("share",share); if(!ready||(!dev&&!sh)) return;
+    active(); kick(); hotOn(dev); hotOn(sh); labelsDirty=true;
+    if(dev) dev.pulse=1; if(sh) sh.pulse=Math.max(sh.pulse,0.8);
+    if(REDUCED||state==="removed"||!dev||!sh) return;
+    const rgb=dev.rgb||[1,1,1];
+    if(state==="error"){ ripple(dev.idx,4,44*sc.sizeK); return; }
+    // the share hands itself to the box: a comet and a stream along the violet arc, then a ring on arrival
+    sc.spawn(4,sh.idx,dev.idx,-2,sc.T,1.9,6.5,2,rgb);
+    for(let i=0;i<10;i++) sc.spawn(0,sh.idx,dev.idx,-2,sc.T+i*0.1,1.7,2.8,2);
+    ripple(sh.idx,2,40*sc.sizeK,0,rgb);
+    after(1.9,()=>{ dev.pulse=1; hotOn(dev); ripple(dev.idx,2,40*sc.sizeK,0,rgb); sc.flare=Math.min(1.2,sc.flare+0.35); });
   }
   function flare(v){ sc.flare=Math.min(1.4,sc.flare+(v||0.5)); active(); kick(); }
-  function sync(){ sc.sync(activeClients(),S.shares); labelsDirty=true; kick(); }
+  function sync(){ sc.sync(activeClients(),shareNodes()); labelsDirty=true; kick(); }
   function rates(){ // push smoothed targets from latest client rates
     for(const c of S.clients.values()){ const n=sc.node("dev",c.id); if(!n) continue; n.connected=!!c.connected&&!c.revoked; n.upT=n.connected?sc.norm(c.up_bps):0; n.dnT=n.connected?sc.norm(c.down_bps):0; }
     if(sc.nodes.some(n=>n.upT>0||n.dnT>0)||S.live.up_bps>0||S.live.down_bps>0) active();
@@ -1478,7 +1684,8 @@ const hero=(function(){
     box.addEventListener("click",e=>{ if(e.target.closest("button,a,.hero-empty .box")) return; const n=hit(e); if(!n) return;
       if(n.kind==="dev") routeHooks.openClient&&routeHooks.openClient(n.id); else routeHooks.shareFilter&&routeHooks.shareFilter(n.id); });
   }
-  return {init,sync,rates,transfer,peer,connected,arrive,flare,kick,tierInfo,get tier(){return tier;},get ready(){return ready;},resize:()=>sizeAll(true),
+  Object.defineProperty(window,"__dbxStats",{get:()=>({frames,tier,hidden:document.hidden,reduced:REDUCED,particles:sc.used,running:!!raf,interval:intervalFor()})});
+  return {init,sync,rates,transfer,peer,connected,arrive,assign,flare,kick,tierInfo,get tier(){return tier;},get ready(){return ready;},resize:()=>sizeAll(true),
     debug(){ return {tier,notes,W,H,resScale,cap:sc.cap,used:sc.used,nodes:sc.nodes.length,ema}; }};
 })();
 
@@ -1496,6 +1703,7 @@ function pathEl(p){
 function inferredTag(a){ return a&&a.inferred?h("span",{class:"inf",title:INFER_TIP,text:"inferred",tabindex:"0","aria-label":"inferred download. "+INFER_TIP}):null; }
 function fileCount(a){ return Math.max(num(a.file_count),actFiles(a).length); }
 function actKind(a){ // icon class + icon name
+  if(a.type==="enroll") return ["c","plus"]; if(a.type==="enroll_cancel") return ["x","x"]; if(a.type==="revoke") return ["e","unlink"];
   if(a.type==="peer") return ["c","link"];
   if(a.type==="connect") return ["c","bolt"];
   if(a.type==="disconnect") return ["x","unlink"];
@@ -1556,7 +1764,7 @@ function rateCell(c){
   return [up,dn];
 }
 function buildCrow(c,showAddr){
-  const el=h("button",{type:"button",class:"crow","data-id":c.id,"aria-label":"Open "+c.name,"data-tour":"client"});
+  const el=h("button",{type:"button",class:"crow","data-id":c.id,"aria-label":"Open "+nameOf(c.id),"data-tour":"client"});
   const r={st:h("span",{class:"st","aria-hidden":"true"}),nm:h("span",{class:"nm"}),sub:h("span",{class:"sub"}),lt:h("span",{class:"lt"}),
     ru:h("span",{class:"u"}),rd:h("span",{class:"d"}),rts:h("span",{class:"rts"}),bar:h("i",{class:"bar","aria-hidden":"true"})};
   r.rts.append(r.ru,h("br"),r.rd);
@@ -1570,7 +1778,7 @@ function setRateSpan(sp,iconName,bps,cls){
 }
 function updateCrow(el,c,showAddr){
   const r=el._r; el.className="crow"+(c.connected?" on":"")+(c.revoked?" rv":"");
-  r.nm.textContent=c.name; r.nm.title=c.name;
+  clear(r.nm); r.nm.append(...nameNodes(c.id,c.name)); r.nm.title=nameOf(c.id); el.style.setProperty("--bx",boxCSS(c.id));
   if(c.connected&&c.stream_count>1){ r.nm.append(h("em",{text:c.stream_count+" streams"})); }
   r.sub.textContent=c.connected?(c.connected_since?"connected "+durShort((Date.now()-c.connected_since)/1000):"connected"):"offline";
   const [u,d]=rateCell(c);
@@ -1601,6 +1809,7 @@ function optionsBlock(title,text,items,extra){
 }
 const CLIENTS_FRONT=()=>mqNarrow.matches?5:8;
 renderers.clients=function(){
+  renderers.strip();
   const list=$("#cList"); const conn=connectedClients(); const all=activeClients();
   $("#cCount").textContent=conn.length?conn.length+" of "+all.length:"";
   const show=conn.slice(0,CLIENTS_FRONT());
@@ -1620,10 +1829,50 @@ renderers.clients=function(){
   $("#cMore").firstChild.textContent=conn.length>show.length?"All "+conn.length+" connected boxes ":"Boxes and setup ";
 };
 
+function buildChip(c){
+  const el=h("button",{type:"button",class:"chipb"}); const r={sw:h("i",{class:"sw","aria-hidden":"true"}),nm:h("b"),rt:h("span",{class:"r"})};
+  el.append(r.sw,r.nm,r.rt); el._r=r; el.addEventListener("click",()=>openClient(c.id)); return el;
+}
+function updateChip(el,c){
+  const r=el._r; el.className="chipb"+(c.connected?" on":""); el.style.setProperty("--bx",boxCSS(c.id)); el.setAttribute("aria-label",nameOf(c.id)+(c.connected?", connected":", offline")+". Open details.");
+  const nn=nameOf(c.id); if(r.nm.textContent!==nn) r.nm.textContent=nn;
+  const u=c.connected?c.up_bps:0, d=c.connected?c.down_bps:0; const t=u>d?["u","↑ "+fmtRateS(u)]:d>0?["d","↓ "+fmtRateS(d)]:["","idle"]; if(r.rt.textContent!==t[1]){ r.rt.className="r "+t[0]; r.rt.textContent=t[1]; }
+}
+renderers.strip=function(){
+  const nav=$("#strip"); const list=connectedClients().slice(0,14);
+  reconcile(nav,list,c=>c.id,buildChip,updateChip);
+};
 /* ---- front: latest files feed ------------------------------------------- */
 function feedPush(it){
   it.id=++S.feedSeq; S.feed.unshift(it); if(S.feed.length>FEED_MAX) S.feed.length=FEED_MAX; mark("feed");
 }
+/* names and sentences: every transfer reads "box -> hub -> share" or the reverse */
+function nameNodes(id,hint){ const n=S.names.get(id)||hint||shortId(id)||"unknown box"; const out=[n]; if(isDup(id)) out.push(h("span",{class:"tg",title:"Two boxes share this name. This short tag tells them apart.",text:"#"+idTag(id)})); return out; }
+function boxSpan(id,hint){ const b=h("b",{class:"bx"},...nameNodes(id,hint)); b.style.color=boxCSS(id); return b; }
+function routeEl(a){
+  const up=a.direction!=="down"; const dev=boxSpan(a.device); const hub=h("span",{class:"hubw",text:"hub"});
+  const arrow=()=>h("span",{class:"arr","aria-hidden":"true",text:"→"});
+  const sh=a.share?h("span",{class:"sh",text:a.share}):null;
+  const seq=up?[dev,arrow(),hub,sh?arrow():null,sh]:[sh,sh?arrow():null,hub,arrow(),dev];
+  const w=h("span",{class:"route"},...seq);
+  w.setAttribute("aria-label",up?nameOf(a.device)+" uploaded to the hub"+(a.share?", share "+a.share:""):(a.share?"share "+a.share+" to the hub to ":"hub to ")+nameOf(a.device));
+  return w;
+}
+function fileLine(a,cls){
+  const rp=repPath(a), n=fileCount(a);
+  const fn=rp?basename(rp):(n>0?plural(n,"file"):"no file names");
+  return h("span",{class:cls||"nf"},h("span",{class:"fn",title:rp,text:fn+(rp&&n>1?"  +"+(n-1)+" more":"")}),h("span",{class:"sz",text:"· "+fmtB(a.bytes)}),a.inferred?inferredTag(a):null);
+}
+function basename(p){ const i=p.lastIndexOf("/"); return i>=0?p.slice(i+1):p; }
+function setNow(a){
+  const el=$("#nowLine"); if(!el) return; S.nowAt=Date.now(); clear(el); el.className="now"; el.style.animation="none"; void el.offsetWidth; el.style.animation="";
+  if(a.type==="peer"){ el.append(h("span",{class:"route"},boxSpan(a.peer),h("span",{class:"arr","aria-hidden":"true",text:"⇄"}),boxSpan(a.device),h("span",{class:"hubw",text:"directly, not via the hub"})),h("span",{class:"nf"},h("span",{class:"fn",text:"same network"}),h("span",{class:"sz",text:"· "+fmtB(a.bytes)}))); return; }
+  if(a.type==="transfer"){ el.append(routeEl(a),fileLine(a)); return; }
+  if(a.type==="assignment"){ el.append(h("span",{class:"route"},h("span",{class:"sh",text:a.share}),h("span",{class:"arr","aria-hidden":"true",text:"→"}),boxSpan(a.device)),h("span",{class:"nf"},h("span",{class:"fn",text:a.state==="error"?(a.error||"could not sync"):a.state==="syncing"?"now syncing":a.state==="pending"?"given, waiting for the box":"stopped syncing"}))); return; }
+  el.append(h("span",{class:"route"},boxSpan(a.device),h("span",{class:"hubw",text:a.type==="connect"?"connected":a.type==="disconnect"?"disconnected":str(a.type)})));
+}
+function setNowIdle(){ const el=$("#nowLine"); if(!el||el.classList.contains("idle")) return; clear(el); el.className="now idle"; el.append(h("span",{text:connectedClients().length?"Quiet for now. The next file shows up here the moment it moves.":"Waiting for a box to connect."})); }
+
 function buildFrow(it){
   const el=h("button",{type:"button",class:"frow"}); el._r={};
   el.addEventListener("click",()=>{ if(it.device&&S.clients.has(it.device)) openClient(it.device); else go("#/log"); });
@@ -1632,20 +1881,24 @@ function buildFrow(it){
 function updateFrow(el,it){
   if(el._done) return; el._done=true;
   const a=it.act; const [cls,ic]=it.kind==="act"?actKind(a):[it.cls,it.icon];
-  clear(el);
-  const l1=h("span",{class:"l1"},h("b",{text:nameOf(it.device,it.name)}));
-  const l2=h("span",{class:"l2"}); const rt=h("span",{class:"rt"});
-  if(it.share) l1.append(h("span",{class:"sh",text:it.share}));
+  clear(el); if(it.device) el.style.setProperty("--bx",boxCSS(it.device));
+  let l1,l2=h("span",{class:"l2"}); const rt=h("span",{class:"rt"});
   if(it.kind==="act"&&a.type==="transfer"){
-    const [pn,extra]=summaryOf(a); l2.append(pn||h("span",{text:extra}),pn&&extra?h("span",{class:"more1",text:extra,style:"color:var(--ink3);flex:none"}):null); if(inferredTag(a)) l1.append(inferredTag(a));
+    l1=h("span",{class:"l1"},routeEl(a)); const [pn,extra]=summaryOf(a);
+    l2.append(pn||h("span",{text:extra}),pn&&extra?h("span",{class:"more1",text:extra,style:"color:var(--ink3);flex:none"}):null,inferredTag(a));
     rt.append(h("span",{class:"sz",text:fmtB(a.bytes)}));
-  } else l2.append(h("span",{text:it.text||""}));
+  } else if(it.kind==="act"&&a.type==="peer"){
+    l1=h("span",{class:"l1"},h("span",{class:"route"},boxSpan(a.peer),h("span",{class:"arr","aria-hidden":"true",text:"→"}),boxSpan(a.device),h("span",{class:"hubw",text:"direct"})));
+    l2.append(h("span",{text:"same network, not via the hub"})); rt.append(h("span",{class:"sz",text:fmtB(a.bytes)}));
+  } else {
+    l1=h("span",{class:"l1"},boxSpan(it.device,it.name)); l2.append(h("span",{text:it.text||""}));
+  }
   rt.append(h("span",{class:"ago","data-ago":it.ts,text:ago(it.ts)}));
   el.append(h("span",{class:"fic "+cls},icon(ic)),l1,l2,rt);
   el.setAttribute("aria-label",(it.text||"")+" "+nameOf(it.device,it.name));
 }
 renderers.feed=function(){
-  const list=$("#fList"); const lim=mqNarrow.matches?7:10; const items=S.feed.slice(0,lim);
+  const list=$("#fList"); const lim=document.documentElement.classList.contains("present")?6:(mqNarrow.matches?6:9); const items=S.feed.slice(0,lim);
   if(!items.length){
     for(const ch of Array.from(list.children)) ch.remove();
     list.append(optionsBlock("No files have moved yet","Files appear here the instant a box syncs one, with its real path and size.",[
@@ -1658,7 +1911,7 @@ renderers.feed=function(){
 /* ---- front: stats, hero empty -------------------------------------------- */
 renderers.stats=function(){
   $("#sOn").textContent=NF.format(connectedClients().length);
-  $("#sSh").textContent=NF.format(S.shares.length||num(S.totals.shares));
+  $("#sSh").textContent=NF.format(Math.max(S.sh.list.length,S.shares.length,num(S.totals.shares)));
   $("#sSn").textContent=NF.format(num(S.totals.snapshots));
   $("#sBy").textContent=fmtB(S.totals.bytes);
   const up=S.hub.uptime_s+(Date.now()-S.upAt)/1000; $("#sUp").textContent=durShort(up).replace(/^(\d+)([smhd])$/,"$1$2");
@@ -1671,9 +1924,19 @@ renderers.stats=function(){
   } else if(!none&&!he.hidden){ he.hidden=true; clear(he); }
 };
 
+/* ---- presentation layout: auto at 1600px and wider, or toggled with the button ---- */
+function applyPresent(){
+  let pref=null; try{ pref=localStorage.getItem("dbx.present"); }catch(_){}
+  const on=pref==="1"||(pref===null&&window.innerWidth>=1600);
+  const root=document.documentElement; if(root.classList.contains("present")!==on){ root.classList.toggle("present",on); hero.resize(); mark("feed","clients"); }
+  const b=$("#presentBtn"); if(b) b.setAttribute("aria-pressed",on?"true":"false");
+}
+$("#presentBtn").addEventListener("click",()=>{ const on=!document.documentElement.classList.contains("present"); try{ localStorage.setItem("dbx.present",on?"1":"0"); }catch(_){} applyPresent(); });
+window.addEventListener("resize",applyPresent);
 /* ---- relative timestamps: one cheap timer, only while visible ------------ */
 setInterval(()=>{ if(document.hidden) return;
   for(const el of document.querySelectorAll("[data-ago]")){ const t=num(el.dataset.ago); const s=ago(t); if(el.textContent!==s) el.textContent=s; }
+  if(S.nowAt&&Date.now()-S.nowAt>30000) setNowIdle();
   mark("stats");
 },5000);
 
@@ -1685,11 +1948,11 @@ function buildCard(c){
 }
 function kvRow(label,val,cls){ return h("div",null,h("dt",{text:label}),h("dd",{class:cls||"",text:val})); }
 function updateCard(el,c){
-  const sig=[c.name,c.connected,c.revoked,c.remote_address,c.connected_since,c.last_seen,c.bytes_up,c.bytes_down,JSON.stringify(c.shares),c.principal,c.up_bps,c.down_bps,S.admin,c.peer_bytes_in,c.peer_bytes_out].join("|");
+  const sig=[nameOf(c.id),c.connected,c.revoked,c.remote_address,c.connected_since,c.last_seen,c.bytes_up,c.bytes_down,JSON.stringify(assignmentsOn(c.id)),c.principal,c.up_bps,c.down_bps,S.admin,c.peer_bytes_in,c.peer_bytes_out].join("|");
   if(el._sig===sig) return; el._sig=sig;
-  el.className="card"+(c.connected?" on":"")+(c.revoked?" rv":""); clear(el);
+  el.className="card"+(c.connected?" on":"")+(c.revoked?" rv":""); el.style.setProperty("--bx",boxCSS(c.id)); clear(el);
   const state=c.revoked?["Revoked","bad"]:c.connected?["Connected","ok"]:["Offline",""];
-  el.append(h("div",{class:"chead"},h("span",{class:"st","aria-hidden":"true"}),h("h3",{text:c.name,title:c.name}),h("span",{class:"pill "+state[1],text:state[0]})));
+  el.append(h("div",{class:"chead"},h("span",{class:"st","aria-hidden":"true"}),h("h3",{title:nameOf(c.id)},...nameNodes(c.id,c.name)),h("span",{class:"pill "+state[1],text:state[0]})));
   const kv=h("dl",{class:"kv"});
   kv.append(kvRow("Box ID",c.id,"mono"));
   kv.append(kvRow("Address",c.connected?(c.remote_address||"unknown"):"not connected","mono"));
@@ -1697,7 +1960,8 @@ function updateCard(el,c){
   kv.append(kvRow("Last seen",c.connected?"now":(c.last_seen?ago(c.last_seen):(c.last_transfer?ago(c.last_transfer.ts):"never"))));
   if(c.principal) kv.append(kvRow("Signed in as",c.principal));
   const shd=h("dd"); const chips=h("span",{class:"chips"});
-  if(c.shares&&c.shares.length) for(const s of c.shares){ chips.append(h("span",{class:"chip"+(s.writable===false?" ro":"")},s.name,s.role?h("em",{text:s.role}):null,s.writable===false?h("em",{text:"read-only"}):null)); }
+  const asg=assignmentsOn(c.id);
+  if(asg.length) for(const a of asg){ chips.append(h("span",{class:"chip"+(a.mode==="ro"?" ro":"")+(a.state==="error"?" s-error":a.state==="pending"?" s-pending":"")},h("i",{class:"sdot","aria-hidden":"true"}),a.share,h("em",{text:a.mode==="ro"?"read-only":"read-write"}),a.state==="error"?h("em",{text:"error"}):a.state==="pending"?h("em",{text:"pending"}):null)); }
   else chips.append(h("span",{style:"color:var(--ink3)",text:c.shares?"no shares yet":"not reported by this hub"}));
   shd.append(chips); kv.append(h("div",null,h("dt",{text:"Shares"}),shd));
   kv.append(kvRow("Sent to hub",fmtB(c.bytes_up)+(c.connected&&c.up_bps>0?" · "+fmtRateS(c.up_bps):""),"mono"));
@@ -1705,9 +1969,10 @@ function updateCard(el,c){
   if(c.peer_bytes_in!=null||c.peer_bytes_out!=null) kv.append(kvRow("Direct (LAN) traffic","in "+fmtB(c.peer_bytes_in)+" · out "+fmtB(c.peer_bytes_out),"mono"));
   el.append(kv);
   const act=h("div",{class:"cact"});
+  if(!c.revoked) act.append(h("button",{class:"btn pri",type:"button","data-tour":"box-shares-btn","aria-label":"Shares on "+nameOf(c.id),on:{click:()=>{ S.drawerAdd=false; openClient(c.id); }}},icon("share"),"Shares…"));
   act.append(h("button",{class:"btn",type:"button",on:{click:()=>openClient(c.id)}},icon("file"),"Files and activity"));
   if(c.revoked) act.append(h("span",{class:"pill bad",style:"align-self:center",text:"Access revoked"}));
-  else act.append(h("button",{class:"btn dng",type:"button","data-tour":"delete","aria-label":"Delete "+c.name,on:{click:()=>deleteFlow(c)}},icon(lockedState()?"lock":"trash"),lockedState()?"Delete (view-only)":"Delete…"));
+  else act.append(h("button",{class:"btn dng",type:"button","data-tour":"delete","aria-label":"Delete "+nameOf(c.id),on:{click:()=>deleteFlow(c)}},icon(lockedState()?"lock":"trash"),lockedState()?"Delete (view-only)":"Delete…"));
   el.append(act);
 }
 renderers.setup=function(){
@@ -1715,10 +1980,9 @@ renderers.setup=function(){
   const live=all.filter(c=>c.connected&&!c.revoked).length, rev=all.filter(c=>c.revoked).length;
   const sr=$("#sumrow"); clear(sr);
   sr.append(h("div",{class:"stat"},h("b",{text:String(live)}),h("span",{text:"connected"})),h("div",{class:"stat"},h("b",{text:String(all.length-rev-live)}),h("span",{text:"offline"})),h("div",{class:"stat"},h("b",{text:String(rev)}),h("span",{text:"revoked"})));
-  const ah=$("#addHero"), fab=$("#fab"); const locked=lockedState();
-  ah.classList.toggle("locked",locked); fab.classList.toggle("locked",locked);
+  const ah=$("#addHero"); const locked=lockedState()||S.enrollEnabled===false;
+  ah.classList.toggle("locked",locked);
   $("#addSub").textContent=S.enrollEnabled===false?"Adding boxes is switched off on this hub. Tap to see how to turn it on.":locked?"You have view-only access. Tap to see how to get admin access.":S.caps.enroll===false?"This hub cannot enrol boxes from the web yet. Tap for the command-line way.":"Enrol another machine in about a minute.";
-  clear(fab); fab.append(icon(locked?"plus":"plus")); if(locked) fab.append(h("span",{class:"lk"},icon("lock")));
   const lp=$(".plus",ah); if(lp&&locked&&!lp._l){ lp._l=1; }
   const list=$("#setupList"); const empty=$("#setupEmpty"); clear(empty);
   if(!all.length){
@@ -1732,55 +1996,57 @@ renderers.setup=function(){
   reconcile(list,all,c=>c.id,buildCard,updateCard);
 };
 $("#addHero").addEventListener("click",()=>openAdd());
-$("#fab").addEventListener("click",()=>openAdd());
 function openAdd(){ pushRoute("#/setup/add"); }
 
 /* ---- delete (revoke) with confirm ------------------------------------------ */
 function deleteFlow(c){
-  if(lockedState()){ lockedModal("Delete "+c.name); return; }
-  const m=openModal({title:"Remove "+c.name+"?"});
+  const cn=nameOf(c.id);
+  if(lockedState()){ lockedModal("Delete "+cn); return; }
+  const m=openModal({title:"Remove "+cn+"?"});
   const body=m.body;
   const step1=()=>{
     clear(body);
     body.append(
+      h("div",{class:"mono",style:"color:var(--ink2);font-size:.9375rem",text:"Box ID "+c.id+(c.remote_address&&c.connected?" · "+c.remote_address:"")}),
       h("div",{class:"note warn"},h("b",{text:"What happens if you remove it"}),h("br"),
         "Its access is revoked immediately, so it can no longer sync with this hub."+(c.connected?" It is connected right now and will be cut off.":"")+" Files already on that machine are not touched. Its history stays in the log. You can enrol the machine again later with a new token."),
       optionsList([
         {label:"Keep this box",hint:"Nothing changes.",icon:"check",rec:true,run:()=>m.close()},
-        {label:"Revoke "+c.name,hint:"Cuts its access now. Cannot be undone from here.",icon:"trash",danger:true,run:()=>doIt()}]));
+        {label:"Revoke "+cn,hint:"Cuts its access now. Cannot be undone from here.",icon:"trash",danger:true,run:()=>doIt()}]));
     setTimeout(()=>{ const r=$(".opt.rec",body); r&&r.focus(); },30);
   };
   async function doIt(){
-    clear(body); body.append(h("div",{class:"note"},"Revoking "+c.name+"…"));
+    clear(body); body.append(h("div",{class:"note"},"Revoking "+cn+"…"));
     try{
       const r=await apiFetch("/api/clients/"+encodeURIComponent(c.id),{method:"DELETE"});
-      if(r.status===404||r.status===405||r.status===501){ return fail("This hub does not support removing boxes from the dashboard yet.","Use the command line on the hub instead."); }
-      if(r.status===403||r.status===401){ S.admin=false; mark("setup"); m.close(true); return lockedModal("Delete "+c.name); }
+      if(r.status===405||r.status===501){ return fail("This hub cannot remove boxes from the dashboard yet.","Use the command line on the hub instead."); }
+      if(r.status===403||r.status===401){ S.admin=false; mark("setup"); m.close(true); return lockedModal("Delete "+cn); }
       let j=null; try{ j=await r.json(); }catch(_){}
-      if(!r.ok||(j&&j.error)) return fail((j&&j.error)||("The hub answered "+r.status+"."));
+      if(r.status===404){ refreshClientsSoon(); return fail("That box is already gone from the hub. The list will refresh."); }
+      if(!r.ok||(j&&j.error)) return fail(humanErr(r.status,j));
       c.revoked=true; c.connected=false; mark("setup","clients","hero","stats"); hero.sync(); refreshClientsSoon();
       done();
-    }catch(e){ fail("Could not reach the hub: "+(e&&e.message||e)); }
+    }catch(e){ fail("Could not reach the hub. Check that it is running, then try again."); }
   }
   function fail(msg,extra){
     clear(body);
-    body.append(h("div",{class:"note bad"},h("b",{text:"Not removed. "+c.name+" still has access."}),h("br"),msg+(extra?" "+extra:"")),
-      optionsList([{label:"Try again",icon:"trash",rec:true,run:()=>step1()},{label:"Keep this box",hint:"Close without changing anything.",icon:"check",run:()=>m.close()}]));
-    m.setTitle("Could not remove "+c.name);
+    body.append(h("div",{class:"note bad"},h("b",{text:"Not removed. "+cn+" still has access."}),h("br"),msg+(extra?" "+extra:"")),
+      optionsList([{label:"Try again",hint:"Sends the request once more.",icon:"trash",rec:true,run:()=>step1()},{label:"Keep this box",hint:"Close without changing anything.",icon:"check",run:()=>m.close()},{label:"Remove it from the command line instead",hint:"Run devbox-hub revoke on the hub.",icon:"file",run:()=>toast("On the hub, run: devbox-hub revoke "+c.id,"ok",{ms:12000})}]));
+    m.setTitle("Could not remove "+cn);
   }
   function done(){
-    clear(body); m.setTitle(c.name+" is revoked");
-    body.append(h("div",{class:"note ok"},h("b",{text:"Done."}),h("br"),c.name+" can no longer sync. Its files on that machine are untouched, and its history is still in the log."),
+    clear(body); m.setTitle(cn+" is revoked");
+    body.append(h("div",{class:"note ok"},h("b",{text:"Done."}),h("br"),cn+" can no longer sync. Its files on that machine are untouched, and its history is still in the log."),
       optionsList([{label:"Back to boxes",icon:"boxes",rec:true,run:()=>m.close()},
         {label:"Add it again as a new box",hint:"Enrols a fresh token for the same machine.",icon:"plus",run:()=>{ m.close(true); openAdd(); }},
         {label:"See what it moved",hint:"Open its history in the log.",icon:"log",run:()=>{ m.close(true); logFor({device:c.id}); }}]));
-    toast(c.name+" revoked","ok");
+    toast(cn+" revoked","ok");
   }
   step1();
 }
 function lockedModal(what){
   const m=openModal({title:"View-only access"});
-  m.body.append(h("div",{class:"note warn"},h("b",{text:what+" needs admin access."}),h("br"),"You can look at everything here, but adding or removing boxes is locked for this session."),
+  m.body.append(h("div",{class:"note warn"},h("b",{text:what+" needs admin access."}),h("br"),"You can look at everything here, but changing boxes and shares is locked for this session."),
     h("div",{class:"note"},h("b",{text:"How to get access"}),h("br"),"Open the dashboard with the hub's dashboard token: add ",h("span",{class:"mono",text:"?token=<your token>"})," to the address. The token is the value given to ",h("span",{class:"mono",text:"--dashboard-token"})," when the hub was started."),
     optionsList([{label:"Show me how to get access",hint:"Opens the steps in plain words.",icon:"help",rec:true,run:()=>{ m.close(); tokenGate(true); }},{label:"Keep browsing",icon:"check",run:()=>m.close()}]));
 }
@@ -1790,17 +2056,20 @@ function logRow(a,opts){
   opts=opts||{};
   const [cls,ic]=actKind(a); const nm=nameOf(a.device);
   const head=h("button",{type:"button",class:"lhead","aria-expanded":"false"});
-  const l1=h("span",{class:"l1",style:"display:flex;gap:8px;align-items:baseline;min-width:0"},opts.noName?null:h("b",{text:nm,style:"white-space:nowrap;overflow:hidden;text-overflow:ellipsis"}));
+  const l1=h("span",{class:"l1"},opts.noName?null:h("b",{text:nm}));
   if(a.share) l1.append(h("span",{class:"sh",style:"color:var(--share);font:600 .875rem var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis",text:a.share}));
   const l2=h("span",{class:"l2",style:"grid-column:2;display:flex;gap:8px;align-items:center;min-width:0;color:var(--ink2);font-size:.9375rem"});
   const rt=h("span",{style:"grid-row:1/3;grid-column:3;text-align:right;display:flex;flex-direction:column;align-items:flex-end;gap:2px"});
   if(a.type==="transfer"){ const [pn,extra]=summaryOf(a);
-    l2.append(h("span",{class:"dirI "+(a.direction==="down"?"d":"u"),style:"flex:none;display:inline-flex"},h("span",{class:"sr",text:a.direction==="down"?"downloaded":"uploaded"}),icon(ic)),pn||h("span",{text:extra}),pn&&extra?h("span",{style:"color:var(--ink3);flex:none",text:extra}):null); if(a.inferred) l1.append(inferredTag(a));
+    l2.append(h("span",{class:"sr",text:a.direction==="down"?"downloaded":"uploaded"}),pn||h("span",{text:extra}),pn&&extra?h("span",{style:"color:var(--ink3);flex:none",text:extra}):null); if(a.inferred) l1.append(inferredTag(a));
     rt.append(h("span",{class:"sz",text:fmtB(a.bytes)}));
   } else if(a.type==="peer"){ const pn=nameOf(a.peer);
     l2.append(h("span",{text:"copied "+fmtB(a.bytes)+" straight from "+pn+" on the local network"})); rt.append(h("span",{class:"sz",text:fmtB(a.bytes)}));
   } else if(a.type==="connect"){ l2.append(h("span",{text:"connected"+(a.remote_address&&opts.addr!==false&&S.base==="setup"?" from "+a.remote_address:"")})); }
   else if(a.type==="disconnect"){ l2.append(h("span",{text:"disconnected"})); }
+  else if(a.type==="enroll"){ l2.append(h("span",{text:"a join token was created"+(a.actor?" by "+a.actor:"")})); }
+  else if(a.type==="enroll_cancel"){ l2.append(h("span",{text:"a join token was cancelled"+(a.actor?" by "+a.actor:"")})); }
+  else if(a.type==="revoke"){ l2.append(h("span",{text:"access revoked"+(a.actor?" by "+a.actor:"")})); }
   else l2.append(h("span",{text:str(a.type)}));
   rt.append(h("span",{class:"ago",title:new Date(a.ts).toLocaleString(),text:dayTime(a.ts)}));
   head.append(h("span",{class:"fic "+cls},icon(ic)),l1,l2,rt);
@@ -1843,7 +2112,7 @@ function applyFilters(f,opts){
 }
 function logFor(f){ L.f=Object.assign({device:"",share:"",type:"",path:""},f); L.cursors=[""]; L.page=0; history.pushState(null,"",logHash(L.f)); S.pushed=0; route(); fetchLog(); renderChips(); }
 routeHooks.logQuery=q=>{ const f={device:q.get("device")||"",share:q.get("share")||"",type:q.get("type")||"",path:q.get("path")||""}; if(!L.loaded||!filtersEqual(f,L.f)){ L.f=f; L.cursors=[""]; L.page=0; renderChips(); fetchLog(); } };
-routeHooks.shareFilter=name=>{ logFor({share:name}); };
+routeHooks.shareFilter=name=>{ if(S.sh.supported&&findShare(name)) pushRoute("#/s/"+encodeURIComponent(name)); else logFor({share:name}); };
 async function fetchLog(){
   const my=++L.seq; L.loading=true; L.error=""; renderLog();
   const p=new URLSearchParams(); p.set("limit",String(L.size)); const cur=L.cursors[L.page]; if(cur) p.set("cursor",cur);
@@ -1913,7 +2182,7 @@ function buildSuggestions(){
   if(L.busy&&q) out.push({g:"Note",k:"note",v:"",label:"File suggestions are paused for a few seconds. Searching still works.",note:true});
   if(q) out.push({g:"Search",k:"pathq",v:q,label:"Search file names for “"+q+"”"});
   paths.forEach(p=>out.push({g:"Files",k:"path",v:p,label:p,path:true}));
-  boxes.forEach(c=>out.push({g:"Boxes",k:"device",v:c.id,label:c.name,sub:c.connected?"connected":"offline"}));
+  boxes.forEach(c=>out.push({g:"Boxes",k:"device",v:c.id,label:nameOf(c.id),sub:c.connected?"connected":"offline"}));
   shares.forEach(n=>out.push({g:"Shares",k:"share",v:n,label:n}));
   types.forEach(t=>out.push({g:"Event types",k:"type",v:t[0],label:t[1],sub:t[0]}));
   // preselect: an exact box/share/type match wins, otherwise the first item (file search)
@@ -1982,7 +2251,7 @@ routeHooks.openDrawer=function(id){
   if(drawer){ drawer.api.close(true); }
   $("#drawerHost").replaceChildren();
   const c=S.clients.get(id);
-  const api=openSheet($("#drawerHost"),{title:c?c.name:"Box "+shortId(id),cls:"wide",onClose:()=>{ drawer=null; closeOverlayRoute(); }});
+  const api=openSheet($("#drawerHost"),{title:c?nameOf(c.id):"Box "+shortId(id),cls:"wide",onClose:()=>{ drawer=null; closeOverlayRoute(); }});
   const D={id,api,dir:"all",entries:[],loading:true,err:"",els:{}};
   drawer=D;
   const b=api.body;
@@ -1994,13 +2263,14 @@ routeHooks.openDrawer=function(id){
   for(const [k,t] of [["all","All"],["up","Uploads"],["down","Downloads"]]){ const bt=h("button",{type:"button","aria-pressed":k==="all"?"true":"false",text:t,on:{click:()=>{ D.dir=k; $$("button",els.seg).forEach(x=>x.setAttribute("aria-pressed",x.textContent===t?"true":"false")); renderDrawerList(); }}}); els.seg.append(bt); }
   els.list=h("section",{class:"panel","data-tour":"d-files"});
   els.more=h("button",{class:"btn",type:"button",on:{click:()=>{ D.api.close(true); drawer=null; $("#drawerHost").replaceChildren(); logFor({device:id}); }}},icon("log"),"Open this box's full log");
-  b.append(els.status,els.rates,els.chart,h("div",{style:"display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"},h("h3",{text:"Files this box moved",style:"font-size:1.1875rem"}),els.seg),els.list,els.more);
-  refreshDrawerTop(); loadDrawerList();
+  b.append(els.status,boxSharesSection(D),els.rates,els.chart,h("div",{style:"display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"},h("h3",{text:"Files this box moved",style:"font-size:1.1875rem"}),els.seg),els.list,els.more);
+  if(S.drawerAdd){ S.drawerAdd=false; if(!lockedState()) D.shMode="add"; }
+  renderBoxShares(D,true); refreshDrawerTop(); loadDrawerList();
 };
 function refreshDrawerTop(){
   const D=drawer; if(!D) return; const c=S.clients.get(D.id); const E=D.els;
   if(!c){ D.api.setTitle("Unknown box"); clear(E.status); E.status.append(h("span",{class:"pill warn",text:"Not in this hub's list"})); return; }
-  D.api.setTitle(c.name);
+  D.api.setTitle(nameOf(c.id)); renderBoxShares(D,false);
   const stSig=[c.connected,c.revoked,c.remote_address,c.connected_since,S.base].join("|");
   if(E._st!==stSig){ E._st=stSig; clear(E.status);
     E.status.append(h("span",{class:"pill "+(c.revoked?"bad":c.connected?"ok":""),text:c.revoked?"Revoked":c.connected?"Connected":"Offline"}));
@@ -2064,7 +2334,7 @@ function tokenGate(help){
   const go2=()=>{ const v=inp.value.trim(); if(!v){ inp.focus(); return; } location.href="/?token="+encodeURIComponent(v); };
   inp.addEventListener("keydown",e=>{ if(e.key==="Enter") go2(); });
   m.body.append(
-    h("div",{class:"note"},help?"Admin actions (adding and removing boxes) need the dashboard token. Viewing never does.":"The hub asked for a token before it would show this page. Nobody can see your activity without it."),
+    h("div",{class:"note"},help?"Admin actions (adding and removing boxes, creating and assigning shares) need the dashboard token. Viewing never does.":"The hub asked for a token before it would show this page. Nobody can see your activity without it."),
     h("div",{class:"fld"},h("label",{for:"tokIn",text:"Dashboard token"}),inp),
     optionsList([{label:"Open the dashboard with this token",hint:"Saved in a cookie on this device only.",icon:"lock",rec:true,run:go2},
       {label:"Where do I find the token?",hint:"It is the value given to --dashboard-token when the hub started, or printed on the hub's console as ?token=…",icon:"help",run:()=>toast("Look in the hub's start-up output for a line beginning “dashboard requires a token”.","ok")},
@@ -2087,11 +2357,23 @@ function detectOS(){
   if(/Win/i.test(pf)) return "windows"; if(/Mac/i.test(pf)) return "macos"; return "linux";
 }
 const OS_NAMES={linux:"Linux",macos:"macOS",windows:"Windows"};
-const wiz={w:null,step:0,info:null,hub:"",custom:"",os:"linux",res:null,tick:0,waitStart:0,state:"loading",err:"",joined:null,copied:false,candidate:null,cmdOpen:false};
+const wiz={w:null,step:0,info:null,hub:"",custom:"",os:"linux",res:null,tick:0,waitStart:0,state:"loading",err:"",joined:null,copied:false,candidate:null,cmdOpen:false,share:"",path:"",sentShare:""};
+function radioGroup(o){
+  const g=h("div",{role:"radiogroup","aria-label":o.label,class:"rg","data-tour":o.tour,style:"display:flex;flex-direction:column;gap:8px"});
+  const btns=[];
+  const paint=()=>btns.forEach(b=>{ const on=b._v===o.get(); b.setAttribute("aria-checked",on?"true":"false"); b.tabIndex=on?0:-1; });
+  o.items.forEach(it=>{
+    const b=h("button",{type:"button",class:"radio",role:"radio"},h("span",{class:"rd"}),h("span",{class:"ot"},h("b",{text:it.title}),it.sub?h("small",{class:it.mono?"mono":"",text:it.sub}):null),it.tag?h("span",{class:"tag",style:"font:700 .75rem var(--ui);letter-spacing:.1em;text-transform:uppercase;padding:5px 8px;border-radius:999px;background:rgba(39,232,255,.16);color:var(--up);border:1px solid rgba(39,232,255,.4)",text:it.tag}):null);
+    b._v=it.value; b.addEventListener("click",()=>{ o.set(it.value); paint(); });
+    b.addEventListener("keydown",e=>{ const k=e.key; if(!/^Arrow(Down|Up|Left|Right)$/.test(k)) return; e.preventDefault(); const i=btns.indexOf(b); const j=(i+(k==="ArrowDown"||k==="ArrowRight"?1:-1)+btns.length)%btns.length; btns[j].focus(); btns[j].click(); });
+    btns.push(b); g.append(b);
+  });
+  paint(); return g;
+}
 routeHooks.openWizard=function(){ openAddWizard(); };
 function openAddWizard(){
   const m=openModal({title:"Add a box",cls:"modal wide",onClose:()=>{ clearInterval(wiz.tick); wiz.tick=0; wizardOpen=null; wiz.w=null; closeOverlayRoute(); }});
-  wiz.w=m; wizardOpen=m; Object.assign(wiz,{step:0,info:null,res:null,state:"loading",err:"",joined:null,copied:false,candidate:null,os:detectOS(),cmdOpen:false});
+  wiz.w=m; wizardOpen=m; Object.assign(wiz,{step:0,info:null,res:null,state:"loading",err:"",joined:null,copied:false,candidate:null,os:detectOS(),cmdOpen:false,share:"",path:"",sentShare:"",_exp:false});
   loadEnroll(); return m;
 }
 async function loadEnroll(){
@@ -2099,12 +2381,15 @@ async function loadEnroll(){
   try{
     const r=await apiFetch("/api/enroll");
     if(r.status===404||r.status===405||r.status===501){ S.caps.enroll=false; wiz.state="unavailable"; }
-    else if(r.status===401||r.status===403){ S.admin=false; wiz.state="locked"; }
-    else if(!r.ok){ wiz.state="error"; wiz.err="The hub answered "+r.status+"."; }
-    else { const j=await r.json(); S.caps.enroll=true; wiz.info={enabled:!!j.enabled,reason:str(j.reason),hub_urls:Array.isArray(j.hub_urls)?j.hub_urls.filter(u=>u&&u.url):[],pending:Array.isArray(j.pending)?j.pending:[],admin:j.admin!==false};
-      S.admin=wiz.info.admin; S.enrollEnabled=wiz.info.enabled; wiz.state=!wiz.info.enabled?"disabled":!wiz.info.admin?"locked":"ready";
-      const rec=wiz.info.hub_urls.find(u=>u.recommended)||wiz.info.hub_urls[0]; wiz.hub=rec?rec.url:""; }
-  }catch(e){ wiz.state="error"; wiz.err="Could not reach the hub ("+(e&&e.message||e)+")."; }
+    else if(r.status===401||r.status===403){ S.admin=false; wiz.state="locked"; wiz.info={reason:""}; }
+    else if(!r.ok){ wiz.state="error"; wiz.err=humanErr(r.status,null); }
+    else { const j=await r.json(); S.caps.enroll=true;
+      wiz.info={enabled:!!j.enabled,reason:str(j.reason),hub_urls:Array.isArray(j.hub_urls)?j.hub_urls.filter(u=>u&&u.url):[],pending:Array.isArray(j.pending)?j.pending:[],admin:j.admin!==false,
+        shares:Array.isArray(j.shares)?j.shares.filter(x=>x&&x.name).map(x=>({name:str(x.name),recommended:!!x.recommended})):[]};
+      S.admin=wiz.info.admin; S.enrollEnabled=wiz.info.enabled; wiz.state=!wiz.info.admin?"locked":!wiz.info.enabled?"disabled":"ready";
+      const rec=wiz.info.hub_urls.find(u=>u.recommended)||wiz.info.hub_urls[0]; wiz.hub=rec?rec.url:"";
+      }
+  }catch(e){ wiz.state="error"; wiz.err="Could not reach the hub. Check that it is running and try again."; }
   mark("setup"); wizRender();
 }
 function manualPanel(){
@@ -2120,56 +2405,56 @@ function wizRender(){
   if(st==="unavailable"){ m.setTitle("Adding boxes from here isn't available");
     b.append(h("div",{class:"note warn"},h("b",{text:"This hub is an older version."}),h("br"),"It cannot create join tokens from the dashboard yet. You can still add a box from the command line in two steps."),manualPanel(),optionsList([{label:"Done",icon:"check",rec:true,run:()=>m.close()}])); return; }
   if(st==="locked"){ m.setTitle("View-only access");
-    b.append(h("div",{class:"note warn"},h("b",{text:"You can look, but adding a box needs admin access."}),h("br"),"Open the dashboard with its token (",h("span",{class:"mono",text:"?token=…"}),") to unlock the + and delete."),
+    b.append(h("div",{class:"note warn"},h("b",{text:"You can look, but adding a box needs admin access."}),h("br"),(wiz.info&&wiz.info.reason)?wiz.info.reason:["Open the dashboard with its token (",h("span",{class:"mono",text:"?token=…"}),") to unlock the + and delete."]),
       optionsList([{label:"Show me how to get access",icon:"lock",rec:true,run:()=>{ m.close(true); wizardOpen=null; wiz.w=null; closeOverlayRoute(); setTimeout(()=>tokenGate(true),50); }},{label:"Add a box from the command line instead",icon:"file",run:()=>{ clear(b); b.append(manualPanel(),optionsList([{label:"Done",icon:"check",rec:true,run:()=>m.close()}])); }},{label:"Close",icon:"x",run:()=>m.close()}])); return; }
   if(st==="disabled"){ m.setTitle("Adding boxes is switched off");
     b.append(h("div",{class:"note warn"},h("b",{text:wiz.info.reason||"This hub's dashboard is open without a token, so it will not hand out join tokens."}),h("br"),"To turn it on, restart the hub with ",h("span",{class:"mono",text:"--dashboard-token <secret>"})," and open the dashboard with ",h("span",{class:"mono",text:"?token=<secret>"}),"."),
       optionsList([{label:"Add a box from the command line instead",hint:"Two commands, works right now.",icon:"file",rec:true,run:()=>{ clear(b); b.append(manualPanel(),optionsList([{label:"Done",icon:"check",rec:true,run:()=>m.close()}])); }},{label:"Close",icon:"x",run:()=>m.close()}])); return; }
   if(st==="error"){ m.setTitle("Could not start"); b.append(h("div",{class:"note bad"},wiz.err),optionsList([{label:"Try again",icon:"live",rec:true,run:()=>loadEnroll()},{label:"Add a box from the command line instead",icon:"file",run:()=>{ clear(b); b.append(manualPanel(),optionsList([{label:"Done",icon:"check",rec:true,run:()=>m.close()}])); }},{label:"Close",icon:"x",run:()=>m.close()}])); return; }
   const titles=["Where will it connect?","Which system is it?","Copy this one line","Waiting for it to connect"];
-  m.setTitle(wiz.joined?"It joined":"Add a box");
+  m.setTitle(wiz.joined?(wiz.joined.syncing?"Syncing":"Joined"):"Add a box");
   const sp=h("div",{class:"stepper","aria-hidden":"true"}); for(let i=0;i<4;i++) sp.append(h("i",{class:i<=wiz.step?"on":""}));
   b.append(sp,h("div",{class:"eyebrow",role:"status",text:wiz.joined?"Done":"Step "+(wiz.step+1)+" of 4 · "+titles[wiz.step]}));
   if(MOCKENROLL) b.append(h("div",{class:"note warn"},"Demo mode: this token and command are fake, and a pretend box joins after a few seconds."));
   [wizStep1,wizStep2,wizStep3,wizStep4][wiz.step](b);
+  wizFocus();
 }
+function wizFocus(){ const m=wiz.w; if(!m||m.closed) return; setTimeout(()=>{ const root=m.body; const t=$('[role=radio][aria-checked=true]',root)||$('.btn.pri',root)||$('.opt.rec',root)||$('input',root); if(t) try{ t.focus({preventScroll:true}); }catch(_){} },40); }
 function wizStep1(b){
-  const info=wiz.info; const list=h("div",{role:"radiogroup","aria-label":"Hub address",style:"display:flex;flex-direction:column;gap:8px","data-tour":"w-hub"});
-  b.append(h("p",{style:"color:var(--ink2)",text:"The new machine has to reach this hub at the address you pick. The recommended one is already selected."}),list);
-  const draw=()=>{ clear(list);
-    info.hub_urls.forEach(u=>{ const on=wiz.hub===u.url&&!wiz.custom;
-      list.append(h("button",{type:"button",class:"radio",role:"radio","aria-checked":on?"true":"false",on:{click:()=>{ wiz.hub=u.url; wiz.custom=""; draw(); }}},h("span",{class:"rd"}),h("span",{class:"ot"},h("b",{text:u.label||"Address"}),h("small",{class:"mono",text:u.url})),u.recommended?h("span",{class:"tag",style:"font:700 .75rem var(--ui);letter-spacing:.1em;text-transform:uppercase;padding:5px 8px;border-radius:999px;background:rgba(39,232,255,.16);color:var(--up);border:1px solid rgba(39,232,255,.4)",text:"Recommended"}):null)); });
-    const ci=h("input",{type:"url",placeholder:"https://your-hub.example",value:wiz.custom,"aria-label":"Another address",autocapitalize:"off",spellcheck:"false"}); ci.addEventListener("input",()=>{ wiz.custom=ci.value.trim(); cont.disabled=!(wiz.custom||wiz.hub); });
-    list.append(h("div",{class:"fld",style:"margin-top:4px"},h("label",{text:info.hub_urls.length?"Or use another address":"Hub address"}),ci));
-  };
+  const info=wiz.info;
+  b.append(h("p",{style:"color:var(--ink2)",text:"The new machine has to reach this hub at the address you pick. The recommended one is already selected. You choose its shares later, from the Shares page."}));
+  if(info.hub_urls.length) b.append(radioGroup({label:"Hub address",tour:"w-hub",get:()=>wiz.custom?"__custom":wiz.hub,set:v=>{ wiz.hub=v; wiz.custom=""; ci.value=""; },
+    items:info.hub_urls.map(u=>({value:u.url,title:u.label||"Address",sub:u.url,mono:true,tag:u.recommended?"Recommended":""}))}));
+  const ci=h("input",{type:"url",placeholder:"https://your-hub.example",value:wiz.custom,"aria-label":"Another address",autocapitalize:"off",spellcheck:"false"});
+  ci.addEventListener("input",()=>{ wiz.custom=ci.value.trim(); cont.disabled=!(wiz.custom||wiz.hub); });
+  b.append(h("div",{class:"fld",style:"margin-top:2px"},h("label",{text:info.hub_urls.length?"Or use another address":"Hub address"}),ci));
   const cont=h("button",{class:"btn pri big-copy",type:"button","data-tour":"w-continue",on:{click:()=>{ wiz.step=1; wizRender(); }}},"Continue",icon("chev"));
-  draw(); cont.disabled=!(wiz.custom||wiz.hub);
-  b.append(cont);
+  cont.disabled=!(wiz.custom||wiz.hub); b.append(cont);
   if(info.pending.length){ const pl=h("div",{class:"note"},h("b",{text:"Tokens waiting to be used"}));
-    for(const p of info.pending){ pl.append(h("div",{style:"display:flex;align-items:center;gap:10px;margin-top:8px"},h("span",{class:"mono",style:"flex:1",text:"…"+shortId(p.id).slice(-6)+" · expires in "+dur((p.expires_at-Date.now())/1000)}),h("button",{class:"btn sm",type:"button","aria-label":"Cancel waiting token "+shortId(p.id),on:{click:async e=>{ try{ const r=await apiFetch("/api/enroll/"+encodeURIComponent(p.id),{method:"DELETE"}); if(r.ok){ info.pending=info.pending.filter(x=>x.id!==p.id); wizRender(); toast("Token cancelled","ok"); } else toast("Could not cancel it ("+r.status+")","bad"); }catch(_){ toast("Could not reach the hub","bad"); } }}},"Cancel it"))); }
+    for(const p of info.pending){ pl.append(h("div",{style:"display:flex;align-items:center;gap:10px;margin-top:8px"},h("span",{class:"mono",style:"flex:1",text:"…"+shortId(p.id).slice(-6)+" · expires in "+dur((p.expires_at-Date.now())/1000)}),h("button",{class:"btn sm",type:"button","aria-label":"Cancel waiting token "+shortId(p.id),on:{click:async()=>{ try{ const r=await apiFetch("/api/enroll/"+encodeURIComponent(p.id),{method:"DELETE"}); if(r.ok){ info.pending=info.pending.filter(x=>x.id!==p.id); wizRender(); toast("Token cancelled","ok"); } else toast("Could not cancel it. Reload and try again.","bad"); }catch(_){ toast("Could not reach the hub","bad"); } }}},"Cancel it"))); }
     b.append(pl); }
   b.append(optionsList([{label:"Add a box from the command line instead",icon:"file",run:()=>{ clear(b); b.append(manualPanel(),optionsList([{label:"Back",icon:"back",rec:true,run:()=>wizRender()}])); }},{label:"Close",icon:"x",run:()=>wiz.w.close()}]));
 }
 function wizStep2(b){
-  const det=detectOS(); const list=h("div",{role:"radiogroup","aria-label":"Operating system",style:"display:flex;flex-direction:column;gap:8px","data-tour":"w-os"});
-  const draw=()=>{ clear(list); for(const k of ["linux","macos","windows"]){ const on=wiz.os===k;
-    list.append(h("button",{type:"button",class:"radio",role:"radio","aria-checked":on?"true":"false",on:{click:()=>{ wiz.os=k; draw(); }}},h("span",{class:"rd"}),h("span",{class:"ot"},h("b",{text:OS_NAMES[k]}),h("small",{text:k===det&&!PHONE?"Looks like the machine you are on now":k==="linux"?"Servers, laptops, Raspberry Pi":k==="macos"?"MacBook, iMac, Mac mini":"PowerShell on Windows 10 or 11"})),k===det?h("span",{class:"tag",style:"font:700 .75rem var(--ui);letter-spacing:.1em;text-transform:uppercase;padding:5px 8px;border-radius:999px;background:rgba(39,232,255,.16);color:var(--up);border:1px solid rgba(39,232,255,.4)",text:PHONE?"Common":"Recommended"}):null)); } };
-  draw();
-  b.append(h("p",{style:"color:var(--ink2)",text:PHONE?"A phone can't be a box, so pick the computer you are about to set up.":"Pick the system of the machine you are adding. We guessed from your browser."}),list,
+  const det=detectOS();
+  b.append(h("p",{style:"color:var(--ink2)",text:PHONE?"A phone can't be a box, so pick the computer you are about to set up.":"Pick the system of the machine you are adding. We guessed from your browser."}),
+    radioGroup({label:"Operating system",tour:"w-os",get:()=>wiz.os,set:v=>{ wiz.os=v; },
+      items:["linux","macos","windows"].map(k=>({value:k,title:OS_NAMES[k],sub:k===det&&!PHONE?"Looks like the machine you are on now":k==="linux"?"Servers, laptops, Raspberry Pi":k==="macos"?"MacBook, iMac, Mac mini":"PowerShell on Windows 10 or 11",tag:k===det?(PHONE?"Common":"Recommended"):""}))}),
     h("button",{class:"btn pri big-copy",type:"button","data-tour":"w-continue",on:{click:()=>makeToken()}},"Make my one-time command",icon("chev")),
     optionsList([{label:"Back",icon:"back",run:()=>{ wiz.step=0; wizRender(); }},{label:"Close",icon:"x",run:()=>wiz.w.close()}]));
 }
 async function makeToken(){
-  const b=wiz.w.body; clear(b); b.append(h("div",{class:"note"},"Making a one-time token…"));
+  const b=wiz.w.body; clear(b); b.append(h("div",{class:"note",role:"status"},"Making a one-time token…"));
   try{
-    const hub=wiz.custom||wiz.hub;
-    const r=await apiFetch("/api/enroll",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({hub_url:hub})});
+    const hub=wiz.custom||wiz.hub; const body={hub_url:hub};
+    wiz.sentShare="";
+    const r=await apiFetch("/api/enroll",{method:"POST",body:JSON.stringify(body)});
     let j=null; try{ j=await r.json(); }catch(_){}
-    if(r.status===401||r.status===403){ S.admin=false; wiz.state="locked"; mark("setup"); return wizRender(); }
-    if(!r.ok||!j||!j.token){ wiz.err=(j&&j.error)||("The hub answered "+r.status+"."); return wizFail(); }
+    if(r.status===401||r.status===403){ S.admin=false; wiz.state="locked"; wiz.info=Object.assign(wiz.info||{},{reason:str(j&&j.error)}); mark("setup"); return wizRender(); }
+    if(!r.ok||!j||!j.token){ wiz.err=humanErr(r.status,j); return wizFail(); }
     wiz.res=j; wiz.step=2; wiz.copied=false; wiz.waitStart=0; wizRender();
     if(MOCKENROLL) data.mockJoinLater(j.id);
-  }catch(e){ wiz.err="Could not reach the hub ("+(e&&e.message||e)+")."; wizFail(); }
+  }catch(e){ wiz.err="Could not reach the hub. Check that it is running and try again."; wizFail(); }
 }
 function wizFail(){
   const b=wiz.w.body; clear(b); wiz.w.setTitle("Could not make a token");
@@ -2186,7 +2471,7 @@ function cmdBlock(withCopy){
 }
 function wizStep3(b){
   const [seg,box,cmd]=cmdBlock();
-  const info=h("div",{style:"color:var(--ink2);font-size:.9375rem"},h("b",{id:"expL",text:"This command works for "+mmss(expiryLeft())}),". It contains a secret one-time token and is shown only here. Paste it into a terminal on the new machine.");
+  const info=h("div",{style:"color:var(--ink2);font-size:.9375rem"},h("b",{id:"expL",text:"This command works for "+mmss(expiryLeft())}),". It contains a secret one-time token and is shown only here. Paste it into a terminal on the new machine. It joins the hub and installs the background service. Shares are chosen later in the dashboard.");
   const copyBtn=h("button",{class:"btn pri big-copy",type:"button","data-tour":"w-copy",on:{click:async()=>{ const ok=await copyText(cmd); if(ok){ wiz.copied=true; toast("Copied. Paste it on the new machine.","ok"); setTimeout(()=>{ wiz.step=3; wiz.waitStart=Date.now(); wizRender(); },500); } else { copyFail(cmd,box); } }}},icon("copy"),"Copy the command");
   b.append(seg,box,copyBtn,info,optionsList([{label:"I'll copy it by hand",hint:"Selects the line so you can copy it yourself.",icon:"file",run:()=>{ selectNode(box); box.focus(); }},{label:"I already ran it. Wait for the box",icon:"live",run:()=>{ wiz.step=3; wiz.waitStart=Date.now(); wizRender(); }},{label:"Back",icon:"back",run:()=>{ wiz.step=1; wizRender(); }},{label:"Cancel this token and close",icon:"x",danger:true,run:()=>cancelAndClose()}]));
   startTick();
@@ -2228,17 +2513,483 @@ function wizStep4(b){
   b.append(optionsList(opts)); startTick();
 }
 function wizCelebrate(b){
-  const j=wiz.joined;
-  b.append(h("div",{class:"celebrate"},h("div",{class:"radar","aria-hidden":"true",style:"filter:hue-rotate(60deg)"},h("i"),h("i"),h("i"),h("b",{style:"background:var(--ok);box-shadow:0 0 28px var(--ok)"})),h("div",{class:"big",text:j.name+" is in"}),h("p",{style:"color:var(--ink2)",text:"It is connected and syncing. You'll see its files the moment it moves one."})),
-    optionsList([{label:"Watch it on the live map",hint:"Jumps to the dashboard, where it just arrived.",icon:"live",rec:true,run:()=>{ wiz.w.close(true); wizardOpen=null; wiz.w=null; S.pushed=0; go("#/",true); }},{label:"Add another box",icon:"plus",run:()=>{ wiz.joined=null; wiz.res=null; wiz.step=0; wiz._exp=false; wizRender(); }},{label:"Done",hint:"Stay on the Boxes page.",icon:"check",run:()=>wiz.w.close()}]));
+  const j=wiz.joined; const nm=j.name; const hasShares=assignmentsOn(j.id).length>0;
+  const addShare=()=>{ wiz.w.close(true); wizardOpen=null; wiz.w=null; S.pushed=0; S.drawerAdd=true; go("#/c/"+encodeURIComponent(j.id),true); };
+  b.append(h("div",{class:"celebrate"},
+    h("div",{class:"radar","aria-hidden":"true",style:j.syncing?"filter:hue-rotate(60deg)":""},h("i"),h("i"),h("i"),h("b",{style:j.syncing?"background:var(--ok);box-shadow:0 0 28px var(--ok)":""})),
+    h("div",{class:"big",role:"status",text:j.syncing?nm+" is syncing":nm+" joined"}),
+    h("p",{style:"color:var(--ink2)",text:j.syncing?"Files are moving between it and the hub. You can watch them on the live map.":hasShares?"It joined the hub and has a share. This screen turns green the moment its first file moves.":"It joined the hub and runs in the background now. It has no share yet, so nothing syncs until you give it one. This screen turns green when its first file moves."})),
+    optionsList([
+      {label:hasShares?"See its shares":"Give it a share",hint:"Pick from your shares, or make a new one. No commands needed.",icon:"share",rec:!j.syncing,tour:"w-share-next",run:addShare},
+      {label:"Watch it on the live map",hint:"Jumps to the dashboard, where it just arrived.",icon:"live",rec:!!j.syncing,run:()=>{ wiz.w.close(true); wizardOpen=null; wiz.w=null; S.pushed=0; go("#/",true); }},
+      {label:"Add another box",icon:"plus",run:()=>{ wiz.joined=null; wiz.res=null; wiz.step=0; wiz._exp=false; wizRender(); }},
+      {label:"Done",hint:"Stay on the Boxes page.",icon:"check",run:()=>wiz.w.close()}]));
 }
 // called by the data layer on every `join` event
 function wizardOnJoin(ev){
+  const name=nameOf(ev.device,ev.device_name);
+  if(ev.enroll_id){ S.enrolled=S.enrolled||new Map(); S.enrolled.set(ev.device,name); }
   if(!wiz.w||wiz.w.closed||wiz.joined||wiz.step<2||!wiz.res) return false;
-  const name=ev.device_name||nameOf(ev.device);
-  if(ev.enroll_id&&ev.enroll_id===wiz.res.id){ wiz.joined={id:ev.device,name}; wiz.step=3; wizRender(); return true; }
+  if(ev.enroll_id&&ev.enroll_id===wiz.res.id){ wiz.joined={id:ev.device,name,syncing:false}; wiz.step=3; wizRender(); return true; }
   if(!ev.enroll_id&&wiz.step===3){ wiz.candidate={id:ev.device,name}; wizRender(); }
   return false;
+}
+// a real connect or transfer from an enrolled box is the only thing that means "syncing"
+function wizardOnActivity(id){
+  if(!S.enrolled||!S.enrolled.has(id)) return;
+  const name=S.enrolled.get(id); S.enrolled.delete(id);
+  if(wiz.joined&&wiz.joined.id===id){ wiz.joined.syncing=true; if(wiz.w&&!wiz.w.closed&&wiz.step===3) wizRender(); }
+  toast(name+" is syncing","ok"); hero.flare(0.8);
+}
+
+/* =========================================================================
+   SHARES: the GUI is the control plane. Create shares, give them to boxes,
+   switch read-write / read-only, take them away. Every state shown here comes
+   from the hub (GET /api/shares, SSE "assignment"); nothing is guessed.
+   Names, paths and error text are untrusted: textContent only.
+   ========================================================================= */
+const SH_STATES=["pending","syncing","error","removed"];
+const NAME_OK=/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const modeText=m=>m==="ro"?"Read only":"Read & write";
+function normManaged(r){
+  const ua=num(r.updated_at);
+  return {name:str(r.name),head:str(r.head),updated_at:ua&&ua<1e11?ua*1000:ua,files:num(r.files),bytes:num(r.bytes),
+    boxes:(Array.isArray(r.boxes)?r.boxes:[]).filter(b=>b&&b.device_id).map(b=>({device_id:str(b.device_id),device_name:str(b.device_name),path:str(b.path),mode:b.mode==="ro"?"ro":"rw",state:SH_STATES.includes(b.state)?b.state:"pending",error:str(b.error)}))};
+}
+function findShare(n){ return S.sh.list.find(s=>s.name===n); }
+function shareNodes(){ const m=new Map(); for(const s of S.shares) m.set(s.name,{name:s.name}); for(const s of S.sh.list) m.set(s.name,{name:s.name}); return Array.from(m.values()); }
+function liveBoxes(s){ return s.boxes.filter(b=>b.state!=="removed"); }
+async function loadShares(force){
+  if(S.sh.loading||(S.sh.supported===false&&!force)) return; S.sh.loading=true;
+  try{
+    const r=await apiFetch("/api/shares");
+    if(r.status===404||r.status===405||r.status===501){ S.sh.supported=false; S.sh.list=[]; S.sh.err=""; }
+    else if(!r.ok){ S.sh.err=humanErr(r.status,null); }
+    else { const j=await r.json(); S.sh.list=(Array.isArray(j)?j:[]).filter(x=>x&&x.name).map(normManaged); S.sh.supported=true; S.sh.err=""; }
+  }catch(e){ S.sh.err="Could not reach the hub. Check that it is running, then try again."; }
+  S.sh.loaded=true; S.sh.loading=false; hero.sync(); mark("shares","shsheet","shbox","setup","stats","nsview");
+}
+let shT=0; function refreshSharesSoon(ms){ if(shT) return; shT=setTimeout(()=>{ shT=0; loadShares(); },ms||1200); }
+async function loadAdminFlag(){
+  if(S.caps.enroll===false||S.adminLoaded) return; S.adminLoaded=true;
+  try{ const r=await apiFetch("/api/enroll");
+    if(r.status===404){ S.caps.enroll=false; } else if(r.ok){ const j=await r.json(); S.caps.enroll=true; S.enrollEnabled=!!j.enabled; S.admin=j.admin===false?false:(j.enabled?true:S.admin); } else if(r.status===401||r.status===403) S.admin=false;
+  }catch(_){ S.adminLoaded=false; }
+  mark("setup","shares","shsheet","shbox");
+}
+/* every change is JSON, even DELETE (apiFetch adds the header); errors become plain recovery text */
+async function mutate(method,path,body){
+  try{
+    const r=await apiFetch(path,{method,body:body==null?undefined:JSON.stringify(body)}); let j=null; try{ j=await r.json(); }catch(_){}
+    if(r.status===401||r.status===403){ S.admin=false; mark("setup","shares","shsheet","shbox"); return {ok:false,locked:true,status:r.status,err:humanErr(r.status,j)}; }
+    if(r.status===404&&(S.sh.supported===false||(S.sh.supported===null&&method==="POST"&&path==="/api/shares"))){ S.sh.supported=false; mark("shares"); return {ok:false,unsupported:true,status:404,err:"This hub does not support managed shares yet."}; }
+    if(!r.ok||(j&&j.error)) return {ok:false,status:r.status,err:humanErr(r.status,j),j};
+    return {ok:true,status:r.status,j};
+  }catch(e){ return {ok:false,net:true,status:0,err:"Could not reach the hub. Check that it is running, then try again."}; }
+}
+const putAssign=(share,dev,mode,path)=>mutate("PUT","/api/clients/"+encodeURIComponent(dev)+"/shares/"+encodeURIComponent(share),path?{mode,path}:{mode});
+function setAssign(share,dev,devName,patch){
+  let s=findShare(share); if(!s){ s={name:share,head:"",updated_at:Date.now(),files:0,bytes:0,boxes:[]}; S.sh.list.push(s); }
+  let b=s.boxes.find(x=>x.device_id===dev);
+  if(!b){ b={device_id:dev,device_name:devName||nameOf(dev),path:"",mode:"rw",state:"pending",error:""}; s.boxes.push(b); }
+  Object.assign(b,patch);
+  const c=S.clients.get(dev); if(c){ c.shares=c.shares||[]; let e=c.shares.find(x=>x.name===share); if(!e){ e={name:share,role:""}; c.shares.push(e); } Object.assign(e,{path:b.path,mode:b.mode,state:b.state,error:b.error,managed:true,writable:b.mode!=="ro"}); }
+  return b;
+}
+function dropAssign(share,dev){ const s=findShare(share); if(s) s.boxes=s.boxes.filter(x=>x.device_id!==dev); const c=S.clients.get(dev); if(c&&c.shares) c.shares=c.shares.filter(x=>x.name!==share); }
+function assignmentsOn(id){
+  const out=[], seen=new Set();
+  for(const s of S.sh.list) for(const b of s.boxes) if(b.device_id===id&&b.state!=="removed"){ out.push({share:s.name,path:b.path,mode:b.mode,state:b.state,error:b.error,managed:true}); seen.add(s.name); }
+  const c=S.clients.get(id); if(c&&c.shares) for(const s of c.shares) if(!seen.has(s.name)&&s.state!=="removed") out.push({share:s.name,path:s.path||"",mode:s.mode||(s.writable===false?"ro":"rw"),state:s.state||"syncing",error:s.error||"",managed:s.managed===true});
+  return out.sort((a,b)=>a.share.localeCompare(b.share));
+}
+function onAssignment(ev){
+  const dev=str(ev.device), share=str(ev.share), st=str(ev.state), er=str(ev.error); if(!dev||!share) return;
+  if(st==="removed"){ setAssign(share,dev,ev.device_name,{state:"removed",error:""}); setTimeout(()=>{ dropAssign(share,dev); hero.sync(); mark("shares","shsheet","shbox","setup"); },3500); }
+  else if(SH_STATES.includes(st)) setAssign(share,dev,ev.device_name,{state:st,error:st==="error"?er:""});
+  S.assignAt.set(dev+"|"+share,scene.time(performance.now()));
+  hero.assign(dev,share,st); refreshSharesSoon(1500); mark("shares","shsheet","shbox","setup","drawer","nsview");
+}
+function assignSentence(share,st,er){
+  return st==="pending"?"was given "+share:st==="syncing"?"is syncing "+share:st==="error"?"could not sync "+share+(er?": "+er:""):"stopped syncing "+share;
+}
+function statePill(st,off){
+  const k=st==="syncing"?"sync":st==="error"?"bad":st==="pending"?"warn":"";
+  const t=st==="pending"&&off?"Box offline":st==="syncing"?"Syncing":st==="error"?"Error":st==="removed"?"Stopped":"Pending";
+  return h("span",{class:"pill "+k,"data-state":st},st==="removed"?null:h("i",{class:"d","aria-hidden":"true"}),t);
+}
+function failToast(r,what,retry){
+  if(r.locked) return lockedModal(what);
+  if(r.unsupported) return toast("This hub does not support managed shares yet.","bad");
+  toast("Could not "+what+". "+r.err,"bad",retry?{action:{label:"Try again",run:retry},ms:9000}:{ms:7000});
+}
+function shareLink(name){ return h("a",{href:"#/s/"+encodeURIComponent(name),class:"sh",text:name}); }
+/* one (box, share) row. full=true adds the rw/ro switch, remove, and recovery options */
+function asgRow(o){
+  const c=S.clients.get(o.devId); const off=!!c&&!c.connected&&!c.revoked; const lk=lockedState();
+  const el=h("div",{class:"asg",role:"listitem","data-state":o.state});
+  el.style.setProperty("--bx",boxCSS(o.devId)); if(c&&c.connected) el.style.setProperty("--ring","var(--ok)");
+  el.append(h("span",{class:"st","aria-hidden":"true"}),h("span",{class:"an"+(o.byShare?" sn":""),title:o.byShare?o.share:nameOf(o.devId)},...(o.byShare?[o.share]:nameNodes(o.devId,o.devName))),
+    h("span",{class:"ar"},statePill(o.state,off)),
+    h("span",{class:"ap",title:o.path,text:(o.path||"default folder")+(o.full?"":" · "+(o.mode==="ro"?"read only":"read & write"))}));
+  if(o.state==="error"&&o.error) el.append(h("div",{class:"aerr",role:"alert"},h("b",{text:"Why: "}),o.error));
+  if(!o.full) return el;
+  const ctl=h("div",{class:"ctl"});
+  if(o.managed===false){
+    ctl.append(h("span",{style:"color:var(--ink2);font-size:.9375rem",text:"Set up on the box itself, not managed here."}),
+      h("button",{class:"btn sm",type:"button",on:{click:()=>o.onMode&&o.onMode(o.mode)}},icon(lk?"lock":"link"),"Manage it here"));
+  } else {
+    const seg=h("div",{class:"seg",role:"group","aria-label":"Access to "+o.share+" on "+nameOf(o.devId)});
+    for(const [m,t] of [["rw","Read & write"],["ro","Read only"]]) seg.append(h("button",{type:"button","aria-pressed":o.mode===m?"true":"false",on:{click:()=>{ if(o.mode!==m&&o.onMode) o.onMode(m); }}},t));
+    ctl.append(seg,h("button",{class:"btn sm dng",type:"button","aria-label":"Remove "+o.share+" from "+nameOf(o.devId),on:{click:()=>o.onRemove&&o.onRemove()}},icon(lk?"lock":"unlink"),"Remove"));
+  }
+  el.append(ctl);
+  if(o.state==="error"&&o.managed!==false) el.append(optionsList([
+    {label:"Try again",hint:"Sends the setting to the box once more.",icon:"live",rec:true,run:()=>o.onRetry&&o.onRetry()},
+    {label:"Remove it from this box",hint:"The box stops syncing and keeps its files.",icon:"unlink",run:()=>o.onRemove&&o.onRemove()},
+    {label:"Keep waiting",hint:"Leave it as it is.",icon:"check",run:()=>toast("Leaving it as it is. This row updates when the box answers.","ok")}]));
+  return el;
+}
+async function changeMode(share,dev,devName,mode){
+  if(lockedState()) return lockedModal("Changing access to "+share);
+  const cur=assignmentsOn(dev).find(a=>a.share===share); const prev=cur?cur.mode:"rw", path=cur?cur.path:"";
+  setAssign(share,dev,devName,{mode}); mark("shares","shsheet","shbox");
+  const r=await putAssign(share,dev,mode,path);
+  if(!r.ok){ setAssign(share,dev,devName,{mode:prev}); mark("shares","shsheet","shbox"); return failToast(r,"change access",()=>changeMode(share,dev,devName,mode)); }
+  toast(nameOf(dev)+" now has "+share+" as "+modeText(mode).toLowerCase(),"ok"); refreshSharesSoon(900);
+}
+function retryAssign(share,dev,devName){ const cur=assignmentsOn(dev).find(a=>a.share===share); setAssign(share,dev,devName,{state:"pending",error:""}); mark("shares","shsheet","shbox"); putAssign(share,dev,cur?cur.mode:"rw",cur?cur.path:"").then(r=>{ if(!r.ok) failToast(r,"retry",()=>retryAssign(share,dev,devName)); else refreshSharesSoon(900); }); }
+function rowOpts(share,dev,devName){ return {share,devId:dev,devName,onMode:m=>changeMode(share,dev,devName,m),onRemove:()=>removeAssign(share,dev),onRetry:()=>retryAssign(share,dev,devName),full:true}; }
+function removeAssign(share,dev){
+  const cn=nameOf(dev);
+  if(lockedState()){ lockedModal("Taking "+share+" off "+cn); return; }
+  const m=openModal({title:"Stop syncing "+share+" on "+cn+"?"}); const body=m.body;
+  const step1=()=>{ clear(body); m.setTitle("Stop syncing "+share+" on "+cn+"?");
+    body.append(h("div",{class:"note warn"},h("b",{text:"What happens"}),h("br"),cn+" stops syncing "+share+" and keeps every file already in its folder. Nothing is deleted on "+cn+", on the hub or on any other box. You can give the share back at any time."),
+      optionsList([{label:"Keep it",hint:"Nothing changes.",icon:"check",rec:true,run:()=>m.close()},
+        {label:"Stop syncing "+share+" on "+cn,hint:"The box stops syncing. Its files stay.",icon:"unlink",danger:true,run:doIt}]));
+    setTimeout(()=>{ const r=$(".opt.rec",body); r&&r.focus(); },30); };
+  async function doIt(){
+    clear(body); body.append(h("div",{class:"note",role:"status"},"Removing "+share+" from "+cn+"…"));
+    const r=await mutate("DELETE","/api/clients/"+encodeURIComponent(dev)+"/shares/"+encodeURIComponent(share));
+    if(r.locked){ m.close(true); return lockedModal("Taking "+share+" off "+cn); }
+    if(!r.ok&&r.status!==404){ clear(body); m.setTitle("Not removed");
+      body.append(h("div",{class:"note bad"},h("b",{text:"Not removed. "+cn+" still has "+share+"."}),h("br"),r.err),
+        optionsList([{label:"Try again",icon:"live",rec:true,run:doIt},{label:"Keep it",hint:"Close without changing anything.",icon:"check",run:()=>m.close()}])); return; }
+    setAssign(share,dev,"",{state:"removed",error:""}); setTimeout(()=>{ dropAssign(share,dev); hero.sync(); mark("shares","shsheet","shbox","setup"); },1200);
+    mark("shares","shsheet","shbox","setup"); refreshSharesSoon(1500); m.close(); toast(cn+" stopped syncing "+share+". Its files stay.","ok");
+  }
+  step1();
+}
+
+/* ---- type-ahead picker: pick from known values, or type your own when free ---- */
+function pickField(o){
+  const id="pf"+(++overlaySeq); let cur=o.value||"", q="", open=false, si=0, shown=[];
+  const items=()=>(o.items()||[]).slice().sort((x,y)=>(y.rec?1:0)-(x.rec?1:0));
+  const labelFor=v=>{ const it=items().find(x=>x.value===v); return it?it.label:(o.free?v:""); };
+  const inp=h("input",{type:"text",id,role:"combobox","aria-expanded":"false","aria-controls":id+"l","aria-autocomplete":"list",autocomplete:"off",autocapitalize:"off",spellcheck:"false",placeholder:o.placeholder||"",value:labelFor(cur)});
+  const lst=h("div",{class:"sug flow",id:id+"l",role:"listbox",hidden:true,"aria-label":o.label+" choices"});
+  const badge=h("span",{class:"tag rb","aria-hidden":"true",text:"Recommended"});
+  const wrap=h("div",{class:"fld tpick","data-tour":o.tour},h("label",{for:id,text:o.label}),h("div",{class:"pfw"},inp,badge),lst);
+  const paintBadge=()=>{ const it=items().find(x=>x.value===cur); badge.hidden=!(it&&it.rec&&!o.free); }; paintBadge();
+  function draw(){
+    clear(lst); const ql=q.trim().toLowerCase(); const all=items();
+    shown=ql?all.filter(x=>x.label.toLowerCase().includes(ql)||str(x.sub).toLowerCase().includes(ql)):all;
+    if(si>=shown.length) si=0;
+    shown.forEach((it,i)=>{ const el=h("div",{role:"option",id:id+"o"+i,"aria-selected":i===si?"true":"false"},
+      h("span",{style:"flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"+(o.free?";font-family:var(--mono)":"")},...hl(it.label,q.trim())),it.sub?h("small",{text:it.sub}):null,it.rec?h("span",{class:"tag",text:"Recommended"}):null);
+      el.addEventListener("pointerdown",e=>{ e.preventDefault(); choose(i); }); lst.append(el); });
+    if(open&&!shown.length) lst.append(h("div",{style:"padding:12px;color:var(--ink2)",text:o.free?"No suggestion. What you type is used as it is.":"Nothing matches. Clear the text to see every choice."}));
+    lst.hidden=!open; inp.setAttribute("aria-expanded",open?"true":"false");
+    if(open&&shown.length) inp.setAttribute("aria-activedescendant",id+"o"+si); else inp.removeAttribute("aria-activedescendant");
+    const sel=$("[aria-selected=true]",lst); if(open&&sel&&sel.scrollIntoView) sel.scrollIntoView({block:"nearest"});
+  }
+  function choose(i){ const it=shown[i]; if(!it) return; cur=it.value; inp.value=o.free?it.value:it.label; q=""; open=false; draw(); paintBadge(); o.onPick&&o.onPick(cur,it); }
+  inp.addEventListener("focus",()=>{ q=""; open=true; const a=items(); si=Math.max(0,a.findIndex(x=>x.value===cur)); draw(); if(!o.free) inp.select(); });
+  inp.addEventListener("input",()=>{ q=inp.value; open=true; si=0; if(o.free){ cur=inp.value; o.onPick&&o.onPick(cur,null,true); } draw(); });
+  inp.addEventListener("keydown",e=>{
+    if(e.key==="ArrowDown"||e.key==="ArrowUp"){ e.preventDefault(); if(!open){ open=true; draw(); return; } if(shown.length){ si=(si+(e.key==="ArrowDown"?1:-1)+shown.length)%shown.length; draw(); } }
+    else if(e.key==="Enter"){ if(open&&shown.length&&(!o.free||q.trim()===""||shown[si])&&!(o.free&&q.trim()&&!shown.length)){ e.preventDefault(); choose(si); } else e.preventDefault(); }
+    else if(e.key==="Escape"&&open){ e.stopPropagation(); e.preventDefault(); open=false; draw(); }
+    else if(e.key==="Tab"&&open&&q.trim()&&shown.length&&!o.free) choose(si);
+  });
+  inp.addEventListener("blur",()=>{ setTimeout(()=>{ if(document.activeElement===inp) return; open=false; q=""; if(!o.free) inp.value=labelFor(cur); draw(); },120); });
+  return {el:wrap,input:inp,get:()=>cur,set:v=>{ cur=v; inp.value=labelFor(v); paintBadge(); }};
+}
+function modeSeg(get,set,label){
+  const seg=h("div",{class:"seg",role:"group","aria-label":label}); const bs=[];
+  for(const [m,t] of [["rw","Read & write"],["ro","Read only"]]){ const b=h("button",{type:"button",on:{click:()=>{ set(m); paint(); }}},t); b._m=m; bs.push(b); seg.append(b); }
+  function paint(){ bs.forEach(b=>b.setAttribute("aria-pressed",b._m===get()?"true":"false")); }
+  paint(); return seg;
+}
+function pathSuggest(dev){
+  const out=[], seen=new Set(); const add=(v,sub,rec)=>{ if(v&&!seen.has(v)){ seen.add(v); out.push({value:v,label:v,sub,rec}); } };
+  for(const a of assignmentsOn(dev)) if(a.path){ const i=a.path.replace(/\/+$/,"").lastIndexOf("/"); if(i>0) add(a.path.slice(0,i+1),"next to "+a.share); }
+  add("~/projects/","folder of projects"); add("~/code/"); add("~/Documents/");
+  for(const a of assignmentsOn(dev)) if(a.path) add(a.path,"already shares "+a.share);
+  const k=out.findIndex(x=>x.value==="~/projects/"); if(k>0) out.unshift(out.splice(k,1)[0]);
+  if(out[0]) out[0].rec=true; return out;
+}
+const sizeOf=s=>fmtB(s.bytes)+" · "+plural(s.files,"file");
+
+/* ---- Shares page ------------------------------------------------------------ */
+function shSummary(s){
+  const b=liveBoxes(s); const er=b.filter(x=>x.state==="error").length, pe=b.filter(x=>x.state==="pending").length, sy=b.filter(x=>x.state==="syncing").length;
+  if(er) return ["bad",plural(er,"error")]; if(pe) return ["warn",pe+" pending"]; if(sy) return ["sync","Syncing on "+sy]; return ["warn","On no box"];
+}
+function buildShCard(){ const el=h("article",{class:"card shc","data-tour":"sharecard"}); return el; }
+function updateShCard(el,s){
+  const sig=JSON.stringify([s.name,s.updated_at,s.files,s.bytes,S.admin,s.boxes.map(b=>[b.device_id,b.mode,b.state,b.error,b.path,nameOf(b.device_id),(S.clients.get(b.device_id)||{}).connected])]);
+  if(el._sig===sig) return; el._sig=sig; clear(el);
+  const [k,t]=shSummary(s); const bx=liveBoxes(s); const lk=lockedState();
+  el.append(h("div",{class:"chead"},h("span",{class:"shi","aria-hidden":"true"},icon("share")),h("h3",{title:s.name},h("a",{href:"#/s/"+encodeURIComponent(s.name),text:s.name})),h("span",{class:"pill "+k,text:t})));
+  el.append(h("div",{class:"mini"},h("div",null,h("b",{text:fmtB(s.bytes)}),h("span",{text:"size"})),h("div",null,h("b",{text:NF.format(s.files)}),h("span",{text:"files"})),h("div",null,h("b",{text:s.updated_at?ago(s.updated_at).replace(" ago",""):"never"}),h("span",{text:"last activity"}))));
+  const rows=h("div",{class:"asgs",role:"list","aria-label":"Boxes that have "+s.name});
+  if(!bx.length) rows.append(h("div",{class:"note",style:"margin-top:8px"},"Not on any box yet. Give it to one and it starts syncing."));
+  bx.slice(0,4).forEach(b=>rows.append(asgRow({share:s.name,devId:b.device_id,devName:b.device_name,path:b.path,mode:b.mode,state:b.state,error:b.error})));
+  if(bx.length>4) rows.append(h("div",{style:"color:var(--ink3);padding-top:6px",text:"+ "+(bx.length-4)+" more boxes in Details"}));
+  el.append(rows);
+  el.append(h("div",{class:"cact"},h("button",{class:"btn pri",type:"button","data-tour":"give","aria-label":"Give "+s.name+" to boxes",on:{click:()=>{ S.shGive=true; pushRoute("#/s/"+encodeURIComponent(s.name)); }}},icon(lk?"lock":"plus"),"Give to boxes"),
+    h("a",{class:"btn",href:"#/s/"+encodeURIComponent(s.name)},icon("file"),"Details")));
+}
+renderers.shares=function(){
+  const list=$("#shList"), empty=$("#shEmpty"), sum=$("#shSum"); clear(empty);
+  const lk=lockedState(); $("#newShare").classList.toggle("locked",lk);
+  $("#newShareSub").textContent=lk?"You have view-only access. Tap to see how to get admin access.":S.sh.supported===false?"This hub cannot manage shares from here yet. Tap for the command-line way.":"From a folder on a box, or empty. Then choose which boxes get it.";
+  if(!S.sh.loaded){ clear(sum); clear(list); for(let i=0;i<3;i++) list.append(h("div",{class:"skel"})); return; }
+  if(S.sh.supported===false){ clear(sum); clear(list);
+    empty.append(h("div",{class:"card"},optionsBlock("This hub does not support managed shares yet","Shares are still created on the boxes themselves. Updating the hub unlocks creating shares and choosing which box gets what from this page.",[
+      {label:"How to update the hub",hint:"Two commands, then this page lights up.",icon:"help",rec:true,run:()=>updateHubModal()},
+      {label:"Use the command line for now",hint:"devbox publish and devbox mount, per box.",icon:"file",run:()=>cliSharesModal()},
+      {label:"Back to the live page",icon:"live",run:()=>go("#/")}]))); return; }
+  if(S.sh.err&&!S.sh.list.length){ clear(sum); clear(list);
+    empty.append(h("div",{class:"card"},optionsBlock("Could not load shares",S.sh.err,[{label:"Try again",icon:"live",rec:true,run:()=>loadShares(true)},{label:"Back to the live page",icon:"live",run:()=>go("#/")}]))); return; }
+  const all=S.sh.list.slice().sort((a,b)=>b.updated_at-a.updated_at||a.name.localeCompare(b.name));
+  clear(sum); const cnt=k=>all.reduce((n,s)=>n+liveBoxes(s).filter(b=>b.state===k).length,0);
+  sum.append(h("div",{class:"stat"},h("b",{text:String(all.length)}),h("span",{text:"shares"})),h("div",{class:"stat"},h("b",{text:String(cnt("syncing"))}),h("span",{text:"syncing"})),h("div",{class:"stat"},h("b",{style:cnt("error")?"color:var(--alarm)":"",text:String(cnt("error")+cnt("pending"))}),h("span",{text:"pending or failed"})));
+  if(!all.length){ clear(list);
+    empty.append(h("div",{class:"card"},optionsBlock("No shares yet","A share is a folder that the boxes you choose keep in sync. Make one from a folder on a box, then give it to the others.",[
+      {label:"New share",hint:"From a folder on a box, or empty.",icon:"share",rec:true,run:()=>openNewShareRoute()},
+      {label:"Show me how",hint:"A guided walkthrough, pointing at the real buttons.",icon:"help",run:()=>tour.start("share")},
+      {label:"Back to the live page",icon:"live",run:()=>go("#/")}]))); return; }
+  reconcile(list,all,s=>s.name,buildShCard,updateShCard);
+};
+function updateHubModal(){
+  const m=openModal({title:"Update the hub"});
+  const lines=["git pull   # on the machine that builds devbox","go build -o devbox-hub ./cmd/devbox-hub   # then restart the hub"];
+  m.body.append(h("div",{class:"note"},"Install a devbox-hub release that has managed shares, then restart the hub. Boxes keep syncing during the restart."),
+    ...lines.map(c=>h("div",{class:"cmd",style:"user-select:all",text:c})),
+    optionsList([{label:"Done",icon:"check",rec:true,run:()=>m.close()},{label:"Use the command line for now",icon:"file",run:()=>{ m.close(); cliSharesModal(); }}]));
+}
+function cliSharesModal(){
+  const m=openModal({title:"The command-line way"});
+  const lines=["devbox publish <folder> <share>   # on the box that has the folder","devbox mount <share> <folder>      # on each box that should get it","devbox start"];
+  m.body.append(h("div",{class:"note"},"Run these on the boxes themselves until this hub is updated."),...lines.map(c=>h("div",{class:"cmd",style:"user-select:all",text:c})),
+    optionsList([{label:"Copy all three",icon:"copy",rec:true,run:async()=>{ const ok=await copyText(lines.join("\n")); toast(ok?"Copied":"Copy did not work. Select the lines and copy them by hand.",ok?"ok":"bad"); }},{label:"Done",icon:"check",run:()=>m.close()}]));
+}
+function openNewShareRoute(pre){ if(lockedState()){ lockedModal("Creating a share"); return; } S.nsPre=pre||null; pushRoute("#/shares/new"); }
+$("#newShare").addEventListener("click",()=>{ if(S.sh.supported===false) return cliSharesModal(); openNewShareRoute(); });
+
+/* ---- New share wizard --------------------------------------------------------- */
+const ns={m:null,step:0,kind:"",name:"",touched:false,device:"",path:"",res:null,err:null};
+routeHooks.openNewShare=function(){
+  const pre=S.nsPre; S.nsPre=null;
+  const m=openModal({title:"New share",cls:"modal wide",onClose:()=>{ nsOpen=null; ns.m=null; closeOverlayRoute(); }});
+  ns.m=m; nsOpen=m; Object.assign(ns,{step:0,kind:"",name:"",touched:false,device:pre&&pre.device||"",path:"",res:null,err:null});
+  if(S.sh.supported===null) loadShares().then(()=>nsRender());
+  loadAdminFlag(); nsRender(); return m;
+};
+renderers.nsview=()=>{ if(ns.m&&!ns.m.closed&&ns.step===3) nsRender(); };
+function nsClose(){ ns.m&&ns.m.close(); }
+function sanitizeName(s){ return s.replace(/\/+$/,"").split("/").pop().replace(/[^A-Za-z0-9._-]+/g,"-").replace(/^[^A-Za-z0-9]+/,"").slice(0,64); }
+function nsProblem(){
+  if(ns.kind==="folder"){ if(!ns.device||!S.clients.has(ns.device)) return "Pick the box that has the folder."; if(!ns.path.trim()) return "Type the folder path on that box, for example ~/projects/myapp."; }
+  if(!NAME_OK.test(ns.name)) return "Give it a name: letters, numbers, dots, dashes or underscores, starting with a letter or number.";
+  if(findShare(ns.name)) return "A share named "+ns.name+" already exists.";
+  return "";
+}
+function nsRender(){
+  const m=ns.m; if(!m||m.closed) return; const b=m.body; clear(b); m.setTitle("New share");
+  if(lockedState()){ b.append(h("div",{class:"note warn"},h("b",{text:"You can look, but creating a share needs admin access."}),h("br"),"Open the dashboard with its token to unlock it."),
+    optionsList([{label:"Show me how to get access",icon:"lock",rec:true,run:()=>{ m.close(); setTimeout(()=>tokenGate(true),60); }},{label:"Close",icon:"x",run:()=>m.close()}])); return; }
+  if(S.sh.supported===false){ b.append(h("div",{class:"note warn"},h("b",{text:"This hub does not support managed shares yet."}),h("br"),"Update the hub to create shares here."),
+    optionsList([{label:"How to update the hub",icon:"help",rec:true,run:()=>{ m.close(); setTimeout(updateHubModal,60); }},{label:"Use the command line for now",icon:"file",run:()=>{ m.close(); setTimeout(cliSharesModal,60); }},{label:"Close",icon:"x",run:()=>m.close()}])); return; }
+  const boxes=activeClients().sort((a,b)=>(b.connected-a.connected)||a.name.localeCompare(b.name));
+  if(ns.step===0){
+    const has=boxes.length>0;
+    b.append(h("div",{class:"eyebrow",role:"status",text:"Step 1 of 2 · Where does it start?"}),h("p",{style:"color:var(--ink2)",text:"A share is a folder that the boxes you choose keep in sync through this hub."}),
+      optionsList([{label:"From a folder on a box",hint:has?"That box uploads the folder. Then you choose who else gets it.":"Needs a box. You have none yet.",icon:"folder",rec:has,tour:"ns-from",run:()=>{ ns.kind="folder"; ns.step=1; nsRender(); }},
+        {label:"Empty share",hint:"Make the name now and fill it later.",icon:"share",rec:!has,tour:"ns-empty",run:()=>{ ns.kind="empty"; ns.step=1; nsRender(); }},
+        {label:"Cancel",icon:"x",run:()=>m.close()}]));
+    return; }
+  if(ns.step===1){
+    if(ns.kind==="folder"&&!boxes.length){ b.append(h("div",{class:"note warn"},h("b",{text:"There is no box to read a folder from."})),optionsList([{label:"Add a box",icon:"plus",rec:true,run:()=>{ m.close(); setTimeout(()=>go("#/setup/add"),80); }},{label:"Make an empty share instead",icon:"share",run:()=>{ ns.kind="empty"; nsRender(); }},{label:"Back",icon:"back",run:()=>{ ns.step=0; nsRender(); }}])); return; }
+    b.append(h("div",{class:"eyebrow",role:"status",text:"Step 2 of 2 · "+(ns.kind==="folder"?"Pick the folder":"Name it")}));
+    const form=h("div",{style:"display:flex;flex-direction:column;gap:14px","data-tour":"ns-form"});
+    const prob=h("div",{class:"note warn",role:"status"}); const sumL=h("div",{class:"sumline"}); const foot=h("div");
+    let nameIn, boxPick, pathPick;
+    nameIn=h("input",{type:"text",id:"nsName",placeholder:"myapp",value:ns.name,autocapitalize:"off",spellcheck:"false",autocomplete:"off","aria-label":"Share name"});
+    nameIn.addEventListener("input",()=>{ ns.name=nameIn.value.trim(); ns.touched=true; refresh(); });
+    if(ns.kind==="folder"){
+      const rec=boxes.find(c=>c.connected)||boxes[0]; if(!ns.device||!S.clients.has(ns.device)) ns.device=rec.id;
+      boxPick=pickField({label:"Box that has the folder",tour:"ns-box",value:ns.device,items:()=>boxes.map(c=>({value:c.id,label:nameOf(c.id),sub:c.connected?"connected":"offline",rec:c===rec})),onPick:v=>{ ns.device=v; refresh(); }});
+      pathPick=pickField({label:"Folder on that box",tour:"ns-path",free:true,value:ns.path,placeholder:"~/projects/myapp",items:()=>pathSuggest(ns.device),onPick:v=>{ ns.path=v; if(!ns.touched){ ns.name=sanitizeName(v); nameIn.value=ns.name; } refresh(); }});
+      form.append(boxPick.el,pathPick.el);
+    }
+    form.append(h("div",{class:"fld"},h("label",{for:"nsName",text:"Share name"}),nameIn));
+    function refresh(){
+      const p=nsProblem(); prob.hidden=!p; clear(prob);
+      if(p){ prob.append(p); if(findShare(ns.name)){ let n=2; while(findShare(ns.name+"-"+n)) n++; const alt=ns.name+"-"+n; prob.append(h("div",{style:"margin-top:8px"},h("button",{class:"btn sm",type:"button",on:{click:()=>{ ns.name=alt; nameIn.value=alt; ns.touched=true; refresh(); }}},"Use "+alt+" (recommended)"))); } }
+      clear(sumL); const bn=ns.device?nameOf(ns.device):"the box";
+      sumL.append(...(ns.kind==="folder"?["Creates ",h("b",{text:ns.name||"…"})," from ",h("b",{class:"mono",text:ns.path.trim()||"a folder"})," on ",h("b",{text:bn}),". ",bn," uploads it first; the row says Pending until it does."]:["Creates an empty share named ",h("b",{text:ns.name||"…"}),". You choose the boxes next."]));
+      clear(foot); foot.append(optionsList([{label:"Create "+(ns.name||"the share"),hint:p?"Fix the note above first.":"Sends it to the hub now.",icon:"plus",rec:true,tour:"ns-create",run:()=>{ const q=nsProblem(); if(q){ toast(q,"bad"); (q.startsWith("Pick")||q.startsWith("Type")?(pathPick&&pathPick.input):nameIn).focus(); } else nsCreate(); }},
+        {label:"Back",icon:"back",run:()=>{ ns.step=0; nsRender(); }},{label:"Cancel",icon:"x",run:()=>m.close()}]));
+    }
+    b.append(form,prob,sumL,foot); refresh();
+    setTimeout(()=>{ (ns.kind==="folder"?pathPick.input:nameIn).focus({preventScroll:true}); },60);
+    return; }
+  if(ns.step===2){ b.append(h("div",{class:"note",role:"status"},"Creating "+ns.name+"…")); return; }
+  if(ns.step===3){ const r=ns.res; m.setTitle("Share created");
+    const s=findShare(r.name); const bx=s&&r.device?s.boxes.find(x=>x.device_id===r.device):null;
+    b.append(h("div",{class:"celebrate"},h("div",{class:"big",role:"status",text:r.name+" is ready"}),
+      h("p",{style:"color:var(--ink2)",text:r.kind==="folder"?nameOf(r.device)+" will upload "+r.path+". The state below says Pending until it does, then Syncing. Nobody else has it yet.":"It is empty and on no box yet. Give it to a box to start syncing."})),
+      bx?h("div",{class:"asgs",role:"list","data-tour":"assign-state"},asgRow({share:r.name,devId:bx.device_id,devName:bx.device_name,path:bx.path,mode:bx.mode,state:bx.state,error:bx.error,byShare:false})):null,
+      optionsList([{label:"Give it to other boxes",hint:"Pick which boxes get "+r.name+".",icon:"plus",rec:true,tour:"ns-give",run:()=>{ ns.m.close(true); nsOpen=null; ns.m=null; S.shGive=true; S.pushed=0; go("#/s/"+encodeURIComponent(r.name),true); }},
+        {label:"Make another share",icon:"share",run:()=>{ Object.assign(ns,{step:0,kind:"",name:"",touched:false,path:"",res:null}); nsRender(); }},
+        {label:"Done",hint:"Stay on the Shares page.",icon:"check",run:()=>m.close()}])); return; }
+  if(ns.step===4){ const r=ns.err; m.setTitle("Not created");
+    b.append(h("div",{class:"note bad"},h("b",{text:"No share was made."}),h("br"),r.err),
+      optionsList([{label:"Try again",icon:"live",rec:true,run:()=>nsCreate()},{label:"Back to the form",icon:"back",run:()=>{ ns.step=1; nsRender(); }},{label:"Close",icon:"x",run:()=>m.close()}])); }
+}
+async function nsCreate(){
+  ns.step=2; nsRender(); const body={name:ns.name}; let path="";
+  if(ns.kind==="folder"){ path=ns.path.trim(); body.from_device=ns.device; body.from_path=path; }
+  const r=await mutate("POST","/api/shares",body);
+  if(!ns.m||ns.m.closed) return;
+  if(r.locked){ nsRender(); return; }
+  if(r.unsupported){ nsRender(); return; }
+  if(!r.ok){ ns.err=r; ns.step=4; nsRender(); return; }
+  S.sh.supported=true;
+  if(ns.kind==="folder") setAssign(ns.name,ns.device,"",{path,mode:"rw",state:"pending",error:""}); else if(!findShare(ns.name)) S.sh.list.push({name:ns.name,head:"",updated_at:Date.now(),files:0,bytes:0,boxes:[]});
+  ns.res={name:ns.name,kind:ns.kind,device:ns.kind==="folder"?ns.device:"",path}; ns.step=3;
+  hero.sync(); mark("shares","stats"); refreshSharesSoon(900); nsRender();
+}
+
+/* ---- Share sheet: who has it, switch access, give to more boxes ---------------- */
+routeHooks.openShare=function(name){
+  if(shSheet) shSheet.api.close(true); $("#shareHost").replaceChildren();
+  if(S.sh.supported===null) loadShares(); loadAdminFlag();
+  const api=openSheet($("#shareHost"),{title:name,cls:"wide",onClose:()=>{ shSheet=null; closeOverlayRoute(); }});
+  const wantGive=S.shGive; S.shGive=false; const D={name,api,mode:wantGive&&!lockedState()?"give":"list",sel:new Map(),res:[],filter:""}; shSheet=D; renderShSheet(true); if(wantGive&&lockedState()) lockedModal("Giving "+name+" to boxes");
+};
+renderers.shsheet=()=>renderShSheet(false);
+function renderShSheet(force){
+  const D=shSheet; if(!D) return; if(D.mode==="give"&&!force) return;
+  const s=findShare(D.name); const b=D.api.body;
+  if(!s){ const sig="none"+S.sh.loaded; if(D._sig===sig&&!force) return; D._sig=sig; clear(b);
+    b.append(!S.sh.loaded?h("div",{class:"skel"}):h("div",null,h("div",{class:"note warn"},"This hub has no share called "+D.name+"."),optionsList([{label:"Back to shares",icon:"share",rec:true,run:()=>D.api.close()}]))); return; }
+  if(D.mode==="give"){ D.api.setTitle("Give "+D.name+" to boxes"); return giveView(D,s); }
+  const sig=JSON.stringify([D.mode,S.admin,s,D.res.map(r=>r.ok+r.id),S.clients.size]); if(D._sig===sig&&!force) return; D._sig=sig; clear(b);
+  if(D.mode==="result") return resultView(D,s);
+  D.api.setTitle(D.name);
+  const bx=liveBoxes(s);
+  b.append(h("div",{class:"mini"},h("div",null,h("b",{text:fmtB(s.bytes)}),h("span",{text:"size"})),h("div",null,h("b",{text:NF.format(s.files)}),h("span",{text:"files"})),h("div",null,h("b",{text:s.updated_at?ago(s.updated_at).replace(" ago",""):"never"}),h("span",{text:"last activity"}))),
+    h("div",{style:"display:flex;justify-content:space-between;align-items:center;gap:10px"},h("h3",{style:"font-size:1.1875rem",text:"On these boxes"}),h("span",{class:"pill viol",text:String(bx.length)})));
+  const rows=h("div",{class:"asgs",role:"list","aria-label":"Boxes that have "+D.name,"data-tour":"share-boxes"});
+  if(!bx.length) rows.append(h("div",{class:"note"},"No box has this share yet. Give it to one to start syncing."));
+  bx.forEach(x=>rows.append(asgRow(Object.assign(rowOpts(D.name,x.device_id,x.device_name),{path:x.path,mode:x.mode,state:x.state,error:x.error,managed:true}))));
+  b.append(rows,h("div",{class:"cact"},h("button",{class:"btn pri",type:"button","data-tour":"give-btn",on:{click:()=>{ if(lockedState()) return lockedModal("Giving "+D.name+" to boxes"); D.mode="give"; D.sel=new Map(); D._pre=false; renderShSheet(true); }}},icon(lockedState()?"lock":"plus"),"Give to boxes"),
+    h("button",{class:"btn",type:"button",on:{click:()=>{ D.api.close(true); shSheet=null; $("#shareHost").replaceChildren(); logFor({share:D.name}); }}},icon("log"),"This share's log")));
+}
+function giveView(D,s){
+  const b=D.api.body; clear(b);
+  const have=new Set(liveBoxes(s).map(x=>x.device_id));
+  const cands=activeClients().filter(c=>!have.has(c.id)).sort((a,c)=>(c.connected-a.connected)||((c.last_seen||0)-(a.last_seen||0))||a.name.localeCompare(c.name));
+  const back=()=>{ D.mode="list"; renderShSheet(true); };
+  if(!cands.length){ b.append(h("div",{class:"note"},"Every box already has "+D.name+"."),optionsList([{label:"Back to the share",icon:"back",rec:true,run:back},{label:"Add another box",icon:"plus",run:()=>{ D.api.close(true); go("#/setup/add"); }}])); return; }
+  if(!D._pre){ D._pre=true; D.sel.set(cands[0].id,{mode:"rw",path:""}); }
+  b.append(h("div",{class:"note"},"Tick the boxes that should get ",h("b",{text:D.name}),". They download it and keep it in sync. One is ticked for you; change it freely."));
+  const q=h("input",{type:"text",class:"sbsearch",role:"searchbox","aria-label":"Find a box",placeholder:"Find a box…",autocomplete:"off",style:"min-height:52px;padding:0 14px;border-radius:12px;border:1px solid var(--edge2);background:var(--void)"});
+  const list=h("div",{style:"display:flex;flex-direction:column;gap:8px","data-tour":"give-list",role:"group","aria-label":"Boxes"}); const foot=h("div",{"data-tour":"give-go"});
+  const known=pathHintsFor();
+  const rows=cands.map((c,i)=>{
+    const row=h("div",{class:"chk"}); row._c=c;
+    function paint(){ const st=D.sel.get(c.id); row.classList.toggle("on",!!st); clear(row);
+      row.append(h("button",{type:"button",class:"top",role:"checkbox","aria-checked":st?"true":"false","aria-label":"Give "+D.name+" to "+nameOf(c.id),on:{click:()=>{ if(D.sel.has(c.id)) D.sel.delete(c.id); else D.sel.set(c.id,{mode:"rw",path:""}); paint(); drawFoot(); }}},
+        h("span",{class:"bx","aria-hidden":"true"},st?icon("check"):null),h("span",{class:"nb"},h("b",null,...nameNodes(c.id,c.name)),i===0?h("span",{class:"tag",text:"Recommended"}):null),h("span",{class:"pill "+(c.connected?"ok":""),text:c.connected?"connected":"offline"})));
+      if(st){ const dl="dl"+c.id; const pi=h("input",{type:"text",placeholder:"Folder (optional)",value:st.path,"aria-label":"Folder on "+nameOf(c.id)+", optional",autocomplete:"off",autocapitalize:"off",spellcheck:"false",list:dl});
+        pi.addEventListener("input",()=>{ st.path=pi.value.trim(); });
+        row.append(h("div",{class:"more"},modeSeg(()=>st.mode,m=>{ st.mode=m; },"Access for "+nameOf(c.id)),pi,h("datalist",{id:dl},...pathSuggest(c.id).concat(known).slice(0,8).map(x=>h("option",{value:x.value}))))); } }
+    paint(); row._paint=paint; return row; });
+  rows.forEach(r=>list.append(r));
+  q.addEventListener("input",()=>{ const ql=q.value.trim().toLowerCase(); rows.forEach(r=>{ r.hidden=!!ql&&!nameOf(r._c.id).toLowerCase().includes(ql); }); });
+  function drawFoot(){ clear(foot); const n=D.sel.size; foot.append(optionsList([
+    {label:n?"Give "+D.name+" to "+plural(n,"box"):"Tick at least one box",hint:n?"Read & write unless you chose Read only.":"Nothing is sent until you tick one.",icon:"plus",rec:true,run:()=>{ if(!n) return toast("Tick at least one box first.","bad"); doGive(D); }},
+    {label:"Tick every connected box",icon:"live",run:()=>{ cands.filter(c=>c.connected).forEach(c=>{ if(!D.sel.has(c.id)) D.sel.set(c.id,{mode:"rw",path:""}); }); rows.forEach(r=>r._paint()); drawFoot(); }},
+    {label:"Cancel",icon:"x",run:back}])); }
+  b.append(q,list,foot); drawFoot();
+}
+function pathHintsFor(){ return []; }
+async function doGive(D){
+  const picks=Array.from(D.sel.entries()); D.mode="result"; D.res=[]; D._sig=""; clear(D.api.body); D.api.body.append(h("div",{class:"note",role:"status"},"Giving "+D.name+" to "+plural(picks.length,"box")+"…"));
+  const jobs=picks.map(async([id,st])=>{ const r=await putAssign(D.name,id,st.mode,st.path); if(r.locked){ lockedModal("Giving "+D.name+" to boxes"); } if(r.ok){ setAssign(D.name,id,"",{mode:st.mode,path:st.path||"",state:"pending",error:""}); S.assignAt.set(id+"|"+D.name,scene.time(performance.now())); hero.assign(id,D.name,"pending"); } return {id,ok:r.ok,err:r.err,r,mode:st.mode,path:st.path}; });
+  D.res=await Promise.all(jobs); hero.sync(); mark("shares","stats"); refreshSharesSoon(900); renderShSheet(true);
+}
+function resultView(D,s){
+  const b=D.api.body; const ok=D.res.filter(r=>r.ok), bad=D.res.filter(r=>!r.ok);
+  D.api.setTitle(bad.length&&!ok.length?"Not sent":D.name+" is on its way");
+  b.append(h("div",{class:"note "+(bad.length?"warn":"ok"),role:"status"},h("b",{text:ok.length?plural(ok.length,"box")+" asked to sync "+D.name+".":"Nothing was sent."}),h("br"),ok.length?"Each box shows Pending, then Syncing when it answers. A problem shows here with what to do next.":bad[0]&&bad[0].err));
+  const rows=h("div",{class:"asgs",role:"list","data-tour":"assign-state"});
+  for(const r of D.res){ if(r.ok){ const x=s.boxes.find(y=>y.device_id===r.id); if(x) rows.append(asgRow(Object.assign(rowOpts(D.name,x.device_id,x.device_name),{path:x.path,mode:x.mode,state:x.state,error:x.error,managed:true,full:x.state==="error"}))); }
+    else rows.append(h("div",{class:"asg"},h("span",{class:"st","aria-hidden":"true",style:"--bx:"+boxCSS(r.id)}),h("span",{class:"an"},...nameNodes(r.id)),h("span",{class:"ar"},h("span",{class:"pill bad",text:"Not sent"})),h("div",{class:"aerr"},r.err))); }
+  b.append(rows);
+  const opts=[];
+  if(bad.length) opts.push({label:"Try again for the "+bad.length+" that failed",icon:"live",rec:true,run:()=>{ D.sel=new Map(bad.map(r=>[r.id,{mode:r.mode,path:r.path||""}])); doGive(D); }});
+  opts.push({label:"Done",hint:"Back to the share.",icon:"check",rec:!bad.length,run:()=>{ D.mode="list"; renderShSheet(true); }},{label:"Watch it on the live map",hint:"The box and the share light up when they link.",icon:"live",run:()=>{ D.api.close(true); shSheet=null; $("#shareHost").replaceChildren(); S.pushed=0; go("#/",true); }});
+  b.append(optionsList(opts));
+}
+
+/* ---- Shares on this box (inside the box sheet and summarised on its card) ------- */
+function boxSharesSection(D){
+  const wrap=h("section",{class:"panel","data-tour":"box-shares","aria-labelledby":"hbs"}); D.els.shsec=wrap; D.shMode="list"; D.addSel={share:"",mode:"rw",path:""}; return wrap;
+}
+renderers.shbox=function(){ const D=drawer; if(D&&D.els.shsec) renderBoxShares(D,false); };
+function renderBoxShares(D,force){
+  const w=D.els.shsec; const id=D.id; const c=S.clients.get(id); if(!w) return;
+  if(D.shMode==="add"&&!force) return;
+  const as=assignmentsOn(id); const sig=D.shMode+JSON.stringify([as,S.admin,S.sh.supported,S.sh.loaded,S.sh.list.length,c&&c.connected]);
+  if(!force&&w._sig===sig) return; w._sig=sig; clear(w);
+  const lk=lockedState();
+  w.append(h("h2",{id:"hbs"},icon("share"),"Shares on this box",h("span",{class:"n",text:String(as.length)})));
+  const body=h("div",{style:"padding:0 14px 14px"}); w.append(body);
+  if(D.shMode==="add") return boxAddView(D,body);
+  if(!S.sh.loaded) { body.append(h("div",{class:"skel",style:"margin:0"})); return; }
+  if(S.sh.supported===false) body.append(h("div",{class:"note warn"},h("b",{text:"This hub does not support managed shares yet."}),h("br"),"The shares below were set up on the box itself."));
+  const rows=h("div",{class:"asgs",role:"list"});
+  if(!as.length) rows.append(h("div",{class:"note"},"No shares on this box yet. Add one and it starts syncing here."));
+  for(const a of as) rows.append(asgRow(Object.assign(rowOpts(a.share,id,c?c.name:""),{byShare:true,path:a.path,mode:a.mode,state:a.state,error:a.error,managed:a.managed})));
+  body.append(rows);
+  if(S.sh.supported!==false) body.append(h("div",{class:"cact"},h("button",{class:"btn pri",type:"button","data-tour":"box-add-share",on:{click:()=>{ if(lk) return lockedModal("Adding a share to "+nameOf(id)); D.shMode="add"; D.addSel={share:"",mode:"rw",path:""}; renderBoxShares(D,true); }}},icon(lk?"lock":"plus"),"Add a share")));
+}
+function boxAddView(D,body){
+  const id=D.id, cn=nameOf(id); const have=new Set(assignmentsOn(id).map(a=>a.share));
+  const avail=S.sh.list.filter(s=>!have.has(s.name)).sort((a,b)=>b.updated_at-a.updated_at||a.name.localeCompare(b.name));
+  const back=()=>{ D.shMode="list"; renderBoxShares(D,true); };
+  const mk=()=>{ D.api.close(true); drawer=null; $("#drawerHost").replaceChildren(); S.pushed=0; S.nsPre={device:id}; go("#/shares/new",true); };
+  if(!avail.length){ body.append(h("div",{class:"note"},have.size?"Every share on this hub is already on "+cn+".":"There are no shares on this hub yet."),optionsList([{label:"Create a new share",hint:"From a folder on "+cn+" or empty.",icon:"share",rec:true,run:mk},{label:"Back",icon:"back",run:back}])); return; }
+  D.addSel.share=avail[0].name;
+  const pick=pickField({label:"Share to add",tour:"box-share-pick",value:D.addSel.share,items:()=>avail.map((s,i)=>({value:s.name,label:s.name,sub:sizeOf(s),rec:i===0})),onPick:v=>{ D.addSel.share=v; refresh(); }});
+  const pi=h("input",{type:"text",placeholder:"Default folder is fine","aria-label":"Folder on "+cn+", optional",autocomplete:"off",autocapitalize:"off",spellcheck:"false",list:"dlb"});
+  pi.addEventListener("input",()=>{ D.addSel.path=pi.value.trim(); });
+  const foot=h("div"); const sumL=h("div",{class:"sumline"});
+  function refresh(){ clear(sumL); sumL.append(cn," gets ",h("b",{text:D.addSel.share})," as ",h("b",{text:modeText(D.addSel.mode).toLowerCase()}),". It downloads it and keeps it in sync.");
+    clear(foot); foot.append(optionsList([{label:"Give "+D.addSel.share+" to "+cn,icon:"plus",rec:true,tour:"box-share-go",run:async()=>{ const sh=D.addSel.share; const r=await putAssign(sh,id,D.addSel.mode,D.addSel.path);
+        if(!r.ok) return failToast(r,"add the share"); setAssign(sh,id,"",{mode:D.addSel.mode,path:D.addSel.path,state:"pending",error:""}); S.assignAt.set(id+"|"+sh,scene.time(performance.now())); hero.assign(id,sh,"pending"); hero.sync(); mark("shares","stats"); refreshSharesSoon(900); toast(sh+" is on its way to "+cn,"ok"); back(); }},
+      {label:"Create a new share instead",icon:"share",run:mk},{label:"Cancel",icon:"x",run:back}])); }
+  body.append(pick.el,h("div",{class:"fld"},h("label",{text:"Access"}),modeSeg(()=>D.addSel.mode,m=>{ D.addSel.mode=m; refresh(); },"Access for "+cn)),
+    h("div",{class:"fld"},h("label",{text:"Folder on "+cn+" (optional)"}),pi,h("datalist",{id:"dlb"},...pathSuggest(id).slice(0,8).map(x=>h("option",{value:x.value})))),sumL,foot);
+  refresh();
+  setTimeout(()=>{ try{ D.els.shsec.scrollIntoView({block:"start"}); }catch(_){} },30);
 }
 
 /* =========================================================================
@@ -2251,12 +3002,21 @@ const tour=(function(){
   const TOURS={
     add:{title:"Add a new box",hint:"The big + on the Boxes page",steps:[
       {route:"#/setup",sel:"[data-tour=add]",title:"Start with the big +",text:"This is always on the Boxes page. Tap it.",advance:{click:"[data-tour=add]"}},
-      {sel:"[data-tour=w-hub]",title:"Pick the address",text:"This is how the new machine will reach this hub. The recommended one is already selected. Tap Continue.",advance:{click:"[data-tour=w-continue]"},fb:"Tap the big + first. The address choice appears here."},
-      {sel:["[data-tour=w-os]","[data-tour=w-continue]"],title:"Pick its system",text:"We guessed from your browser. Change it with one tap, then make the command.",advance:{click:"[data-tour=w-continue]"}},
-      {sel:["[data-tour=w-cmd]","[data-tour=w-continue]"],title:"Copy one line",text:"Copy this line and paste it into a terminal on the new machine. The token inside works once.",advance:{click:"[data-tour=w-copy]"}},
+      {sel:"[data-tour=w-continue]",title:"Confirm the address",text:"The recommended address is already selected, so just tap Continue. You can pick another one above first. Shares come later.",advance:{click:"[data-tour=w-continue]"},fb:"Tap the big + first. The address choice appears here."},
+      {sel:["[data-tour=w-continue]"],title:"Confirm its system",text:"We guessed the system from your browser, and it is already selected. Tap the button to make your one-time command.",advance:{click:"[data-tour=w-continue]"}},
+      {sel:["[data-tour=w-copy]","[data-tour=w-continue]"],title:"Copy one line",text:"Tap Copy, then paste the line into a terminal on the new machine. The token inside works once.",advance:{click:"[data-tour=w-copy]"}},
       {sel:["[data-tour=w-wait]","[data-tour=w-copy]"],title:"Wait for it to connect",text:"This screen turns into a celebration when the new box joins, and the box appears on the live map."}]},
+    share:{title:"Create a share and give it to a box",hint:"New share, pick a folder, choose the boxes",steps:[
+      {route:"#/shares",sel:"[data-tour=new-share]",title:"Start with New share",text:"It sits at the top of the Shares page. Tap it.",advance:{click:"[data-tour=new-share]"}},
+      {sel:"[data-tour=ns-from]",title:"Start from a folder",text:"The recommended choice is already highlighted: it takes a folder that exists on one of your boxes. Tap it.",advance:{click:"[data-tour=ns-from]"},fb:"Tap New share first. The choices appear here."},
+      {sel:"[data-tour=ns-form]",title:"Pick the box, type the folder",text:"The box is picked for you. Type the folder path on that box, for example ~/projects/myapp. The name fills itself in. Tap Next when it looks right."},
+      {sel:"[data-tour=ns-create]",title:"Create it",text:"Tap Create. The box uploads the folder; its row says Pending until it does.",advance:{click:"[data-tour=ns-create]"}},
+      {sel:"[data-tour=ns-give]",title:"Give it to other boxes",text:"Tap this to choose which boxes get the new share.",advance:{click:"[data-tour=ns-give]"},fb:"Create the share first. This button appears when it is ready."},
+      {sel:"[data-tour=give-list]",title:"Tick the boxes",text:"One is ticked for you. Tick more, then choose Read & write or Read only for each, and a folder if you want one. Tap Next when ready."},
+      {sel:"[data-tour=give-go]",title:"Send it",text:"The first choice, already highlighted, gives the share to every ticked box.",advance:{click:"[data-tour=give-go] .opt.rec"}},
+      {sel:"[data-tour=assign-state]",title:"Watch it change",text:"Each box shows Pending, then Syncing as it answers. A problem shows here with the message and what to do next."}]},
     see:{title:"See what a box transferred",hint:"Open a box and read its files",steps:[
-      {route:"#/",sel:"[data-tour=client]",title:"Tap a box",text:"Each row is a connected box with its live speed and the last file it moved. Tap one.",advance:{click:"[data-tour=client]"},fb:"No box is connected yet. When one connects, its row appears here. Add one from the Boxes page."},
+      {route:"#/",sel:["[data-tour=client]","#strip .chipb"],title:"Tap a box",text:"Each row is a connected box with its live speed and the last file it moved. Tap one.",advance:{click:"[data-tour=client]"},fb:"No box is connected yet, so there is nothing to tap. Pick what to do:",fbOpts:true},
       {sel:"[data-tour=d-rates]",title:"Live speed and totals",text:"Cyan is upload to the hub, magenta is download from it."},
       {sel:"[data-tour=d-files]",title:"Every file it moved",text:"Real paths and sizes. Tap a row to see all its files, marked added, modified or deleted. Downloads tagged inferred are the hub's best inference."},
       {sel:"#drawerHost [data-tour=close]",title:"Close it",text:"Tap the X, or press Escape, to go back.",advance:{click:"#drawerHost [data-tour=close]"}}]},
@@ -2270,21 +3030,21 @@ const tour=(function(){
     if(menuM&&!menuM.closed) return; stop();
     const m=openModal({title:"Show me how"}); menuM=m;
     m.body.append(h("p",{style:"color:var(--ink2)",text:"Pick a job. I'll point at the real buttons, one step at a time, and move on when you use them."}),
-      optionsList([{label:TOURS.add.title,hint:TOURS.add.hint,icon:"plus",rec:true,run:()=>{ m.close(); start("add"); }},{label:TOURS.see.title,hint:TOURS.see.hint,icon:"monitor",run:()=>{ m.close(); start("see"); }},{label:TOURS.find.title,hint:TOURS.find.hint,icon:"search",run:()=>{ m.close(); start("find"); }},{label:"Close",icon:"x",run:()=>m.close()}]));
+      optionsList([{label:TOURS.add.title,hint:TOURS.add.hint,icon:"plus",rec:!activeClients().length,run:()=>{ m.close(); start("add"); }},{label:TOURS.share.title,hint:TOURS.share.hint,icon:"share",rec:activeClients().length>0,run:()=>{ m.close(); start("share"); }},{label:TOURS.see.title,hint:TOURS.see.hint,icon:"monitor",run:()=>{ m.close(); start("see"); }},{label:TOURS.find.title,hint:TOURS.find.hint,icon:"search",run:()=>{ m.close(); start("find"); }},{label:"Close",icon:"x",run:()=>m.close()}]));
   }
   function start(k){ stop(); key=k; steps=TOURS[k].steps; i=0; host.hidden=false; clear(host); spot=h("div",{class:"spot"}); tip=h("div",{class:"tip",role:"dialog","aria-label":"Walkthrough: "+TOURS[k].title,tabindex:"-1"}); host.append(spot,tip);
-    const onKey=e=>{ if(e.key==="Escape") stop(); }; document.addEventListener("keydown",onKey,true); cleanup.push(()=>document.removeEventListener("keydown",onKey,true));
+    const onKey=e=>{ if(e.key==="Escape"&&!(e.target&&e.target.getAttribute&&e.target.getAttribute("aria-expanded")==="true")) stop(); }; document.addEventListener("keydown",onKey,true); cleanup.push(()=>document.removeEventListener("keydown",onKey,true));
     const rp=()=>place(); window.addEventListener("resize",rp); window.addEventListener("scroll",rp,true); cleanup.push(()=>{ window.removeEventListener("resize",rp); window.removeEventListener("scroll",rp,true); });
     timer=setInterval(place,350); show(0); }
   function stop(){ clearInterval(timer); clearInterval(findT); cleanup.forEach(f=>f()); cleanup=[]; host.hidden=true; clear(host); steps=[]; spot=tip=null; }
   function find(sel){ for(const s of Q(sel)){ const el=$(s); if(el&&el.offsetParent!==null) return el; } return null; }
   function show(n){
     i=clamp(n,0,steps.length-1); const s=steps[i]; clearInterval(findT);
-    document.querySelectorAll(".tour-l").forEach(x=>x.remove());
     if(s.route&&location.hash.replace(/\?.*/,"")!==s.route.replace(/\?.*/,"")&&!(s.route==="#/"&&(location.hash===""||location.hash==="#"))) { S.pushed=0; go(s.route); }
     render(s,null); let tries=0;
-    findT=setInterval(()=>{ const el=find(s.sel); tries++; if(el){ clearInterval(findT); render(s,el); } else if(tries>12){ clearInterval(findT); render(s,null,true); } },100);
-    // advance when the person uses the real control
+    findT=setInterval(()=>{ const el=find(s.sel); tries++;
+      if(el){ clearInterval(findT); render(s,el); }
+      else if(tries===12){ if(s.fbOpts){ render(s,null,true); } else { clearInterval(findT); render(s,null,true); } } },100);
     if(s.advance){
       const done=()=>{ if(steps[i]!==s) return; setTimeout(()=>{ if(steps[i]===s) show(i+1); },420); };
       if(s.advance.click){ const h1=e=>{ const el=$(s.advance.click); if(el&&el.contains(e.target)) done(); }; document.addEventListener("click",h1,true); cleanup.push(()=>document.removeEventListener("click",h1,true)); s._off=()=>document.removeEventListener("click",h1,true); }
@@ -2294,22 +3054,32 @@ const tour=(function(){
   function go1(n){ const s=steps[i]; if(s&&s._off){ s._off(); s._off=null; } if(n>=steps.length){ stop(); toast("That's the walkthrough. Tap Show me how any time.","ok"); return; } show(n); }
   function render(s,el,missing){
     if(!tip) return; clear(tip);
-    tip.append(h("div",{class:"ts",text:"Step "+(i+1)+" of "+steps.length+" · "+TOURS[key].title}),h("h4",{text:s.title}),h("p",{text:missing&&s.fb?s.fb:s.text+(missing?" (This part isn't on screen right now.)":"")}));
-    const nb=h("button",{class:"btn pri sm",type:"button",on:{click:()=>go1(i+1)}},i===steps.length-1?"Done":"Next");
-    tip.append(h("div",{class:"tb"},i>0?h("button",{class:"btn sm",type:"button",on:{click:()=>{ const s0=steps[i]; if(s0._off){ s0._off(); s0._off=null; } show(i-1); }}},"Back"):null,nb,h("button",{class:"skip2",type:"button",on:{click:()=>stop()}},"Skip tour")));
+    const noBox=missing&&s.fbOpts;
+    tip.append(h("div",{class:"ts",text:"Step "+(i+1)+" of "+steps.length+" · "+TOURS[key].title}),h("h4",{text:noBox?"Nothing to point at yet":s.title}),h("p",{text:missing&&s.fb?s.fb:s.text+(missing?" (This part isn't on screen right now.)":"")}));
+    if(noBox){
+      tip.append(optionsList([{label:"Add a box",hint:"Switches to the add-a-box walkthrough.",icon:"plus",rec:true,run:()=>{ stop(); setTimeout(()=>start("add"),60); }},
+        {label:"Wait for a connection",hint:"This card updates the moment a box connects.",icon:"live",run:()=>{ toast("Still watching. This card updates when a box connects.","ok"); }},
+        {label:"Exit walkthrough",icon:"x",run:()=>stop()}]));
+      tip._el=null; place(); return;
+    }
+    const last=i===steps.length-1;
+    const nb=h("button",{class:"btn pri sm",type:"button","aria-label":(last?"Done":"Next")+", recommended",on:{click:()=>go1(i+1)}},last?"Done":"Next");
+    tip.append(h("div",{class:"tb"},i>0?h("button",{class:"btn sm",type:"button",on:{click:()=>{ const s0=steps[i]; if(s0._off){ s0._off(); s0._off=null; } show(i-1); }}},"Back"):null,h("span",{class:"nxt"},nb,h("span",{class:"tag2","aria-hidden":"true",text:"Recommended"})),h("button",{class:"skip2",type:"button",on:{click:()=>stop()}},"Skip tour")));
     tip._el=el; place();
   }
   function place(){
     if(!tip||!spot) return; const s=steps[i]; const el=tip._el&&tip._el.isConnected?tip._el:find(s.sel);
-    const vw=innerWidth, vh=innerHeight; const tw=Math.min(360,vw-20), th=tip.offsetHeight||150;
-    if(!el){ spot.style.cssText="left:50%;top:50%;width:0;height:0;box-shadow:0 0 0 9999px rgba(2,3,8,.68)"; tip.style.left=Math.max(10,(vw-tw)/2)+"px"; tip.style.top=Math.max(10,(vh-th)/2)+"px"; return; }
+    const vw=innerWidth, vh=innerHeight; const tw=Math.min(360,vw-20); const th=tip.offsetHeight||150;
+    const navH=vw<1000?70:0; const lo=8, hi=vh-navH-8;
+    if(!el){ spot.style.cssText="left:50%;top:50%;width:0;height:0;box-shadow:0 0 0 9999px rgba(2,3,8,.68)"; tip.style.left=Math.max(10,(vw-tw)/2)+"px"; tip.style.top=clamp((vh-th)/2,lo,Math.max(lo,hi-th))+"px"; return; }
     let r=el.getBoundingClientRect();
-    if(r.bottom<0||r.top>vh-80){ el.scrollIntoView({block:"center",behavior:REDUCED?"auto":"smooth"}); r=el.getBoundingClientRect(); }
+    if(r.bottom<lo||r.top>hi-60){ el.scrollIntoView({block:"center",behavior:"auto"}); r=el.getBoundingClientRect(); }
     const pad=6; const bx=clamp(r.left-pad,2,vw-4), by=clamp(r.top-pad,2,vh-4); const bw=Math.min(r.width+pad*2,vw-bx-2), bh=Math.min(r.height+pad*2,vh-by-2);
     spot.style.cssText="left:"+bx+"px;top:"+by+"px;width:"+bw+"px;height:"+bh+"px";
-    let ty=by+bh+12; if(ty+th>vh-10) ty=by-th-12; if(ty<10) ty=clamp(vh-th-12,10,vh);
-    // if neither fits without covering the target, dock to the opposite screen edge
-    if(ty<by+bh&&ty+th>by) ty=(by+bh/2<vh/2)?vh-th-12:10;
+    // the card must never cover the control it points at: below, above, then docked to either edge
+    const clear4=y=>y>=lo&&y+th<=hi&&(y+th<=by-6||y>=by+bh+6);
+    let ty=[by+bh+12,by-th-12,lo,hi-th].find(clear4);
+    if(ty==null) ty=(by+bh/2<(lo+hi)/2)?Math.max(lo,hi-th):lo;
     tip.style.top=ty+"px"; tip.style.left=clamp(bx+bw/2-tw/2,10,vw-tw-10)+"px";
   }
   return {menu,start,stop,get active(){ return !host.hidden; }};
@@ -2322,13 +3092,25 @@ $("#tourBtn").addEventListener("click",()=>tour.menu());
    after the events that change them. Events are queued and drained in
    small slices so a burst of hundreds cannot stall a frame.
    ========================================================================= */
+/* plain-language errors: protocol text never reaches the screen */
+function humanErr(status,j){
+  const m=j&&j.error?String(j.error):"";
+  const techy=/content-type|application\/json|header|origin|http\b|json|payload|decode|unknown field/i.test(m);
+  if(status===429) return m&&!techy?m:"The hub asked us to slow down. Wait a minute, then try again.";
+  if((status===401||status===403||status===404||status===409||status===503)&&m&&!techy) return m;
+  return "The hub could not complete that just now, and nothing was changed.";
+}
 async function apiFetch(path,opts){
-  if(FAKE_ON&&(DEMO||path.startsWith("/api/enroll"))) return fake.fetch(path,opts||{});
-  const r=await fetch(path,Object.assign({cache:"no-store",credentials:"same-origin"},opts||{}));
+  if(FAKE_ON&&(DEMO||path.startsWith("/api/enroll")||(MOCKSHARES&&isShareApi(path)))) return fake.fetch(path,opts||{});
+  const o=Object.assign({cache:"no-store",credentials:"same-origin"},opts||{});
+  const m=(o.method||"GET").toUpperCase();
+  if(m!=="GET"&&m!=="HEAD"){ o.headers=Object.assign({"Content-Type":"application/json"},o.headers||{}); if(o.body==null) o.body="{}"; }   // every change is JSON, even DELETE
+  const r=await fetch(path,o);
   if(r.status===401&&(path.startsWith("/api/state")||path.startsWith("/api/clients")||path.startsWith("/api/events"))&&S.authed){ S.authed=false; mark("banner"); setConn("down"); if(!S._gate){ S._gate=true; tokenGate(false); } }
   return r;
 }
-const FAKE_ON=DEMO||MOCKENROLL;
+const FAKE_ON=DEMO||MOCKENROLL||MOCKSHARES;
+const isShareApi=p=>/^\/api\/(shares(\/|\?|$)|clients\/[^/]+\/shares\/)/.test(p);
 function setConn(mode){
   const c=$("#conn"); c.className="conn "+(mode==="live"?"live":mode==="recon"?"recon":mode==="down"?"down":mode==="demo"?"demo":"");
   $("#connTxt").textContent=mode==="live"?"Live":mode==="recon"?"Reconnecting":mode==="down"?"Offline":mode==="demo"?"Demo data":"Connecting";
@@ -2394,7 +3176,7 @@ function labelFor(a){
 }
 function clientFor(id,name){
   let c=S.clients.get(id);
-  if(!c&&id){ c=normClient({id,name:name||shortId(id),connected:false}); S.clients.set(id,c); S.names.set(id,c.name); hero.sync(); refreshClientsSoon(); }
+  if(!c&&id){ c=normClient({id,name:name||shortId(id),connected:false}); S.clients.set(id,c); S.names.set(id,c.name); recomputeNames(); hero.sync(); refreshClientsSoon(); }
   return c;
 }
 function handleEvent(ev){
@@ -2413,32 +3195,40 @@ function handleEvent(ev){
   case "transfer":{
     const a=normAct(Object.assign({},ev.activity||{})); a.type=a.type||"transfer"; a.device=a.device||ev.device; a.ts=a.ts||ts; if(!a.share&&ev.share) a.share=ev.share;
     const c=clientFor(a.device,ev.device_name); if(c) c.last_transfer=a;
-    S.lastShare.set(a.device,{share:a.share,t:scene.time(performance.now())});
+    S.lastShare.set(a.device,{share:a.share,t:scene.time(performance.now())}); wizardOnActivity(a.device);
     for(const f of actFiles(a)) hintPath(str(f.path));
-    hero.transfer(a,labelFor(a));
+    hero.transfer(a); setNow(a);
     feedPush({kind:"act",act:a,device:a.device,name:ev.device_name,share:a.share,ts:a.ts});
     if(S.base==="log"){ L.newCount++; mark("log"); } drawerLive(a); refreshStateSoon();
     mark("clients","stats"); if(S.base==="setup") mark("setup"); break; }
   case "connect":{
     const a=ev.activity||{}; const c=clientFor(ev.device,ev.device_name);
     if(c){ c.connected=true; c.remote_address=str(a.remote_address)||c.remote_address; c.connected_since=num(a.connected_since)||ts; c.stream_count=num(a.stream_count)||c.stream_count||1; c.revoked=false; }
-    hero.connected(ev.device,true); hero.sync(); hero.rates();
+    hero.connected(ev.device,true); hero.sync(); hero.rates(); setNow({type:"connect",device:ev.device});
+    wizardOnActivity(ev.device);
     feedPush({kind:"evt",cls:"c",icon:"bolt",text:"connected",device:ev.device,name:ev.device_name,ts});
     mark("clients","setup","stats","drawer"); if(S.base==="log"){ L.newCount++; mark("log"); } break; }
   case "disconnect":{
     const a=ev.activity||{}; const c=S.clients.get(ev.device);
     if(c){ c.stream_count=num(a.stream_count); if(!c.stream_count){ c.connected=false; c.up_bps=0; c.down_bps=0; } }
-    hero.connected(ev.device,false); hero.rates();
+    hero.connected(ev.device,false); hero.rates(); setNow({type:"disconnect",device:ev.device});
     feedPush({kind:"evt",cls:"x",icon:"unlink",text:"disconnected",device:ev.device,name:ev.device_name,ts});
     mark("clients","setup","stats","drawer"); if(S.base==="log"){ L.newCount++; mark("log"); } break; }
+  case "assignment":{
+    const st=str(ev.state), shn=str(ev.share), er=str(ev.error); const nm=ev.device_name||nameOf(ev.device);
+    onAssignment(ev); setNow({type:"assignment",device:ev.device,share:shn,state:st,error:er});
+    feedPush({kind:"evt",cls:st==="error"?"e":st==="syncing"?"c":"w",icon:"share",text:assignSentence(shn,st,er),device:ev.device,name:nm,share:shn,ts});
+    if(st==="error") toast(nameOf(ev.device,nm)+" could not sync "+shn+(er?": "+er:""),"bad",{ms:8000}); else if(st==="syncing"&&!shSheet&&!nsOpen&&!drawer) toast(shn+" is syncing to "+nameOf(ev.device,nm),"ok");
+    break; }
   case "peer":{
-    const pn=nameOf(ev.peer,ev.peer_name); const b=num(ev.bytes);
-    hero.peer(ev.device,ev.peer,b,"⇄ "+fmtB(b)+" from "+trunc1(pn,10));
+    const b=num(ev.bytes); const pa={type:"peer",device:ev.device,peer:ev.peer,share:ev.share,bytes:b,ts};
+    hero.peer(ev.device,ev.peer,b); setNow(pa);
     const c=S.clients.get(ev.device); if(c&&c.peer_bytes_in!=null) c.peer_bytes_in+=b; const p=S.clients.get(ev.peer); if(p&&p.peer_bytes_out!=null) p.peer_bytes_out+=b;
-    feedPush({kind:"evt",cls:"c",icon:"link",text:"got "+fmtB(b)+" straight from "+pn+" (same network, not the hub)",device:ev.device,name:ev.device_name,share:ev.share,ts});
-    if(S.base==="log"){ L.newCount++; mark("log"); } drawerLive({type:"peer",device:ev.device,peer:ev.peer,bytes:b,ts,share:ev.share}); mark("clients"); break; }
+    feedPush({kind:"act",act:pa,device:ev.device,name:ev.device_name,share:ev.share,ts,text:"direct copy"});
+    if(S.base==="log"){ L.newCount++; mark("log"); } drawerLive(pa); mark("clients"); break; }
   case "join":{
     const nm=ev.device_name||nameOf(ev.device);
+    if(ev.enroll_id){ S.enrolled=S.enrolled||new Map(); S.enrolled.set(ev.device,nm); }
     feedPush({kind:"evt",cls:"c",icon:"sparkle",text:"joined the hub",device:ev.device,name:nm,ts});
     const enrolled=!!ev.enroll_id;
     Promise.resolve(loadClients()).then(()=>{ if(!S.clients.has(ev.device)&&ev.device) clientFor(ev.device,nm); hero.sync(); hero.rates(); mark("clients","setup","stats");
@@ -2454,6 +3244,9 @@ function handleEvent(ev){
     break;
   case "conflict":
     hero.connected(ev.device,false); feedPush({kind:"evt",cls:"e",icon:"warn",text:"a push was rejected: its copy was out of date",device:ev.device,name:ev.device_name,share:ev.share,ts}); break;
+  case "revoke":{
+    const c=S.clients.get(ev.device); if(c){ c.revoked=true; c.connected=false; c.up_bps=c.down_bps=0; recomputeNames(); hero.sync(); }
+    feedPush({kind:"evt",cls:"e",icon:"unlink",text:"was removed from the hub",device:ev.device,name:ev.device_name,ts}); mark("clients","setup","stats","drawer"); break; }
   case "gc":
     hero.flare(0.6); feedPush({kind:"evt",cls:"w",icon:"bolt",text:"hub cleanup freed "+fmtB(ev.bytes)+" ("+plural(num(ev.pruned),"old snapshot")+")",device:"",name:"Hub",ts}); refreshStateSoon(); break;
   }
@@ -2483,7 +3276,7 @@ const data={
   mockJoinLater(enrollId){
     setTimeout(()=>{ const id="new-"+enrollId.slice(-5); const nm="new-laptop";
       if(DEMO) fake.addClient(id,nm,enrollId);
-      else { const c=normClient({id,name:nm,connected:true,connected_since:Date.now(),remote_address:"192.168.1.88:51234",shares:[{name:"studio",role:"member",writable:true}]}); S.clients.set(id,c); S.names.set(id,nm); hero.sync(); handleEvent({type:"join",ts:Date.now(),device:id,device_name:nm,enroll_id:enrollId}); }
+      else { const c=normClient({id,name:nm,connected:true,connected_since:Date.now(),remote_address:"192.168.1.88:51234",shares:[{name:"studio",role:"member",writable:true}]}); S.clients.set(id,c); S.names.set(id,nm); recomputeNames(); hero.sync(); handleEvent({type:"join",ts:Date.now(),device:id,device_name:nm,enroll_id:enrollId}); }
     },9000); }
 };
 window.addEventListener("online",()=>{ if(S.net.state!=="ok") data.retryNow(); });
@@ -2537,10 +3330,56 @@ const fake=(function(){
     if(qs.get("burst")==="1"&&Math.floor((Date.now()-R.started)/1000)%15===0){ for(let k=0;k<300&&R.clients.length;k++){ const c=pick(R.clients); const a=mkAct(c,"transfer",Math.random()<0.5?"up":"down"); R.logs.unshift(a); enqueue({ts:a.ts,type:"transfer",device:c.id,device_name:c.name,share:a.share,activity:a}); } }
   }
   const J=(o,s)=>new Response(JSON.stringify(o),{status:s||200,headers:{"Content-Type":"application/json"}});
-  function rowsOut(){ return R.clients.map(c=>{ const o=Object.assign({},c); delete o.lvl; delete o.cu; delete o.cd; delete o.peer_in; delete o.peer_out; o.history=(c.history||[]).slice(-60); if(qs.get("peer")==="1"){ o.peer_bytes_in=c.peer_in; o.peer_bytes_out=c.peer_out; } return o; }); }
+  function rowsOut(){ return R.clients.map(c=>{ const o=Object.assign({},c); o.shares=sharesFor(c); delete o.lvl; delete o.cu; delete o.cd; delete o.peer_in; delete o.peer_out; o.history=(c.history||[]).slice(-60); if(qs.get("peer")==="1"){ o.peer_bytes_in=c.peer_in; o.peer_bytes_out=c.peer_out; } return o; }); }
+  /* managed-shares mock, shaped exactly like the hub contract. Always on in ?demo=1, on with ?mockshares=1 against a real hub. */
+  const M={shares:new Map(),seeded:false};
+  const devList=()=>(DEMO?R.clients:Array.from(S.clients.values())).filter(c=>!c.revoked);
+  function seedShares(){
+    if(M.seeded) return; M.seeded=true; const ds=devList();
+    const names=DEMO?SHARES:S.shares.map(x=>x.name);
+    const mk=(n,i)=>({name:n,head:Math.random().toString(16).slice(2,14),updated_at:Math.floor(Date.now()/1000)-ri(5,4000),files:ri(40,5200),bytes:Math.floor(Math.pow(10,6+Math.random()*3.4)),boxes:[]});
+    names.forEach((n,i)=>M.shares.set(n,mk(n,i)));
+    ds.forEach((d,k)=>{ for(const sh of (d.shares||[])){ if(!M.shares.has(sh.name)) M.shares.set(sh.name,mk(sh.name,k)); const i=Array.from(M.shares.keys()).indexOf(sh.name);
+      M.shares.get(sh.name).boxes.push({device_id:d.id,device_name:d.name,path:(i%2?"~/projects/":"~/devbox/")+sh.name,mode:sh.writable===false?"ro":"rw",state:d.connected===false?"pending":"syncing",error:""}); } });
+    if(DEMO){ const e=Array.from(M.shares.values()).filter(x=>x.boxes.length>1)[1]; if(e){ e.boxes[1].state="error"; e.boxes[1].error="Permission denied: "+e.boxes[1].path+" is not writable by the devbox service."; } }
+  }
+  const msRows=()=>Array.from(M.shares.values()).map(x=>({name:x.name,head:x.head,updated_at:x.updated_at,files:x.files,bytes:x.bytes,boxes:x.boxes.map(b=>Object.assign({},b))}));
+  const sharesFor=c=>{ seedShares(); const out=[]; for(const x of M.shares.values()){ const b=x.boxes.find(y=>y.device_id===c.id); if(b) out.push({name:x.name,role:"member",writable:b.mode!=="ro",path:b.path,mode:b.mode,state:b.state,error:b.error,managed:true}); } return out; };
+  const emitAsg=(x,b)=>enqueue({ts:Date.now(),type:"assignment",device:b.device_id,device_name:b.device_name,share:x.name,state:b.state,error:b.error});
+  function settle(x,b,fromFolder){
+    emitAsg(x,b); const d=devList().find(y=>y.id===b.device_id); const bad=/nope|\/root|denied/i.test(b.path);
+    setTimeout(()=>{ if(!x.boxes.includes(b)) return;
+      if(bad){ b.state="error"; b.error="Permission denied: "+b.path+" is not writable by the devbox service."; }
+      else if(d&&d.connected===false) return;
+      else { b.state="syncing"; b.error=""; if(fromFolder&&!x.files){ x.files=ri(20,900); x.bytes=ri(2e5,9e8); x.updated_at=Math.floor(Date.now()/1000); } }
+      emitAsg(x,b); },ENR==="slow"?4500:2200);
+  }
+  function msFetch(p,m,body){
+    if(qs.get("mockshares")==="404") return new Response("not found",{status:404});
+    if(ENR==="locked"&&m!=="GET") return J({error:"view-only: open the dashboard with its token to change shares"},403);
+    seedShares();
+    if(p==="/api/shares"&&m==="GET") return J(msRows());
+    if(p==="/api/shares"&&m==="POST"){
+      const name=str(body.name).trim(); if(!NAME_OK.test(name)) return J({error:"share names use letters, numbers, dots, dashes and underscores"},400);
+      if(M.shares.has(name)) return J({error:"a share named "+name+" already exists"},409);
+      let boxes=[]; if(body.from_device){ const d=devList().find(y=>y.id===body.from_device); if(!d) return J({error:"no such box"},404); if(!str(body.from_path).trim()) return J({error:"from_path is required with from_device"},400); boxes=[{device_id:d.id,device_name:d.name,path:str(body.from_path).trim(),mode:"rw",state:"pending",error:""}]; }
+      const x={name,head:"",updated_at:Math.floor(Date.now()/1000),files:0,bytes:0,boxes}; M.shares.set(name,x); boxes.forEach(b=>settle(x,b,true)); return J({name},201); }
+    const mm=p.match(/^\/api\/clients\/([^/]+)\/shares\/([^/]+)$/);
+    if(mm){ const id=decodeURIComponent(mm[1]), sn=decodeURIComponent(mm[2]); const d=devList().find(y=>y.id===id), x=M.shares.get(sn);
+      if(!d) return J({error:"no such box"},404); if(!x) return J({error:"no such share"},404);
+      if(m==="PUT"){ const mode=body.mode==="ro"||body.mode==="rw"?body.mode:""; if(!mode) return J({error:"mode must be rw or ro"},400);
+        let b=x.boxes.find(y=>y.device_id===id); const fresh=!b; if(!b){ b={device_id:id,device_name:d.name,path:"",mode,state:"pending",error:""}; x.boxes.push(b); }
+        b.mode=mode; if(str(body.path).trim()) b.path=str(body.path).trim(); if(!b.path) b.path="~/devbox/"+sn;
+        if(fresh||b.state==="error"){ b.state="pending"; b.error=""; settle(x,b,false); }
+        return J({ok:true}); }
+      if(m==="DELETE"){ const b=x.boxes.find(y=>y.device_id===id); if(!b) return J({error:"that box does not have this share"},404); b.state="removed"; emitAsg(x,b); setTimeout(()=>{ x.boxes=x.boxes.filter(y=>y!==b); },600); return J({ok:true}); } }
+    return null;
+  }
   async function f(path,opts){
     const u=new URL(path,location.href); const p=u.pathname; const m=(opts.method||"GET").toUpperCase();
     await new Promise(r=>setTimeout(r,ENR==="slow"?900:60));
+    if(DEMO&&!R.inited){ R.inited=true; init(); }
+    if(MOCKSHARES&&isShareApi(p)){ let body={}; try{ body=JSON.parse(opts.body||"{}")||{}; }catch(_){} const r=msFetch(p,m,body); if(r) return r; }
     if(p==="/api/state"&&DEMO){
       const on=R.clients.filter(c=>c.connected&&!c.revoked).length;
       return J({live:{ts:0,bytes_up:Math.round(R.up),bytes_down:Math.round(R.down),up_bps:0,down_bps:0},rate_history:[],log_errors:0,hub:{version:"v0.9-demo",uptime_s:Math.floor((Date.now()-R.started)/1000)+5400},totals:{devices:R.clients.length,online:on,shares:SHARES.length,snapshots:ri(900,1200),chunks:48211,bytes:Math.round(R.up+R.down+7.4e9)},devices:R.clients.map(c=>({id:c.id,name:c.name,last_seen:c.last_seen,online:c.connected,principal:c.principal,revoked:c.revoked})),shares:SHARES.map((n,i)=>({name:n,head:"abc",snapshots:20+i,members:3,acl_mode:"acl",updated_at:0})),history:[]});
@@ -2566,7 +3405,7 @@ const fake=(function(){
     return new Response("not found",{status:404});
   }
   return {fetch:f,
-    start(){ if(DEMO&&!R.iv){ init(); R.iv=setInterval(()=>{ if(!document.hidden) step(); },1000); step(); } else if(!DEMO){} },
+    start(){ if(DEMO&&!R.iv){ if(!R.inited){ R.inited=true; init(); } R.iv=setInterval(()=>{ if(!document.hidden) step(); },1000); step(); } else if(!DEMO){} },
     addClient(id,nm,enrollId){ const c=mkClient(nm,R.clients.length); c.id=id; c.connected=true; c.connected_since=Date.now(); c.bytes_up=c.bytes_down=0; c.shares=[{name:"studio",role:"member",writable:true}]; R.clients.push(c); enqueue({ts:Date.now(),type:"join",device:id,device_name:nm,enroll_id:enrollId}); R.pending.delete(enrollId); }};
 })();
 
@@ -2574,6 +3413,7 @@ const fake=(function(){
 renderers.view=function(){ if(S.base==="front") mark("hero","clients","feed","stats"); else if(S.base==="setup") mark("setup"); else mark("log"); mark("banner"); };
 routeHooks.show=function(base){
   if(base==="setup"){ loadClients().then(()=>{ hero.sync(); mark("setup"); }); if(S.caps.enroll!==false) apiFetch("/api/enroll").then(async r=>{ if(r.status===404){ S.caps.enroll=false; } else if(r.ok){ const j=await r.json(); S.caps.enroll=true; S.enrollEnabled=!!j.enabled; S.admin=j.admin===false?false:(j.enabled?true:S.admin); } else if(r.status===401||r.status===403) S.admin=false; mark("setup"); }).catch(()=>{}); }
+  if(base==="shares"){ loadShares(); loadAdminFlag(); }
   if(base==="front") hero.kick&&hero.kick();
 };
 // guard list renderers behind first load so nothing flashes an empty state
@@ -2582,12 +3422,23 @@ for(const k of ["clients","feed","setup"]){ const f=renderers[k]; renderers[k]=f
   if(!S.loaded){ if(!el.querySelector(".skel")){ clear(el); for(let i=0;i<3;i++) el.append(h("div",{class:"skel"})); } return; }
   $$(".skel",el).forEach(x=>x.remove()); f(); }; }
 $("#tier").addEventListener("click",()=>toast(hero.tierInfo(),"ok",{ms:9000}));
-$("#fab").hidden=true;
+// the first screen is never empty: seed "Latest files" and the caption from the retained log
+async function seedFeed(){
+  try{
+    const r=await apiFetch("/api/log?limit=12&type=transfer"); if(!r.ok) return; const j=await r.json();
+    const es=(Array.isArray(j.entries)?j.entries:[]).filter(x=>x&&typeof x==="object").map(normAct).filter(a=>a.type==="transfer").slice(0,8).reverse();
+    for(const a of es){ for(const f of actFiles(a)) hintPath(str(f.path)); S.feed.unshift({id:++S.feedSeq,kind:"act",act:a,device:a.device,share:a.share,ts:a.ts}); }
+    if(S.feed.length>FEED_MAX) S.feed.length=FEED_MAX;
+    if(es.length&&!S.nowAt){ const a=es[es.length-1]; setNow(a); S.nowAt=Date.now()-25000; }
+    mark("feed");
+  }catch(_){}
+}
 async function boot(){
   if(!location.hash) history.replaceState(null,"",location.pathname+location.search+"#/");
   setConn(DEMO?"demo":"connecting");
+  applyPresent(); setNowIdle();
   route(); hero.init();
-  try{ await loadAll(); S.lastLoad=Date.now(); }catch(e){
+  try{ await loadAll(); S.lastLoad=Date.now(); seedFeed(); loadShares(); loadAdminFlag(); }catch(e){
     if(e&&e.message==="unauthorized"){ S.loaded=true; mark("banner"); return; }
     S.loaded=true; hadDrop=true; S.reachable=false; scheduleReconnect(); mark("clients","feed","setup","stats","hero"); return; }
   startStream(); mark("hero","clients","feed","stats","setup","banner");
