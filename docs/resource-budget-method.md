@@ -74,7 +74,9 @@ counting. Saturated queues can drop jobs; `log-errors/op` makes this visible.
 Memory-backend GET throughput is not memory-copy or network throughput.
 Full mode repeats each case five times. `watch-bench.txt` separately measures
 watcher setup over the exact source fixture, including ignored directories;
-B/op is setup allocation, not retained heap or kernel memory.
+B/op is setup allocation; retained-B is a GC-separated live Go heap delta with
+the watcher held open. Neither includes kernel inotify memory. GC and runtime
+heap inspection are excluded from the timed watcher operation.
 
 Profiles cover the first 30 seconds of large-fixture creation/sync and of bulk
 transfer for the hub, sender and one receiver. These are sampled windows, not
