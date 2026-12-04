@@ -19,9 +19,14 @@
 // Last transfer survives restart through the retained log; online in /api/state
 // keeps its original activity-within-two-minutes meaning.
 //
-// GET /api/enroll returns enabled, admin, reason, hub_urls and pending metadata.
-// POST /api/enroll accepts {hub_url} and returns a one-time token plus OS join
-// commands. DELETE /api/enroll/{id} cancels it; DELETE /api/clients/{id} revokes
+// GET /api/enroll returns enabled, admin, reason, hub_urls, pending metadata and
+// shares:[{name,recommended}] (the most recently updated share is recommended).
+// POST /api/enroll accepts {hub_url,share?,path?} and returns a one-time token
+// plus OS commands. With a share: install, join, mount (default ~/devbox/<share>),
+// and install/start a per-user background service. Without: install and join.
+// Linux requires a user systemd session and permission to enable linger. macOS
+// LaunchAgents and Windows tasks resume at login; continuous logged-out sync
+// on those systems requires an administrator-managed system service. DELETE /api/enroll/{id} cancels it; DELETE /api/clients/{id} revokes
 // a device and closes its streams. Mutation requests require application/json
 // and same Origin/Host. Join events include enroll_id for dashboard enrollment.
 // Clients also carry shares, principal, revoked and last_seen (Unix seconds).
@@ -71,7 +76,9 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"html"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -404,4 +411,25 @@ func (b *broker) publish(ev Event) {
 		default: // slow subscriber; drop (the dashboard re-fetches /api/state)
 		}
 	}
+}
+
+// Only trusted listener configuration supplies links; the rejected Host is never reflected.
+func rejectHost(w http.ResponseWriter, r *http.Request, o ListenerOptions) {
+	if !strings.Contains(strings.ToLower(r.Header.Get("Accept")), "text/html") {
+		adminError(w, 403, "Unrecognized dashboard Host. Open the printed dashboard URL.")
+		return
+	}
+	scheme := "http"
+	if r.TLS != nil {
+		scheme = "https"
+	}
+	authority := "127.0.0.1"
+	if len(o.Hosts) > 0 {
+		authority = o.Hosts[0]
+	}
+	target := scheme + "://" + authority + "/"
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; base-uri 'none'; frame-ancestors 'none'")
+	w.WriteHeader(403)
+	fmt.Fprintf(w, `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Open your dashboard URL</title><body><h1>Dashboard address not recognized</h1><p>This address does not match the configured dashboard. The request was refused to protect your hub.</p><ol><li><a href="%s" autofocus>Open the configured dashboard URL (recommended)</a></li><li><a href="/">Retry</a> after checking the address.</li><li>Close this tab or window to exit (Ctrl+W, or Command+W on Mac).</li></ol></body></html>`, html.EscapeString(target))
 }

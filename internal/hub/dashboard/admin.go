@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -95,7 +96,7 @@ func (d *Dashboard) access(next http.Handler, o ListenerOptions) http.Handler {
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		if !validHost(r, o) {
-			adminError(w, 403, "Unrecognized dashboard Host. Open the printed dashboard URL.")
+			rejectHost(w, r, o)
 			return
 		}
 		local := !o.Tailnet && !o.UntrustedLoopback && loopback(r.RemoteAddr)
@@ -190,7 +191,12 @@ func (d *Dashboard) handleEnroll(w http.ResponseWriter, r *http.Request) {
 	if urls == nil {
 		urls = []HubURL{}
 	}
-	writeLiveJSON(w, map[string]any{"enabled": enabled, "admin": a.admin, "reason": reason, "hub_urls": urls, "pending": pending})
+	shares, err := d.enrollmentShares()
+	if err != nil {
+		adminError(w, 500, "Could not read shares.")
+		return
+	}
+	writeLiveJSON(w, map[string]any{"shares": shares, "enabled": enabled, "admin": a.admin, "reason": reason, "hub_urls": urls, "pending": pending})
 }
 func randomHex(n int) (string, error) {
 	b := make([]byte, n)
@@ -206,6 +212,8 @@ func (d *Dashboard) audit(r *http.Request, typ, device, id string) {
 func (d *Dashboard) handleMint(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		HubURL string `json:"hub_url"`
+		Share  string `json:"share"`
+		Path   string `json:"path"`
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
 	dec.DisallowUnknownFields()
@@ -226,6 +234,28 @@ func (d *Dashboard) handleMint(w http.ResponseWriter, r *http.Request) {
 	}
 	if chosen == "" {
 		adminError(w, 400, "Choose an offered hub URL from GET /api/enroll.")
+		return
+	}
+	if req.Share != "" {
+		shares, err := d.enrollmentShares()
+		if err != nil {
+			adminError(w, 500, "Could not read shares.")
+			return
+		}
+		found := false
+		for _, share := range shares {
+			if share.Name == req.Share {
+				found = true
+				break
+			}
+		}
+		if !found || !enrollSharePattern.MatchString(req.Share) {
+			adminError(w, 400, "Choose an existing share with a portable name (letters, digits, dots, underscores, hyphens).")
+			return
+		}
+	}
+	if !validEnrollPath(req.Path) || (req.Path != "" && req.Share == "") {
+		adminError(w, 400, "Choose a share and a local directory: absolute or ~/ path using letters, digits, spaces, dots, underscores, hyphens and slashes only.")
 		return
 	}
 	d.mintMu.Lock()
@@ -258,7 +288,7 @@ func (d *Dashboard) handleMint(w http.ResponseWriter, r *http.Request) {
 	}
 	d.mintCount++
 	d.audit(r, "enroll", "", id)
-	writeLiveJSON(w, map[string]any{"id": id, "token": token, "expires_at": expires * 1000, "commands": JoinCommands(chosen, token)})
+	writeLiveJSON(w, map[string]any{"id": id, "token": token, "expires_at": expires * 1000, "commands": EnrollCommands(chosen, token, req.Share, req.Path)})
 }
 func (d *Dashboard) handleCancel(w http.ResponseWriter, r *http.Request) {
 	ok, e := d.db.CancelEnrollment(r.PathValue("id"), time.Now().Unix())
@@ -339,4 +369,79 @@ func JoinCommands(hubURL, token string) map[string]string {
 	posix := `(set -e; if command -v devbox >/dev/null 2>&1; then dbx=$(command -v devbox); else dbx="$HOME/.local/bin/devbox"; tmp=$(mktemp); trap 'rm -f "$tmp"' EXIT; curl -fsSL ` + shQuote(releaseURL+"/install.sh") + ` -o "$tmp"; sh "$tmp" --bin-dir "$HOME/.local/bin" --no-service; fi; "$dbx" join ` + shQuote(hubURL) + ` ` + shQuote(token) + `)`
 	windows := `& { $ErrorActionPreference='Stop'; $dbx=Get-Command devbox -ErrorAction SilentlyContinue; if ($dbx) { $exe=$dbx.Source } else { $dir=Join-Path $env:LOCALAPPDATA 'Programs\devbox'; $tmp=Join-Path $env:TEMP (([IO.Path]::GetRandomFileName())+'.ps1'); try { Invoke-WebRequest -UseBasicParsing ` + psQuote(releaseURL+"/install.ps1") + ` -OutFile $tmp; & ([scriptblock]::Create((Get-Content -Raw $tmp))) -BinDir $dir -NoService; $exe=Join-Path $dir 'devbox.exe' } finally { Remove-Item $tmp -ErrorAction SilentlyContinue } }; & $exe join ` + psQuote(hubURL) + ` ` + psQuote(token) + ` }`
 	return map[string]string{"linux": posix, "macos": posix, "windows": windows}
+}
+
+// The first name wins timestamp ties, giving a stable single recommendation.
+type EnrollmentShare struct {
+	Name        string `json:"name"`
+	Recommended bool   `json:"recommended"`
+}
+
+func (d *Dashboard) enrollmentShares() ([]EnrollmentShare, error) {
+	stats, err := d.db.ShareStats()
+	if err != nil {
+		return nil, err
+	}
+	shares := make([]EnrollmentShare, 0, len(stats))
+	best := 0
+	for i, s := range stats {
+		shares = append(shares, EnrollmentShare{Name: s.Name})
+		if s.UpdatedAt > stats[best].UpdatedAt {
+			best = i
+		}
+	}
+	if len(shares) > 0 {
+		shares[best].Recommended = true
+	}
+	return shares, nil
+}
+
+var enrollSharePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+var enrollPathPattern = regexp.MustCompile(`^(~/|/|[A-Za-z]:[\\/])[A-Za-z0-9 ._\\/-]+$`)
+
+func validEnrollPath(path string) bool {
+	if path == "" {
+		return true
+	}
+	if len(path) > 1024 || !enrollPathPattern.MatchString(path) {
+		return false
+	}
+	for _, part := range strings.FieldsFunc(path, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if part == ".." || strings.HasSuffix(part, ".") || strings.HasSuffix(part, " ") {
+			return false
+		}
+	}
+	return true
+}
+
+// EnrollCommands extends legacy join-only commands only when a share is chosen.
+// Mount arguments are literals; only an explicit leading ~/ expands at runtime.
+func EnrollCommands(hubURL, token, share, path string) map[string]string {
+	commands := JoinCommands(hubURL, token)
+	if share == "" {
+		return commands
+	}
+	if path == "" {
+		path = "~/devbox/" + share
+	}
+	// An older installed client may not have the service command yet. Upgrade it
+	// with the same installer before enrolling (release the new client first).
+	for _, platform := range []string{"linux", "macos"} {
+		commands[platform] = strings.Replace(commands[platform], "if command -v devbox >/dev/null 2>&1;", "if command -v devbox >/dev/null 2>&1 && devbox service --help >/dev/null 2>&1;", 1)
+	}
+	commands["windows"] = strings.Replace(commands["windows"], "if ($dbx) { $exe=", "if ($dbx) { & $dbx.Source service --help *> $null; if ($LASTEXITCODE -ne 0) { $dbx=$null } }; if ($dbx) { $exe=", 1)
+
+	posixPath := shQuote(path)
+	windowsPath := psQuote(path)
+	if strings.HasPrefix(path, "~/") {
+		posixPath = `"$HOME"/` + shQuote(path[2:])
+		windowsPath = `(Join-Path $HOME ` + psQuote(path[2:]) + `)`
+	}
+	for _, os := range []string{"linux", "macos"} {
+		s := commands[os]
+		commands[os] = strings.TrimSuffix(s, ")") + `; "$dbx" mount ` + shQuote(share) + ` ` + posixPath + `; "$dbx" service install)`
+	}
+	s := strings.TrimSuffix(commands["windows"], " }")
+	commands["windows"] = s + `; if ($LASTEXITCODE -ne 0) { throw 'devbox join failed' }; & $exe mount ` + psQuote(share) + ` ` + windowsPath + `; if ($LASTEXITCODE -ne 0) { throw 'devbox mount failed' }; & $exe service install; if ($LASTEXITCODE -ne 0) { throw 'devbox service install failed' } }`
+	return commands
 }

@@ -57,6 +57,7 @@ func main() {
 		membersCmd(),
 		inviteCmd(),
 		startCmd(),
+		serviceCmd(),
 		stopCmd(),
 		pauseCmd(),
 		resumeCmd(),
@@ -90,7 +91,8 @@ func versionCmd() *cobra.Command {
 }
 
 func joinCmd() *cobra.Command {
-	return &cobra.Command{
+	var name string
+	cmd := &cobra.Command{
 		Use:   "join <hub> <token>",
 		Short: "🎟️  enroll this device against a hub",
 		Args:  cobra.ExactArgs(2),
@@ -99,7 +101,10 @@ func joinCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			resp, err := joinHub(dir, args[0], args[1])
+			if !cmd.Flags().Changed("name") {
+				name = os.Getenv("DEVBOX_DEVICE_NAME")
+			}
+			resp, err := joinHubNamed(dir, args[0], args[1], name)
 			if err != nil {
 				return err
 			}
@@ -110,16 +115,27 @@ func joinCmd() *cobra.Command {
 			return nil
 		},
 	}
+	cmd.Flags().StringVar(&name, "name", "", "device name (or DEVBOX_DEVICE_NAME; defaults to hostname)")
+	return cmd
 }
 
 // joinHub enrolls this device against hubURL with token and persists the bearer
 // to the daemon config. Shared by `devbox join` and the first-run setup wizard.
 func joinHub(dir, hubURL, token string) (proto.JoinResponse, error) {
+	return joinHubNamed(dir, hubURL, token, os.Getenv("DEVBOX_DEVICE_NAME"))
+}
+
+func joinHubNamed(dir, hubURL, token, name string) (proto.JoinResponse, error) {
+	if name == "" {
+		name, _ = os.Hostname()
+	}
+	if err := validateDeviceName(name); err != nil {
+		return proto.JoinResponse{}, err
+	}
 	id, err := identity.LoadOrCreate(dir)
 	if err != nil {
 		return proto.JoinResponse{}, err
 	}
-	name, _ := os.Hostname()
 	resp, err := transport.New(hubURL).Join(token, name, id.Pub, id.Priv)
 	if err != nil {
 		return proto.JoinResponse{}, err

@@ -294,3 +294,100 @@ func TestPowerShellCurlyQuotes(t *testing.T) {
 		}
 	}
 }
+
+func TestEnrollShareContract(t *testing.T) {
+	d := liveTest(t)
+	d.ConfigureAdmin(AdminOptions{HubURLs: []HubURL{{URL: "http://hub:8080"}}})
+	d.db.CreateShare("studio", "owner", 0)
+	d.db.CreateShare("archive", "owner", 0)
+	shares, e := d.enrollmentShares()
+	if e != nil || len(shares) != 2 || !shares[0].Recommended || shares[1].Recommended {
+		t.Fatalf("shares %+v %v", shares, e)
+	}
+	if err := d.db.AddDevice("owner", "owner", []byte("key"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.db.AddSnapshot(meta.Snapshot{ID: "new", Share: "studio", DeviceID: "owner", ManifestHash: "hash", CreatedAt: 1234}, nil); err != nil {
+		t.Fatal(err)
+	}
+	shares, e = d.enrollmentShares()
+	if e != nil || !shares[1].Recommended || shares[0].Recommended {
+		t.Fatalf("recent recommendation %+v %v", shares, e)
+	}
+	o := ListenerOptions{Hosts: []string{"hub.test"}}
+	for _, tc := range []struct {
+		share, path string
+		code        int
+	}{{"studio", "", 200}, {"studio", "~/Dev Box/studio", 200}, {"missing", "", 400}, {"studio", "/tmp/$(touch pwn)", 400}, {"studio", "/tmp/‘;calc;’", 400}, {"studio", "../relative", 400}, {"studio", "/tmp/../home", 400}, {"", "/tmp/tree", 400}} {
+		b, _ := json.Marshal(map[string]string{"hub_url": "http://hub:8080", "share": tc.share, "path": tc.path})
+		w := adminRequest(d, o, "POST", "/api/enroll", "127.0.0.1:12", "", "", "application/json", string(b))
+		if w.Code != tc.code {
+			t.Fatalf("%+v: %d %s", tc, w.Code, w.Body)
+		}
+		if w.Code == 200 && !strings.Contains(w.Body.String(), "service install") {
+			t.Fatal(w.Body)
+		}
+	}
+	for _, p := range []string{`C:\Users\Jeremy\Dev Box`, "/srv/devbox", "~/devbox/studio"} {
+		if !validEnrollPath(p) {
+			t.Errorf("reject %q", p)
+		}
+	}
+}
+func TestEnrollCommandsSequenceAndFailure(t *testing.T) {
+	dir := t.TempDir()
+	log := filepath.Join(dir, "args")
+	script := "#!/bin/sh\n[ \"$2\" = \"--help\" ] && exit 0\nprintf '%s\\n' \"$@\" >> \"$ARGS_FILE\"\n[ \"$1\" != \"$FAIL_AT\" ]\n"
+	if e := os.WriteFile(filepath.Join(dir, "devbox"), []byte(script), 0700); e != nil {
+		t.Fatal(e)
+	}
+	for _, platform := range []string{"linux", "macos"} {
+		for _, fail := range []string{"", "join", "mount"} {
+			os.Remove(log)
+			line := EnrollCommands("http://hub", "secret", "studio", "~/Dev Box/studio")[platform]
+			c := exec.Command("sh", "-c", line)
+			c.Env = append(os.Environ(), "PATH="+dir+":/usr/bin:/bin", "HOME="+dir, "ARGS_FILE="+log, "FAIL_AT="+fail)
+			b, e := c.CombinedOutput()
+			if (e == nil) != (fail == "") {
+				t.Fatalf("%s fail=%s %v %s", platform, fail, e, b)
+			}
+			got, _ := os.ReadFile(log)
+			want := "join\nhttp://hub\nsecret\n"
+			if fail != "join" {
+				want += "mount\nstudio\n" + dir + "/Dev Box/studio\n"
+			}
+			if fail == "" {
+				want += "service\ninstall\n"
+			}
+			if string(got) != want {
+				t.Fatalf("got %q want %q", got, want)
+			}
+		}
+	}
+	ps := EnrollCommands("http://hub", "secret", "a‘b", "C:\\Dev Box")["windows"]
+	if !strings.Contains(ps, "a‘‘b") || strings.Count(ps, "$LASTEXITCODE -ne 0") != 4 {
+		t.Fatal(ps)
+	}
+}
+func TestHostRejectionBrowser(t *testing.T) {
+	d := liveTest(t)
+	o := ListenerOptions{Hosts: []string{"dashboard.example:8099"}}
+	for _, accept := range []string{"text/html,application/xhtml+xml", "application/json"} {
+		r := httptest.NewRequest("GET", "http://attacker.invalid/evil", nil)
+		r.Header.Set("Accept", accept)
+		w := httptest.NewRecorder()
+		d.HandlerFor(o).ServeHTTP(w, r)
+		if w.Code != 403 || strings.Contains(w.Body.String(), "attacker.invalid") {
+			t.Fatal(w.Body)
+		}
+		if strings.Contains(accept, "text/html") {
+			for _, s := range []string{`href="http://dashboard.example:8099/"`, "recommended", "Retry", "Close this tab"} {
+				if !strings.Contains(w.Body.String(), s) {
+					t.Fatalf("missing %q: %s", s, w.Body)
+				}
+			}
+		} else if !strings.Contains(w.Header().Get("Content-Type"), "application/json") {
+			t.Fatal(w.Header())
+		}
+	}
+}
