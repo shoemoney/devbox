@@ -77,3 +77,30 @@ func TestAssignmentMigrationAndRoles(t *testing.T) {
 		t.Fatal("case collision")
 	}
 }
+
+func TestAssignmentReservesFirstPublicationForSource(t *testing.T) {
+	db := open(t)
+	for _, id := range []string{"source", "receiver"} {
+		if e := db.AddDevice(id, id, []byte(id), 1); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if e := db.CreateManagedShare("project", "source", "/project"); e != nil {
+		t.Fatal(e)
+	}
+	if e := db.AssignShare("receiver", "project", "", "rw", ""); e != nil {
+		t.Fatal(e)
+	}
+	if w, e := db.AssignmentWritable("source", "project"); e != nil || !w {
+		t.Fatal("source denied", e)
+	}
+	if w, e := db.AssignmentWritable("receiver", "project"); e != nil || w {
+		t.Fatal("receiver can replace offline source with empty head", e)
+	}
+	if _, e := db.sql.Exec(`UPDATE shares SET head_snapshot='seed' WHERE name='project'`); e != nil {
+		t.Fatal(e)
+	}
+	if w, e := db.AssignmentWritable("receiver", "project"); e != nil || !w {
+		t.Fatal("seeded receiver denied", e)
+	}
+}

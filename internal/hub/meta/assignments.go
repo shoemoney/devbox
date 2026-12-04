@@ -2,7 +2,6 @@ package meta
 
 import (
 	"database/sql"
-	"errors"
 	"fmt"
 	"time"
 
@@ -83,12 +82,15 @@ func (d *DB) Assignments(device string) ([]proto.Assignment, error) {
 
 // AssignmentWritable is an extra per-device clamp, independent of principal roles.
 func (d *DB) AssignmentWritable(device, share string) (bool, error) {
-	var mode, desired string
-	e := d.sql.QueryRow(`SELECT mode,desired FROM assignments WHERE device=? AND share=?`, device, share).Scan(&mode, &desired)
-	if errors.Is(e, sql.ErrNoRows) {
-		return true, nil
-	}
-	return mode == "rw" && desired == "present", e
+	// Until the selected source publishes its first head, other boxes must not
+	// win the race by pushing an empty snapshot. This also handles an offline
+	// source while already-connected receivers are assigned immediately.
+	var writable bool
+	e := d.sql.QueryRow(`SELECT
+ COALESCE((SELECT mode='rw' AND desired='present' FROM assignments WHERE device=? AND share=?),1)
+ AND NOT EXISTS(SELECT 1 FROM assignments a JOIN shares s ON s.name=a.share
+ WHERE a.share=? AND a.device<>? AND a.desired='present' AND a.publish_from<>'' AND COALESCE(s.head_snapshot,'')='')`, device, share, share, device).Scan(&writable)
+	return writable, e
 }
 func (d *DB) ReportAssignment(device string, s proto.AssignmentStatus) (bool, error) {
 	if s.Managed {
