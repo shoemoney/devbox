@@ -857,7 +857,7 @@ function openSheet(host,{title,cls,onClose,label}){
   const api={el:sheet,body:sb,title:ttl,closed:false,
     setTitle(t){ ttl.textContent=t; },
     close(silent){ if(api.closed) return; api.closed=true; scrim.remove(); sheet.remove(); if(!$$(".sheet").length) document.body.style.overflow=""; try{prevFocus&&prevFocus.focus&&prevFocus.focus();}catch(_){} if(!silent&&onClose) onClose(); }};
-  setTimeout(()=>{ const f=$('[autofocus],.opt.rec,.btn.pri,input',sheet)||closeBtn; try{f.focus({preventScroll:true});}catch(_){} },60);
+  setTimeout(()=>{ if(sheet.contains(document.activeElement)&&document.activeElement!==sheet) return; const f=$('[autofocus],.opt.rec,.btn.pri,input',sheet)||closeBtn; try{f.focus({preventScroll:true});}catch(_){} },60);
   return api;
 }
 function openModal(o){ const m=openSheet($("#modalHost"),Object.assign({cls:"modal"},o)); return m; }
@@ -1969,7 +1969,7 @@ function updateCard(el,c){
   if(c.peer_bytes_in!=null||c.peer_bytes_out!=null) kv.append(kvRow("Direct (LAN) traffic","in "+fmtB(c.peer_bytes_in)+" · out "+fmtB(c.peer_bytes_out),"mono"));
   el.append(kv);
   for(const a of asg) if(a.state==="error"&&NOT_ASSIGNED.test(a.error)) el.append(h("div",{class:"note warn",role:"alert",style:"margin-top:10px"},h("b",{text:nameOf(c.id)+" is asking for "+a.share+" but is not assigned to it."}),h("br"),"The hub refuses it until you assign it.",optionsList([{label:"Give it this share",hint:"Assigns "+a.share+" to this box.",icon:"plus",rec:true,run:()=>retryAssign(a.share,c.id,c.name)},{label:"Leave it refused",icon:"check",run:()=>toast("Left as it is.","ok")}])));
-  for(const a of asg) if(a.state==="error"&&a.managed&&!NOT_ASSIGNED.test(a.error)) el.append(h("div",{class:"note bad",role:"alert",style:"margin-top:10px"},h("b",{text:a.share+" could not start on "+nameOf(c.id)+"."}),h("br"),a.error||"The box reported a problem.",optionsList([{label:"Try again with ~/devbox/"+a.share,hint:"The default folder every box accepts.",icon:"folder",rec:true,run:()=>retryAssign(a.share,c.id,c.name,"~/devbox/"+a.share)},{label:"Try again with the same folder",icon:"live",run:()=>retryAssign(a.share,c.id,c.name)},{label:"Leave it",icon:"check",run:()=>toast("Left as it is.","ok")}])));
+  for(const a of asg) if(a.state==="error"&&a.managed&&!NOT_ASSIGNED.test(a.error)) el.append(h("div",{class:"note bad",role:"alert",style:"margin-top:10px"},h("b",{text:a.share+" could not start on "+nameOf(c.id)+"."}),h("br"),a.error||"The box reported a problem.",optionsList([{label:"Use ~/devbox/"+a.share+" instead",hint:"The default folder every box accepts.",icon:"folder",rec:true,run:()=>retryAssign(a.share,c.id,c.name,"~/devbox/"+a.share)},{label:"Remove it from this box",hint:"The box stops syncing and keeps its files.",icon:"unlink",run:()=>removeAssign(a.share,c.id)},{label:"Try again with the same folder",icon:"live",run:()=>retryAssign(a.share,c.id,c.name)},{label:"Leave it",icon:"check",run:()=>toast("Left as it is.","ok")}])));
   const act=h("div",{class:"cact"});
   if(!c.revoked) act.append(h("button",{class:"btn pri",type:"button","data-tour":"box-shares-btn","aria-label":"Shares on "+nameOf(c.id),on:{click:()=>{ S.drawerAdd=false; openClient(c.id); }}},icon("share"),"Shares…"));
   act.append(h("button",{class:"btn",type:"button",on:{click:()=>openClient(c.id)}},icon("file"),"Files and activity"));
@@ -2421,7 +2421,7 @@ function wizRender(){
   [wizStep1,wizStep2,wizStep3,wizStep4][wiz.step](b);
   wizFocus();
 }
-function wizFocus(){ const m=wiz.w; if(!m||m.closed) return; setTimeout(()=>{ const root=m.body; const t=$('[role=radio][aria-checked=true]',root)||$('.btn.pri',root)||$('.opt.rec',root)||$('input',root); if(t) try{ t.focus({preventScroll:true}); }catch(_){} },40); }
+function wizFocus(){ const m=wiz.w; if(!m||m.closed) return; setTimeout(()=>{ const root=m.body; const ae=document.activeElement; if(ae&&ae.tagName==="INPUT"&&root.contains(ae)) return; const t=$('[role=radio][aria-checked=true]',root)||$('.btn.pri',root)||$('.opt.rec',root)||$('input',root); if(t) try{ t.focus({preventScroll:true}); }catch(_){} },40); }
 function wizStep1(b){
   const info=wiz.info;
   b.append(h("p",{style:"color:var(--ink2)",text:"The new machine has to reach this hub at the address you pick. The recommended one is already selected. You choose its shares later, from the Shares page."}));
@@ -2656,21 +2656,21 @@ function asgRow(o){
     {label:"Give it this share",hint:"The hub refused this box because it was never assigned "+o.share+". This assigns it.",icon:"plus",rec:true,run:()=>o.onRetry&&o.onRetry()},
     {label:"Leave it refused",hint:"The box keeps being denied.",icon:"check",run:()=>toast("Left as it is.","ok")}]));
   else if(o.state==="error"&&o.managed!==false) el.append(optionsList([
-    {label:"Try again with ~/devbox/"+o.share,hint:"The default folder every box accepts.",icon:"folder",rec:true,run:()=>o.onDefault&&o.onDefault()},
-    {label:"Try again with the same folder",hint:"Sends the setting to the box once more.",icon:"live",run:()=>o.onRetry&&o.onRetry()},
+    {label:"Use ~/devbox/"+o.share+" instead",hint:"The default folder every box accepts.",icon:"folder",rec:true,run:()=>o.onDefault&&o.onDefault()},
     {label:"Remove it from this box",hint:"The box stops syncing and keeps its files.",icon:"unlink",run:()=>o.onRemove&&o.onRemove()},
+    {label:"Try again with the same folder",hint:"Sends the setting to the box once more.",icon:"live",run:()=>o.onRetry&&o.onRetry()},
     {label:"Keep waiting",hint:"Leave it as it is.",icon:"check",run:()=>toast("Leaving it as it is. This row updates when the box answers.","ok")}]));
   return el;
 }
 async function changeMode(share,dev,devName,mode){
   if(lockedState()) return lockedModal("Changing access to "+share);
-  const cur=assignmentsOn(dev).find(a=>a.share===share); const prev=cur?cur.mode:"rw", path=cur?cur.path:"";
+  const cur=assignmentsOn(dev).find(a=>a.share===share); const prev=cur?cur.mode:"rw";
   setAssign(share,dev,devName,{mode}); mark("shares","shsheet","shbox");
-  const r=await putAssign(share,dev,mode,path);
+  const r=await putAssign(share,dev,mode);   // no path: the hub keeps the folder as it is
   if(!r.ok){ setAssign(share,dev,devName,{mode:prev}); mark("shares","shsheet","shbox"); return failToast(r,"change access",()=>changeMode(share,dev,devName,mode)); }
   toast(nameOf(dev)+" now has "+share+" as "+modeText(mode).toLowerCase()+adoptedNote(r),"ok"); refreshSharesSoon(900);
 }
-function retryAssign(share,dev,devName,path){ const cur=assignmentsOn(dev).find(a=>a.share===share); const p=path!=null?path:(cur?cur.path:""); setAssign(share,dev,devName,{state:"pending",error:"",path:p}); mark("shares","shsheet","shbox","setup"); putAssign(share,dev,cur?cur.mode:"rw",p).then(r=>{ if(!r.ok){ setAssign(share,dev,devName,{state:"error",error:r.err}); mark("shares","shsheet","shbox","setup"); failToast(r,"retry",()=>retryAssign(share,dev,devName,path)); } else refreshSharesSoon(900); }); }
+function retryAssign(share,dev,devName,path){ const cur=assignmentsOn(dev).find(a=>a.share===share); setAssign(share,dev,devName,Object.assign({state:"pending",error:""},path!=null?{path}:{})); mark("shares","shsheet","shbox","setup"); putAssign(share,dev,cur?cur.mode:"rw",path).then(r=>{ if(!r.ok){ setAssign(share,dev,devName,{state:"error",error:r.err}); mark("shares","shsheet","shbox","setup"); failToast(r,"retry",()=>retryAssign(share,dev,devName,path)); } else refreshSharesSoon(900); }); }
 function rowOpts(share,dev,devName){ return {share,devId:dev,devName,onMode:m=>changeMode(share,dev,devName,m),onRemove:()=>removeAssign(share,dev),onRetry:()=>retryAssign(share,dev,devName),onDefault:()=>retryAssign(share,dev,devName,"~/devbox/"+share),full:true}; }
 function removeAssign(share,dev){
   const cn=nameOf(dev);
@@ -2719,7 +2719,9 @@ function pickField(o){
   function choose(i){ const it=shown[i]; if(!it) return; cur=it.value; inp.value=o.free?it.value:it.label; q=""; open=false; draw(); paintBadge(); o.onPick&&o.onPick(cur,it); }
   inp.addEventListener("focus",()=>{ q=""; open=true; const a=items(); si=Math.max(0,a.findIndex(x=>x.value===cur)); draw(); if(!o.free) inp.select(); });
   inp.addEventListener("input",()=>{ q=inp.value; open=true; si=0; if(o.free){ cur=inp.value; o.onPick&&o.onPick(cur,null,true); } draw(); });
+  inp.addEventListener("click",()=>{ if(!open){ q=""; open=true; const a=items(); si=Math.max(0,a.findIndex(x=>x.value===cur)); draw(); } if(!o.free) inp.select(); });
   inp.addEventListener("keydown",e=>{
+    if(!o.free&&!open&&e.key.length===1&&!e.ctrlKey&&!e.metaKey&&!e.altKey){ inp.select(); q=""; open=true; si=0; draw(); }
     if(e.key==="ArrowDown"||e.key==="ArrowUp"){ e.preventDefault(); if(!open){ open=true; draw(); return; } if(shown.length){ si=(si+(e.key==="ArrowDown"?1:-1)+shown.length)%shown.length; draw(); } }
     else if(e.key==="Enter"){ if(open&&shown.length&&(!o.free||q.trim()===""||shown[si])&&!(o.free&&q.trim()&&!shown.length)){ e.preventDefault(); choose(si); } else e.preventDefault(); }
     else if(e.key==="Escape"&&open){ e.stopPropagation(); e.preventDefault(); open=false; draw(); }
@@ -2743,7 +2745,8 @@ function pathSuggest(dev){
   if(out[0]) out[0].rec=true; return out;
 }
 function assignPaths(dev,share){ const out=[{value:"~/devbox/"+share,label:"~/devbox/"+share,sub:"default",rec:true}]; for(const a of assignmentsOn(dev)) if(a.path&&a.path!=="~/devbox/"+share) out.push({value:a.path,label:a.path,sub:"already shares "+a.share}); return out; }
-const sizeOf=s=>fmtB(s.bytes)+" · "+plural(s.files,"file");
+const statsKnown=s=>!!s.head||s.files>0||s.bytes>0||liveBoxes(s).length===0;
+const sizeOf=s=>statsKnown(s)?fmtB(s.bytes)+" · "+plural(s.files,"file"):"counting…";
 
 /* ---- Shares page ------------------------------------------------------------ */
 function shSummary(s){
@@ -2756,7 +2759,7 @@ function updateShCard(el,s){
   if(el._sig===sig) return; el._sig=sig; clear(el);
   const [k,t]=shSummary(s); const bx=liveBoxes(s); const lk=lockedState();
   el.append(h("div",{class:"chead"},h("span",{class:"shi","aria-hidden":"true"},icon("share")),h("h3",{title:s.name},h("a",{href:"#/s/"+encodeURIComponent(s.name),text:s.name})),h("span",{class:"pill "+k,text:t})));
-  el.append(h("div",{class:"mini"},h("div",null,h("b",{text:fmtB(s.bytes)}),h("span",{text:"size"})),h("div",null,h("b",{text:NF.format(s.files)}),h("span",{text:"files"})),h("div",null,h("b",{text:s.updated_at?ago(s.updated_at).replace(" ago",""):"never"}),h("span",{text:"last activity"}))));
+  el.append(h("div",{class:"mini"},h("div",null,h("b",{text:statsKnown(s)?fmtB(s.bytes):"counting…"}),h("span",{text:"size"})),h("div",null,h("b",{text:statsKnown(s)?NF.format(s.files):"counting…"}),h("span",{text:"files"})),h("div",null,h("b",{text:s.updated_at?ago(s.updated_at).replace(" ago",""):"never"}),h("span",{text:"last activity"}))));
   const rows=h("div",{class:"asgs",role:"list","aria-label":"Boxes that have "+s.name});
   if(!bx.length) rows.append(h("div",{class:"note",style:"margin-top:8px"},"Not on any box yet. Give it to one and it starts syncing."));
   bx.slice(0,4).forEach(b=>rows.append(asgRow({share:s.name,devId:b.device_id,devName:b.device_name,path:b.path,mode:b.mode,state:b.state,error:b.error})));
@@ -2861,7 +2864,7 @@ function nsRender(){
         {label:"Back",icon:"back",run:()=>{ ns.step=0; nsRender(); }},{label:"Cancel",icon:"x",run:()=>m.close()}]));
     }
     b.append(form,prob,sumL,foot); refresh();
-    setTimeout(()=>{ const fx=ns.pathErr&&$(".note.warn[role=alert] .btn",b); (fx||(ns.kind==="folder"?pathPick.input:nameIn)).focus({preventScroll:true}); },60);
+    { const fx=ns.pathErr&&$(".note.warn[role=alert] .btn",b); (fx||(ns.kind==="folder"?pathPick.input:nameIn)).focus({preventScroll:true}); }
     return; }
   if(ns.step===2){ b.append(h("div",{class:"note",role:"status"},"Creating "+ns.name+"…")); return; }
   if(ns.step===3){ const r=ns.res; m.setTitle("Share created");
@@ -2908,7 +2911,7 @@ function renderShSheet(force){
   if(D.mode==="result") return resultView(D,s);
   D.api.setTitle(D.name);
   const bx=liveBoxes(s);
-  b.append(h("div",{class:"mini"},h("div",null,h("b",{text:fmtB(s.bytes)}),h("span",{text:"size"})),h("div",null,h("b",{text:NF.format(s.files)}),h("span",{text:"files"})),h("div",null,h("b",{text:s.updated_at?ago(s.updated_at).replace(" ago",""):"never"}),h("span",{text:"last activity"}))),
+  b.append(h("div",{class:"mini"},h("div",null,h("b",{text:statsKnown(s)?fmtB(s.bytes):"counting…"}),h("span",{text:"size"})),h("div",null,h("b",{text:statsKnown(s)?NF.format(s.files):"counting…"}),h("span",{text:"files"})),h("div",null,h("b",{text:s.updated_at?ago(s.updated_at).replace(" ago",""):"never"}),h("span",{text:"last activity"}))),
     h("div",{style:"display:flex;justify-content:space-between;align-items:center;gap:10px"},h("h3",{style:"font-size:1.1875rem",text:"On these boxes"}),h("span",{class:"pill viol",text:String(bx.length)})));
   const rows=h("div",{class:"asgs",role:"list","aria-label":"Boxes that have "+D.name,"data-tour":"share-boxes"});
   if(!bx.length) rows.append(h("div",{class:"note"},"No box has this share yet. Give it to one to start syncing."));
@@ -2922,8 +2925,8 @@ function giveView(D,s){
   const cands=activeClients().filter(c=>!have.has(c.id)).sort((a,c)=>(c.connected-a.connected)||((c.last_seen||0)-(a.last_seen||0))||a.name.localeCompare(c.name));
   const back=()=>{ D.mode="list"; renderShSheet(true); };
   if(!cands.length){ b.append(h("div",{class:"note"},"Every box already has "+D.name+"."),optionsList([{label:"Back to the share",icon:"back",rec:true,run:back},{label:"Add another box",icon:"plus",run:()=>{ D.api.close(true); go("#/setup/add"); }}])); return; }
-  if(!D._pre){ D._pre=true; D.sel.set(cands[0].id,{mode:"rw",path:""}); }
-  b.append(h("div",{class:"note"},"Tick the boxes that should get ",h("b",{text:D.name}),". They download it and keep it in sync, into ~/devbox/"+D.name+" unless you type another folder inside ~/devbox. One is ticked for you; change it freely."));
+  const only1=cands.length===1; if(!D._pre){ D._pre=true; if(only1) D.sel.set(cands[0].id,{mode:"rw",path:""}); }
+  b.append(h("div",{class:"note"},"Tick the boxes that should get ",h("b",{text:D.name}),". They download it and keep it in sync, into ~/devbox/"+D.name+" unless you type another folder inside ~/devbox. "+(only1?"The only other box is ticked for you.":"Nothing is ticked: you choose.")));
   const q=h("input",{type:"text",class:"sbsearch",role:"searchbox","aria-label":"Find a box",placeholder:"Find a box…",autocomplete:"off",style:"min-height:52px;padding:0 14px;border-radius:12px;border:1px solid var(--edge2);background:var(--void)"});
   const list=h("div",{style:"display:flex;flex-direction:column;gap:8px","data-tour":"give-list",role:"group","aria-label":"Boxes"}); const foot=h("div",{"data-tour":"give-go"});
   const known=pathHintsFor();
@@ -2931,7 +2934,7 @@ function giveView(D,s){
     const row=h("div",{class:"chk"}); row._c=c;
     function paint(){ const st=D.sel.get(c.id); row.classList.toggle("on",!!st); clear(row);
       row.append(h("button",{type:"button",class:"top",role:"checkbox","aria-checked":st?"true":"false","aria-label":"Give "+D.name+" to "+nameOf(c.id),on:{click:()=>{ if(D.sel.has(c.id)) D.sel.delete(c.id); else D.sel.set(c.id,{mode:"rw",path:""}); paint(); drawFoot(); }}},
-        h("span",{class:"bx","aria-hidden":"true"},st?icon("check"):null),h("span",{class:"nb"},h("b",null,...nameNodes(c.id,c.name)),i===0?h("span",{class:"tag",text:"Recommended"}):null),h("span",{class:"pill "+(c.connected?"ok":""),text:c.connected?"connected":"offline"})));
+        h("span",{class:"bx","aria-hidden":"true"},st?icon("check"):null),h("span",{class:"nb"},h("b",null,...nameNodes(c.id,c.name)),only1?h("span",{class:"tag",text:"Recommended"}):null),h("span",{class:"pill "+(c.connected?"ok":""),text:c.connected?"connected":"offline"})));
       if(st){ const dl="dl"+c.id; const pi=h("input",{type:"text",placeholder:"Default: ~/devbox/"+D.name,value:st.path,"aria-label":"Folder on "+nameOf(c.id)+", optional",autocomplete:"off",autocapitalize:"off",spellcheck:"false",list:dl});
         pi.addEventListener("input",()=>{ st.path=pi.value.trim(); });
         row.append(h("div",{class:"more"},modeSeg(()=>st.mode,m=>{ st.mode=m; },"Access for "+nameOf(c.id)),pi,h("datalist",{id:dl},...assignPaths(c.id,D.name).slice(0,8).map(x=>h("option",{value:x.value}))))); } }
@@ -2939,8 +2942,8 @@ function giveView(D,s){
   rows.forEach(r=>list.append(r));
   q.addEventListener("input",()=>{ const ql=q.value.trim().toLowerCase(); rows.forEach(r=>{ r.hidden=!!ql&&!nameOf(r._c.id).toLowerCase().includes(ql); }); });
   function drawFoot(){ clear(foot); const n=D.sel.size; foot.append(optionsList([
-    {label:n?"Give "+D.name+" to "+plural(n,"box"):"Tick at least one box",hint:n?"Read & write unless you chose Read only.":"Nothing is sent until you tick one.",icon:"plus",rec:true,run:()=>{ if(!n) return toast("Tick at least one box first.","bad"); doGive(D); }},
-    {label:"Tick every connected box",icon:"live",run:()=>{ cands.filter(c=>c.connected).forEach(c=>{ if(!D.sel.has(c.id)) D.sel.set(c.id,{mode:"rw",path:""}); }); rows.forEach(r=>r._paint()); drawFoot(); }},
+    {label:n?"Give "+D.name+" to "+plural(n,"box"):"Tick at least one box first",hint:n?"Read & write unless you chose Read only.":"Nothing is sent until you tick one.",icon:"plus",rec:n>0,run:()=>{ if(!n) return toast("Tick at least one box first.","bad"); doGive(D); }},
+    {label:"Tick every connected box",icon:"live",rec:n===0,run:()=>{ cands.filter(c=>c.connected).forEach(c=>{ if(!D.sel.has(c.id)) D.sel.set(c.id,{mode:"rw",path:""}); }); rows.forEach(r=>r._paint()); drawFoot(); }},
     {label:"Cancel",icon:"x",run:back}])); }
   b.append(q,list,foot); drawFoot();
 }
@@ -2952,20 +2955,23 @@ async function doGive(D,outside,only){
 }
 function resultView(D,s){
   const b=D.api.body; const ok=D.res.filter(r=>r.ok), bad=D.res.filter(r=>!r.ok);
-  D.api.setTitle(bad.length&&!ok.length?"Not sent":D.name+" is on its way");
+  const liveErr=ok.map(r=>s.boxes.find(y=>y.device_id===r.id)).filter(x=>x&&x.state==="error");
+  const errIds=new Set([...bad.map(r=>r.id),...liveErr.map(x=>x.device_id)]);
+  const errNames=Array.from(errIds).map(id=>nameOf(id));
+  D.api.setTitle(errIds.size?D.name+" couldn't start on "+(errIds.size===1?errNames[0]:plural(errIds.size,"box","boxes")):D.name+" is on its way");
   const adopted=D.res.reduce((n,r)=>n+(r.ok&&r.r&&r.r.j?num(r.r.j.adopted):0),0);
-  b.append(h("div",{class:"note "+(bad.length?"warn":"ok"),role:"status"},h("b",{text:ok.length?plural(ok.length,"box")+" asked to sync "+D.name+".":"Nothing was sent."}),h("br"),ok.length?"Each box shows Pending, then Syncing when it answers. A problem shows here with what to do next."+(adopted>0?" "+plural(adopted,"box","boxes")+" that could already read this share kept "+(adopted===1?"its":"their")+" access.":""):bad[0]&&bad[0].err));
+  b.append(h("div",{class:"note "+(errIds.size?"bad":"ok"),role:"status"},h("b",{text:errIds.size?"Not every box could start "+D.name+".":ok.length?plural(ok.length,"box")+" asked to sync "+D.name+".":"Nothing was sent."}),h("br"),ok.length?"Each box shows Pending, then Syncing when it answers. A problem shows here with what to do next."+(adopted>0?" "+plural(adopted,"box","boxes")+" that could already read this share kept "+(adopted===1?"its":"their")+" access.":""):bad[0]&&bad[0].err));
   const rows=h("div",{class:"asgs",role:"list","data-tour":"assign-state"});
   for(const r of D.res){ if(r.ok){ const x=s.boxes.find(y=>y.device_id===r.id); if(x) rows.append(asgRow(Object.assign(rowOpts(D.name,x.device_id,x.device_name),{path:x.path,mode:x.mode,state:x.state,error:x.error,managed:true,full:x.state==="error"}))); }
     else rows.append(h("div",{class:"asg"},h("span",{class:"st","aria-hidden":"true",style:"--bx:"+boxCSS(r.id)}),h("span",{class:"an"},...nameNodes(r.id)),h("span",{class:"ar"},h("span",{class:"pill bad",text:"Not sent"})),h("div",{class:"aerr"},r.err))); }
   b.append(rows);
   const opts=[];
   const pathBad=bad.filter(r=>r.path);
-  if(pathBad.length) opts.push({label:"Try again with the default folder ~/devbox/"+D.name,hint:"Drops the folder you typed for the "+pathBad.length+" that were refused.",icon:"folder",rec:true,run:()=>{ D.sel=new Map(bad.map(r=>[r.id,{mode:r.mode,path:""}])); doGive(D); }});
+  if(pathBad.length) opts.push({label:"Use ~/devbox/"+D.name+" instead",hint:"Drops the folder that was refused and uses the default every box accepts.",icon:"folder",rec:true,run:()=>{ D.sel=new Map(bad.map(r=>[r.id,{mode:r.mode,path:""}])); doGive(D); }});
   const outBad=bad.filter(r=>r.path&&OUTSIDE.test(r.err));
   if(outBad.length) opts.push({label:"This box allows any folder (allow_any_path is on)",hint:"Sends the same folder again, marked as allowed outside ~/devbox.",icon:"unlink",run:()=>doGive(D,new Set(outBad.map(r=>r.id)),outBad.map(r=>[r.id,{mode:r.mode,path:r.path}]))});
-  if(bad.length) opts.push({label:"Try again for the "+bad.length+" that failed",icon:"live",rec:!pathBad.length,run:()=>{ D.sel=new Map(bad.map(r=>[r.id,{mode:r.mode,path:r.path||""}])); doGive(D); }});
-  opts.push({label:"Done",hint:"Back to the share.",icon:"check",rec:!bad.length,run:()=>{ D.mode="list"; renderShSheet(true); }},{label:"Watch it on the live map",hint:"The box and the share light up when they link.",icon:"live",run:()=>{ D.api.close(true); shSheet=null; $("#shareHost").replaceChildren(); S.pushed=0; go("#/",true); }});
+  if(bad.length) opts.push({label:"Try again with the same folder for the "+bad.length+" that failed",icon:"live",rec:!pathBad.length&&!liveErr.length,run:()=>{ D.sel=new Map(bad.map(r=>[r.id,{mode:r.mode,path:r.path||""}])); doGive(D); }});
+  opts.push({label:"Done",hint:"Back to the share.",icon:"check",rec:!errIds.size,run:()=>{ D.mode="list"; renderShSheet(true); }},{label:"Watch it on the live map",hint:"The box and the share light up when they link.",icon:"live",run:()=>{ D.api.close(true); shSheet=null; $("#shareHost").replaceChildren(); S.pushed=0; go("#/",true); }});
   b.append(optionsList(opts));
 }
 
