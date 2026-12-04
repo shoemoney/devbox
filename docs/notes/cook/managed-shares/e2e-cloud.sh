@@ -44,4 +44,5 @@ api GET /api/shares | python3 -c "import json,sys;[print(b['device_name'],b['sta
 for box in a b; do docker exec "$TAG-$box" cat /tmp/daemon.log >"$OUT/daemon-$box.log" 2>&1 || true; done
 # Clean the demo hub: remove the assignments and delete both test boxes from the dashboard.
 log "remove B: $(api DELETE "/api/clients/$B/shares/$TAG")"
+log "delete share: $(api DELETE "/api/shares/$TAG" "{\"confirm\":\"$TAG\"}")"
 for id in "$A" "$B"; do log "delete box $id: $(api DELETE "/api/clients/$id")"; done

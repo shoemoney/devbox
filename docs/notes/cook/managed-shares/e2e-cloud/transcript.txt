@@ -1,15 +1,16 @@
-08:50:55 hub ok v2.4.1
-08:51:03 box a pasted the line in 0.4s; 1 joined line(s); version devbox v2.4.1
-08:51:17 box b pasted the line in 0.4s; 1 joined line(s); version devbox v2.4.1
-08:51:20 both boxes on the dashboard: 524bedd311165500 adb31c4896b84f48
-08:51:20 New share: {"name":"e2e085055","ok":true}
-08:51:20 Give to box B: {"adopted":0,"ok":true}
-08:51:21 box B has src/app.py after 0.9s: print("hello from the cloud demo")
-08:51:21 build/ ignored on B: yes-good
-08:51:22 edit on B reached A after 1.1s: 1
-e2e085055 [('e2e085055-a', 'rw', 'syncing'), ('e2e085055-b', 'rw', 'syncing')]
-e2e085055-a syncing  /root/projects/myapp
-e2e085055-b syncing  /root/devbox/e2e085055
-08:51:22 remove B: {"message":"Assignment removed. Every file stays on the box and hub.","ok":true}
-08:51:23 delete box 524bedd311165500: {"ok":true}
-08:51:23 delete box adb31c4896b84f48: {"ok":true}
+09:42:19 hub ok v2.4.2
+09:42:26 box a pasted the line in 0.4s; 1 joined line(s); version devbox v2.4.2
+09:43:29 box b pasted the line in 0.4s; 1 joined line(s); version devbox v2.4.2
+09:43:33 both boxes on the dashboard: a78181144a305358 b7aaf7f74d265ff6
+09:43:33 New share: {"name":"e2e094219","ok":true}
+09:43:33 Give to box B: {"adopted":0,"ok":true}
+09:43:34 box B has src/app.py after 0.9s: print("hello from the cloud demo")
+09:43:34 build/ ignored on B: yes-good
+09:43:35 edit on B reached A after 1.1s: 1
+e2e094219 [('e2e094219-a', 'rw', 'syncing'), ('e2e094219-b', 'rw', 'syncing')]
+e2e094219-a syncing  /root/projects/myapp
+e2e094219-b syncing  /root/devbox/e2e094219
+09:43:35 remove B: {"message":"Assignment removed. Every file stays on the box and hub.","ok":true}
+09:43:35 delete share: {"message":"Deleted e2e094219. 1 box(es) stopped syncing it and kept every file.","ok":true,"removed_from":1}
+09:43:36 delete box a78181144a305358: {"ok":true}
+09:43:36 delete box b7aaf7f74d265ff6: {"ok":true}
