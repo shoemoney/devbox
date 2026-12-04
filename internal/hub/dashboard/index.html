@@ -165,15 +165,15 @@ svg.i{width:1.25em;height:1.25em;flex:none;fill:none;stroke:currentColor;stroke-
 .hero-empty p{color:var(--ink2);font-size:1rem;margin-bottom:10px}
 .hero-tip{position:absolute;left:12px;right:12px;top:50%;transform:translateY(-50%);pointer-events:none}
 
-.strip{display:flex;gap:8px;overflow-x:auto;scroll-snap-type:x proximity;padding:2px;margin:0 -2px;scrollbar-width:none}
-.strip::-webkit-scrollbar{display:none}
+.strip{display:flex;flex-wrap:wrap;gap:8px;padding:2px;margin:0 -2px}
 .strip:empty{display:none}
-.chipb{flex:none;scroll-snap-align:start;display:flex;align-items:center;gap:9px;min-height:48px;padding:0 13px;border-radius:14px;border:1px solid var(--edge);background:var(--plate);white-space:nowrap;font-size:1rem}
+.chipb{flex:1 1 auto;min-width:0;max-width:100%;display:flex;align-items:center;gap:9px;min-height:48px;padding:0 13px;border-radius:14px;border:1px solid var(--edge);background:var(--plate);white-space:nowrap;font-size:1rem}
 .chipb:hover{background:var(--plate2)}
 .chipb .sw{width:14px;height:14px;border-radius:50%;background:var(--bx);box-shadow:0 0 0 2px var(--plate),0 0 0 4px var(--ring,var(--ink3))}
 .chipb.on{--ring:var(--ok)}
 .chipb b{font-weight:700}
-.chipb .r{font:600 .875rem var(--mono);color:var(--ink2)}
+.chipb b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chipb .r{font:600 .875rem var(--mono);color:var(--ink2);margin-left:auto;white-space:nowrap}
 .chipb .r.u{color:var(--up)} .chipb .r.d{color:var(--down)}
 .panel{border:1px solid var(--edge);border-radius:var(--r3);background:linear-gradient(180deg,var(--plate),var(--hull));overflow:hidden}
 .panel>h2{display:flex;align-items:center;gap:10px;padding:14px 14px 10px;font:700 1.0625rem/1.2 var(--ui)}
@@ -265,8 +265,8 @@ svg.i{width:1.25em;height:1.25em;flex:none;fill:none;stroke:currentColor;stroke-
 .kv{display:grid;grid-template-columns:1fr;gap:0;margin-top:10px}
 .kv>div{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-top:1px solid var(--edge);font-size:1rem;align-items:baseline}
 .kv dt{color:var(--ink3);flex:none}
-.kv dd{text-align:right;min-width:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
-.kv dd.mono{font-size:.9375rem}
+.kv dd{text-align:right;min-width:0;overflow-wrap:break-word;font-variant-numeric:tabular-nums}
+.kv dd.mono{font-size:.9375rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .chips{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end}
 .chip{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;border:1px solid rgba(169,139,255,.4);background:rgba(169,139,255,.1);color:#d8ccff;font:600 .9375rem var(--mono)}
 .chip em{font:700 .75rem var(--ui);font-style:normal;letter-spacing:.06em;text-transform:uppercase;color:var(--ink2)}
@@ -502,7 +502,8 @@ svg.i{width:1.25em;height:1.25em;flex:none;fill:none;stroke:currentColor;stroke-
   html{font-size:22px}
 }
 @media (min-width:1700px){
-  #v-setup .grid,#v-shares .grid{grid-template-columns:repeat(3,1fr)}
+  .asg .ap{font-size:1.0625rem}
+  .kv>div{font-size:1.0625rem}
 }
 html.present{font-size:22px}
 html.present #v-front .stats,html.present .crow .lt{display:none}
@@ -1845,8 +1846,10 @@ function updateChip(el,c){
   const u=c.connected?c.up_bps:0, d=c.connected?c.down_bps:0; const t=u>d?["u","↑ "+fmtRateS(u)]:d>0?["d","↓ "+fmtRateS(d)]:["","idle"]; if(r.rt.textContent!==t[1]){ r.rt.className="r "+t[0]; r.rt.textContent=t[1]; }
 }
 renderers.strip=function(){
-  const nav=$("#strip"); const list=connectedClients().slice(0,14);
+  const nav=$("#strip"); const all=connectedClients(); const list=all.slice(0,6);
   reconcile(nav,list,c=>c.id,buildChip,updateChip);
+  let more=nav._more; if(!more){ more=nav._more=h("a",{class:"chipb more-chip",href:"#/setup"}); more._keep=true; }
+  if(all.length>list.length){ more.textContent="+"+(all.length-list.length)+" more boxes"; nav.append(more); } else if(more.parentNode) more.remove();
 };
 /* ---- front: latest files feed ------------------------------------------- */
 function feedPush(it){
@@ -1965,15 +1968,15 @@ function updateCard(el,c){
   kv.append(kvRow("Connected since",c.connected&&c.connected_since?dur((Date.now()-c.connected_since)/1000)+" ago · "+dayTime(c.connected_since):"not connected"));
   kv.append(kvRow("Last seen",c.connected?"now":(c.last_seen?ago(c.last_seen):(c.last_transfer?ago(c.last_transfer.ts):"never"))));
   if(c.principal) kv.append(kvRow("Signed in as",c.principal));
-  const shd=h("dd"); const chips=h("span",{class:"chips"});
   const asg=assignmentsOn(c.id);
-  if(asg.length) for(const a of asg){ chips.append(h("span",{class:"chip"+(a.mode==="ro"?" ro":"")+(a.state==="error"?" s-error":a.state==="pending"?" s-pending":"")},h("i",{class:"sdot","aria-hidden":"true"}),a.share,h("em",{text:a.mode==="ro"?"read-only":"read-write"}),a.state==="error"?h("em",{text:"error"}):a.state==="pending"?h("em",{text:"pending"}):a.state==="manual"?h("em",{text:"set up on the box"}):null)); }
-  else chips.append(h("span",{style:"color:var(--ink3)",text:c.shares?"no shares yet":"not reported by this hub"}));
-  shd.append(chips); kv.append(h("div",null,h("dt",{text:"Shares"}),shd));
   kv.append(kvRow("Sent to hub",fmtB(c.bytes_up)+(c.connected&&c.up_bps>0?" · "+fmtRateS(c.up_bps):""),"mono"));
   kv.append(kvRow("Received from hub",fmtB(c.bytes_down)+(c.connected&&c.down_bps>0?" · "+fmtRateS(c.down_bps):""),"mono"));
   if(c.peer_bytes_in!=null||c.peer_bytes_out!=null) kv.append(kvRow("Direct (LAN) traffic","in "+fmtB(c.peer_bytes_in)+" · out "+fmtB(c.peer_bytes_out),"mono"));
   el.append(kv);
+  const shw=h("div",{class:"asgs",role:"list","aria-label":"Shares on "+nameOf(c.id),style:"margin-top:10px"},h("div",{class:"eyebrow",style:"padding:6px 0",text:"Shares on this box"}));
+  if(asg.length) for(const a of asg) shw.append(asgRow({share:a.share,devId:c.id,devName:c.name,path:a.path,mode:a.mode,state:a.state,error:a.error,byShare:true,managed:a.managed}));
+  else shw.append(h("div",{style:"color:var(--ink3)",text:S.sh.supported===null?"Checking…":"No shares on this box yet."}));
+  el.append(shw);
   for(const a of asg) if(a.state==="error"&&NOT_ASSIGNED.test(a.error)) el.append(h("div",{class:"note warn",role:"alert",style:"margin-top:10px"},h("b",{text:nameOf(c.id)+" is asking for "+a.share+" but is not assigned to it."}),h("br"),"The hub refuses it until you assign it.",optionsList([{label:"Give it this share",hint:"Assigns "+a.share+" to this box.",icon:"plus",rec:true,run:()=>retryAssign(a.share,c.id,c.name)},{label:"Leave it refused",icon:"check",run:()=>toast("Left as it is.","ok")}])));
   for(const a of asg) if(a.state==="error"&&a.managed&&!NOT_ASSIGNED.test(a.error)) el.append(h("div",{class:"note bad",role:"alert",style:"margin-top:10px"},h("b",{text:a.share+" could not start on "+nameOf(c.id)+"."}),h("br"),a.error||"The box reported a problem.",optionsList([{label:"Use ~/devbox/"+a.share+" instead",hint:"The default folder every box accepts.",icon:"folder",rec:true,run:()=>retryAssign(a.share,c.id,c.name,"~/devbox/"+a.share)},{label:"Remove it from this box",hint:"The box stops syncing and keeps its files.",icon:"unlink",run:()=>removeAssign(a.share,c.id)},{label:"Try again with the same folder",icon:"live",run:()=>retryAssign(a.share,c.id,c.name)},{label:"Leave it",icon:"check",run:()=>toast("Left as it is.","ok")}])));
   const act=h("div",{class:"cact"});
@@ -2612,10 +2615,17 @@ function setAssign(share,dev,devName,patch){
   return b;
 }
 function dropAssign(share,dev){ const s=findShare(share); if(s) s.boxes=s.boxes.filter(x=>x.device_id!==dev); const c=S.clients.get(dev); if(c&&c.shares) c.shares=c.shares.filter(x=>x.name!==share); }
+/* a box's shares come ONLY from its own rows: GET /api/shares[].boxes, or the box's own assignment/manual records.
+   clients[].shares also lists every share its principal can reach (membership), so it is never used as-is on a hub with managed shares. */
 function assignmentsOn(id){
   const out=[], seen=new Set();
   for(const s of S.sh.list) for(const b of s.boxes) if(b.device_id===id&&b.state!=="removed"){ out.push({share:s.name,path:b.path,mode:b.mode,state:b.state,error:b.error,managed:true}); seen.add(s.name); }
-  const c=S.clients.get(id); if(c&&c.shares) for(const s of c.shares) if(!seen.has(s.name)&&s.state!=="removed") out.push({share:s.name,path:s.path||"",mode:s.mode||(s.writable===false?"ro":"rw"),state:s.state||"syncing",error:s.error||"",managed:s.managed===true});
+  const c=S.clients.get(id);
+  if(c&&c.shares&&S.sh.supported!==null) for(const s of c.shares){
+    if(seen.has(s.name)||s.state==="removed") continue;
+    const own=S.sh.supported===false||s.state==="manual"||s.managed===true;
+    if(own) out.push({share:s.name,path:s.path||"",mode:s.mode||(s.writable===false?"ro":"rw"),state:s.state||"syncing",error:s.error||"",managed:s.managed===true});
+  }
   return out.sort((a,b)=>a.share.localeCompare(b.share));
 }
 function onAssignment(ev){
@@ -2890,8 +2900,8 @@ function nsRender(){
     nameIn=h("input",{type:"text",id:"nsName",placeholder:"myapp",value:ns.name,autocapitalize:"off",spellcheck:"false",autocomplete:"off","aria-label":"Share name"});
     nameIn.addEventListener("input",()=>{ ns.name=nameIn.value.trim(); ns.touched=true; refresh(); });
     if(ns.kind==="folder"){
-      const rec=boxes.find(c=>c.connected)||boxes[0]; if(!ns.device||!S.clients.has(ns.device)) ns.device=rec.id;
-      boxPick=pickField({label:"Box that has the folder",tour:"ns-box",value:ns.device,items:()=>boxes.map(c=>({value:c.id,label:nameOf(c.id),sub:c.connected?"connected":"offline",rec:c===rec})),onPick:v=>{ ns.device=v; refresh(); }});
+      const rec=boxes.length===1?boxes[0]:null; if(!S.clients.has(ns.device)) ns.device=rec?rec.id:"";
+      boxPick=pickField({label:"Box that has the folder",tour:"ns-box",value:ns.device,items:()=>boxes.map(c=>({value:c.id,label:nameOf(c.id),sub:c.connected?"connected":"offline",rec:c===rec})),placeholder:"Type or pick a box",onPick:v=>{ ns.device=v; refresh(); }});
       pathPick=pickField({label:"Folder on that box",tour:"ns-path",free:true,value:ns.path,placeholder:"~/projects/myapp",items:()=>pathSuggest(ns.device),onPick:v=>{ ns.path=v; if(ns.pathErr){ ns.pathErr=""; pnote.hidden=true; } if(!ns.touched){ ns.name=sanitizeName(v); nameIn.value=ns.name; } refresh(); }});
       const pnote=h("div",{class:"note warn",role:"alert",hidden:!ns.pathErr});
       if(ns.pathErr){ const fix="~/projects/"+(sanitizeName(ns.name)||"myapp"); pnote.append(h("b",{text:"That folder was refused. "}),ns.pathErr,h("div",{style:"margin-top:8px"},h("button",{class:"btn sm",type:"button",on:{click:()=>{ ns.path=fix; ns.pathErr=""; if(!ns.touched){ ns.name=sanitizeName(fix); } nsRender(); }}},"Use "+fix+" (recommended)"))); }
@@ -2907,7 +2917,7 @@ function nsRender(){
         {label:"Back",icon:"back",run:()=>{ ns.step=0; nsRender(); }},{label:"Cancel",icon:"x",run:()=>m.close()}]));
     }
     b.append(form,prob,sumL,foot); refresh();
-    { const fx=ns.pathErr&&$(".note.warn[role=alert] .btn",b); (fx||(ns.kind==="folder"?pathPick.input:nameIn)).focus({preventScroll:true}); }
+    { const fx=ns.pathErr&&$(".note.warn[role=alert] .btn",b); (fx||(ns.kind==="folder"?(ns.device?pathPick.input:boxPick.input):nameIn)).focus({preventScroll:true}); }
     return; }
   if(ns.step===2){ b.append(h("div",{class:"note",role:"status"},"Creating "+ns.name+"…")); return; }
   if(ns.step===3){ const r=ns.res; m.setTitle("Share created");
@@ -2971,7 +2981,8 @@ function giveView(D,s){
   const back=()=>{ D.mode="list"; renderShSheet(true); };
   if(!cands.length){ b.append(h("div",{class:"note"},"Every box already has "+D.name+"."),optionsList([{label:"Back to the share",icon:"back",rec:true,run:back},{label:"Add another box",icon:"plus",run:()=>{ D.api.close(true); go("#/setup/add"); }}])); return; }
   const only1=cands.length===1; if(!D._pre){ D._pre=true; if(only1) D.sel.set(cands[0].id,{mode:"rw",path:""}); }
-  b.append(h("div",{class:"note"},"Tick the boxes that should get ",h("b",{text:D.name}),". They download it and keep it in sync, into ~/devbox/"+D.name+" unless you type another folder inside ~/devbox. "+(only1?"The only other box is ticked for you.":"Nothing is ticked: you choose.")));
+  const selLine=h("b",{role:"status","aria-live":"polite"});
+  b.append(h("div",{class:"note"},"Tick the boxes that should get ",h("b",{text:D.name}),". They download it and keep it in sync, into ~/devbox/"+D.name+" unless you type another folder inside ~/devbox. ",selLine));
   const q=h("input",{type:"text",class:"sbsearch",role:"searchbox","aria-label":"Find a box",placeholder:"Find a box…",autocomplete:"off",style:"min-height:52px;padding:0 14px;border-radius:12px;border:1px solid var(--edge2);background:var(--void)"});
   const list=h("div",{style:"display:flex;flex-direction:column;gap:8px","data-tour":"give-list",role:"group","aria-label":"Boxes"}); const foot=h("div",{"data-tour":"give-go"});
   const known=pathHintsFor();
@@ -2986,7 +2997,8 @@ function giveView(D,s){
     paint(); row._paint=paint; return row; });
   rows.forEach(r=>list.append(r));
   q.addEventListener("input",()=>{ const ql=q.value.trim().toLowerCase(); rows.forEach(r=>{ r.hidden=!!ql&&!nameOf(r._c.id).toLowerCase().includes(ql); }); });
-  function drawFoot(){ clear(foot); const n=D.sel.size; foot.append(optionsList([
+  function drawFoot(){ clear(foot); const n=D.sel.size; selLine.textContent=n?plural(n,"box")+" selected: "+Array.from(D.sel.keys()).map(id=>nameOf(id)).join(", ")+".":"Nothing is ticked: you choose.";
+    foot.append(optionsList([
     {label:n?"Give "+D.name+" to "+plural(n,"box"):"Tick at least one box first",hint:n?"Read & write unless you chose Read only.":"Nothing is sent until you tick one.",icon:"plus",rec:n>0,run:()=>{ if(!n) return toast("Tick at least one box first.","bad"); doGive(D); }},
     {label:"Tick every connected box",icon:"live",rec:n===0,run:()=>{ cands.filter(c=>c.connected).forEach(c=>{ if(!D.sel.has(c.id)) D.sel.set(c.id,{mode:"rw",path:""}); }); rows.forEach(r=>r._paint()); drawFoot(); }},
     {label:"Cancel",icon:"x",run:back}])); }
