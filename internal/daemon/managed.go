@@ -378,7 +378,9 @@ func (d *Daemon) checkPathPolicy(root, home string, publish bool) error {
 			return fmt.Errorf("refusing %s: it holds every user's home", root)
 		}
 	}
+	underHome := false
 	if r, e := filepath.Rel(home, root); e == nil && r != "." && !strings.HasPrefix(r, "..") {
+		underHome = true
 		parts := strings.Split(filepath.ToSlash(r), "/")
 		for _, part := range parts {
 			if strings.HasPrefix(part, ".") {
@@ -391,7 +393,9 @@ func (d *Daemon) checkPathPolicy(root, home string, publish bool) error {
 			}
 		}
 	}
-	if systemDir(root) {
+	// A folder inside this user's own home is never a system directory, even when
+	// home itself lives under one (root's /root, service users under /var/lib).
+	if !underHome && systemDir(root) {
 		return fmt.Errorf("refusing system directory %s", root)
 	}
 	return nil

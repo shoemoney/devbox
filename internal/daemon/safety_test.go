@@ -397,3 +397,17 @@ func TestRestartKeepsBasesOfflineDeleteAndEdit(t *testing.T) {
 		}
 	}
 }
+
+// Root's home is /root: folders inside it are normal project folders, not system
+// directories. System folders outside home stay refused.
+func TestPathPolicyRootHome(t *testing.T) {
+	d, _ := New(t.TempDir(), config.Daemon{Hub: "http://example", ManagedRoot: t.TempDir()}, "t", t.Logf)
+	if e := d.checkPathPolicy("/root/projects/myapp", "/root", true); e != nil {
+		t.Fatalf("root's project folder refused: %v", e)
+	}
+	for _, p := range []string{"/etc/nginx", "/root/.ssh", "/root/bin"} {
+		if d.checkPathPolicy(p, "/root", true) == nil {
+			t.Errorf("%s accepted", p)
+		}
+	}
+}
