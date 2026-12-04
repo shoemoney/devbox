@@ -1,7 +1,44 @@
 # Changelog
 
-## Unreleased
+All notable changes to devbox. Newest first. Dates are release dates.
 
-- Add a [tsnet walkthrough](docs/tsnet-walkthrough.md) with two-client setup,
-  a recorded local sync and MCP demo, implementation caveats, and share drafts.
-  The recording does not exercise real-tailnet enrollment.
+## [Unreleased] — v2.4.0 "Live Hub"
+
+### Added
+- 📊 **Live dashboard data:** real wire bytes per box (up and down, gzip-aware) with a live per-second rate, true connected boxes (live streams, address, connected since), files per transfer (added, modified, deleted; downloads inferred and labelled), and a persistent, searchable, paginated activity log with retention flags (`--dashboard-log-retention`, `--dashboard-log-max-rows`, `--dashboard-record-files`).
+- 📱 **New dashboard:** mobile-first live page with a WebGPU hero (WebGL2 and canvas fallbacks), Boxes page, log with type-ahead, and guided "show me how" tours.
+- ➕ **Add a box from the dashboard:** one pasted line per OS with a one-time, 10-minute join key baked in; the new box appears live when it joins.
+- ❌ **Delete a box from the dashboard:** revokes it at once and closes its live streams.
+- 🔐 **Dashboard on the tailnet over HTTPS** (`--dashboard-tailscale`): view open to tailnet members; admin limited to `--dashboard-admin-user` logins or an explicit Tailscale capability; `--dashboard-admin=false`, `--dashboard-trust-loopback`, `--dashboard-allow-tagged`, `--dashboard-public-url`, `--dashboard-host`.
+- 🙈 **`.devignore` in every directory** with the same rules and matching as `.gitignore`, checked against real `git`; edits apply on the next sync without a restart.
+- 📡 **LAN sync (opt-in, `[lan] enabled = true`):** boxes on the same network swap chunks directly over mutual TLS pinned to device keys, authorised by short-lived hub rosters, hash-verified, falling back to the hub.
+- 🪄 **One pasted line, syncing:** the dashboard's add-a-box line can also mount a chosen share and install a per-user background service (systemd user unit on Linux; launchd and a logon task on macOS and Windows, which resume at login).
+- 🗂️ **Shares from the dashboard:** create a share (empty, or from a folder on any box), choose which boxes get it read-write or read-only, change or remove it — boxes follow on their own into `~/devbox/<share>` with no command on the box; removal keeps every file. Live per-box state (pending, syncing, error).
+- 📖 [tsnet walkthrough](docs/tsnet-walkthrough.md) with two-client setup and a recorded local sync and MCP demo.
+- 🏷️ `devbox join --name` and `DEVBOX_DEVICE_NAME` set a box's display name.
+- 🎬 `scripts/dashboard-demo.sh`: a throwaway hub plus three busy clients for demos.
+
+### Changed
+- 🪶 **Much lighter on big trees:** push reads only the chunks the hub is missing, unchanged files are not re-read on rescans (cached hashes with racy-timestamp protection), and pulls write up to 8 files at a time with durable fsyncs. Measured on one machine with 50,000 files (3 GiB): sender peak memory 174 MiB (was 5.3 GiB) and a full first sync in 227 s (the previous build had about 750 files across after 17 minutes).
+
+### Fixed
+- Push conflicts retry with peer edits preserved; hub push acceptance is atomic; the shell installer keeps literal bin directory paths.
+- Removing an ignore rule can no longer cause a file to be deleted on other devices; a file/directory name clash no longer stops every pull.
+
+### Security
+- Dashboard admin requests check Origin, Host, fetch-site and JSON content type; join-key minting is rate-limited; keys never appear in views, events or logs.
+- A reverse proxy on the hub machine no longer inherits admin without the dashboard token.
+- `/v1/peer-report` is rate-limited, membership-checked and pruned; LAN discovery broadcasts rotating keyed tokens instead of stable IDs.
+
+### Upgrade notes
+- ⚠️ The hub database migrates on first start. The v2.3 hub cannot read the migrated database; to roll back, restore the `<db>.pre-v2.bak` backup the upgrade writes.
+- File paths now appear on the dashboard. Turn recording off with `--dashboard-record-files=false`.
+
+## [2.3.0] — 2026-11-27
+- Native Mozilla AI mcpd middleware plugin built with `mcpd-plugins-sdk-go`. See [release notes](docs/releases/v2.3.0.md).
+
+## [2.2.0] — 2026-11-27
+- Built-in stdio MCP server with explicit write permissions; embedded Tailscale guide. See [release notes](docs/releases/v2.2.0.md).
+
+## [2.1.0] — 2026-11-27
+- Embedded Tailscale (`tsnet`) in the hub with persistent identity.
