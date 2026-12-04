@@ -7,7 +7,7 @@ const args=process.argv.slice(2), arg=(name,def)=>{const i=args.indexOf(name);re
 const url=arg('--url','http://localhost:18899/?demo=1');
 const out=arg('--out','/tmp/devbox-light-gpu-output');
 const width=+arg('--width','1440'),height=+arg('--height','1000');
-const renderer=arg('--renderer','webgpu'),reduced=args.includes('--reduced');
+const renderer=arg('--renderer','webgpu'),reduced=args.includes('--reduced'),routes=args.includes('--routes');
 (async()=>{
  fs.mkdirSync(path.join(out,'frames'),{recursive:true});
  const browser=await chromium.launch({executablePath:process.env.CHROME_PATH||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:true,args:['--enable-unsafe-webgpu','--use-angle=metal']});
@@ -46,8 +46,9 @@ const renderer=arg('--renderer','webgpu'),reduced=args.includes('--reduced');
   phase=i<20?'stationary':i<30?'pointer':i<40?'scroll-down':i<50?'scroll-up':i<65?'menu':'closed';
   if(i===19&&renderer==='webgpu'&&!reduced){const data=await p.evaluate(()=>window.dbxAtmos.capture());if(data)fs.writeFileSync(path.join(out,'atmos-after.png'),Buffer.from(data.split(',')[1],'base64'));}
   if(i>=20&&i<30)await p.mouse.move(width*.15+(i-20)*width*.065,height*.42,{steps:2});
-  if(i===30||i===34)await p.mouse.wheel(0,Math.min(height*.55,450));
-  if(i===40||i===44)await p.mouse.wheel(0,-Math.min(height*.55,450));
+  if(routes&&[30,40,44,48].includes(i)){const route={30:'setup',40:'shares',44:'log',48:'live'}[i];phase='route-'+route;await p.locator('[data-nav="'+route+'"]').click();}
+  if(!routes&&(i===30||i===34))await p.mouse.wheel(0,Math.min(height*.55,450));
+  if(!routes&&(i===40||i===44))await p.mouse.wheel(0,-Math.min(height*.55,450));
   if(i===50){await p.evaluate(()=>window.scrollTo(0,0));await p.locator('#tourBtn').click();}
   if(i===65)await p.keyboard.press('Escape');
   await p.waitForTimeout(140);
