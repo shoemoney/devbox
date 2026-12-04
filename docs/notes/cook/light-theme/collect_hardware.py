@@ -19,6 +19,8 @@ def main():
     for name in args.cases:
         source = args.source / name
         manifest = json.loads((source / 'manifest.json').read_text())
+        if name == 'canvas' and (manifest['provenance']['backend'] != 'canvas' or manifest['provenance']['ambient'] != 'canvas'):
+            raise RuntimeError('Canvas case did not use Canvas for both rendering layers')
         clip = source / 'interaction.mp4'
         timeline = []
         frames = manifest['frames']

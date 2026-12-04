@@ -14,7 +14,7 @@ const renderer=arg('--renderer','webgpu'),reduced=args.includes('--reduced'),rou
  try {
  const context=await browser.newContext({viewport:{width,height},deviceScaleFactor:1,reducedMotion:reduced?'reduce':'no-preference'});
  const p=await context.newPage(),errors=[];p.on('pageerror',e=>errors.push(e.message));
- const u=new URL(url);u.searchParams.set('renderer',renderer);await p.goto(u.href,{waitUntil:'load'});
+ const u=new URL(url);u.searchParams.set('renderer',renderer);u.searchParams.set('atmos',renderer);await p.goto(u.href,{waitUntil:'load'});
  await p.waitForFunction(()=>document.documentElement.dataset.renderer&&document.documentElement.dataset.renderer!=='none');
  await p.waitForFunction(()=>document.querySelector('#atmos.on'));
  await p.waitForTimeout(1800);
