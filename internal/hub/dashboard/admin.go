@@ -22,7 +22,8 @@ type HubURL struct {
 }
 type AdminOptions struct {
 	Disabled    bool
-	AllowTagged bool
+	AllowTagged bool // Tagged nodes still require the explicit admin capability.
+	AdminUsers  []string
 	HubURLs     []HubURL
 	Revoke      func(string) error
 }
@@ -31,8 +32,18 @@ type AdminOptions struct {
 // headers. WhoIs must use the embedded node that owns this listener.
 type ListenerOptions struct {
 	Tailnet bool
-	Hosts   []string // exact Host authorities, including port
-	WhoIs   func(context.Context, string) (actor string, tagged bool, err error)
+	// Disable implicit loopback trust for proxy deployments.
+	UntrustedLoopback bool
+	Hosts             []string // exact Host authorities, including port
+	WhoIs             func(context.Context, string) (TailnetIdentity, error)
+}
+
+// AdminCapability is a Tailscale application capability granted to this hub.
+const AdminCapability = "https://devbox.shoemoney.ai/cap/dashboard-admin"
+
+type TailnetIdentity struct {
+	Login                   string
+	Tagged, Shared, Capable bool
 }
 
 func (d *Dashboard) ConfigureAdmin(o AdminOptions) { d.admin = o }
@@ -87,9 +98,9 @@ func (d *Dashboard) access(next http.Handler, o ListenerOptions) http.Handler {
 			adminError(w, 403, "Unrecognized dashboard Host. Open the printed dashboard URL.")
 			return
 		}
-		local := !o.Tailnet && loopback(r.RemoteAddr)
+		local := !o.Tailnet && !o.UntrustedLoopback && loopback(r.RemoteAddr)
 		tok := d.hasToken(r)
-		if !local && !o.Tailnet && !tok {
+		if !o.Tailnet && !tok && (d.token != "" || !local) {
 			adminError(w, 401, "Dashboard token required. Open the dashboard URL with ?token=<dashboard token>.")
 			return
 		}
@@ -101,27 +112,28 @@ func (d *Dashboard) access(next http.Handler, o ListenerOptions) http.Handler {
 			}
 		}
 		a := accessInfo{admin: true, actor: "dashboard token"}
-		if local {
+		if local && !tok {
 			a.actor = "loopback"
 		}
 		if o.Tailnet {
 			a.admin = false
-			a.reason = "Tailnet admin requires an identifiable user. Sign in with a user-owned node or pass --dashboard-allow-tagged."
+			a.reason = "Tailnet administration requires --dashboard-admin-user=<login> or the dashboard admin capability. Shared-in nodes cannot administer."
 			if o.WhoIs != nil {
-				actor, tagged, err := o.WhoIs(r.Context(), r.RemoteAddr)
-				if err == nil && actor != "" && !tagged {
-					a.admin = true
-					a.actor = actor
-				} else if d.admin.AllowTagged {
-					a.admin = true
-					a.actor = actor
-					if a.actor == "" {
-						a.actor = "unidentified tailnet caller"
+				who, err := o.WhoIs(r.Context(), r.RemoteAddr)
+				if err == nil && !who.Shared {
+					allowed := who.Capable
+					for _, login := range d.admin.AdminUsers {
+						if who.Login == login && !who.Tagged {
+							allowed = true
+						}
 					}
+					a.admin = allowed && ((!who.Tagged && who.Login != "") || (who.Tagged && d.admin.AllowTagged))
+					a.actor = who.Login
 				}
-			} else if d.admin.AllowTagged {
-				a.admin = true
-				a.actor = "unidentified tailnet caller"
+			}
+			if d.token != "" && !tok {
+				a.admin = false
+				a.reason = "Dashboard token required for administration. Open the dashboard URL with ?token=<dashboard token>."
 			}
 		}
 		if d.admin.Disabled {
@@ -294,6 +306,11 @@ func (d *Dashboard) handleDelete(w http.ResponseWriter, r *http.Request) {
 
 // ValidateHubURL rejects credentials, control characters and non-HTTP URLs.
 func ValidateHubURL(raw string) error {
+	for _, c := range raw {
+		if c < 0x21 || c > 0x7e || strings.ContainsRune("\\\"'`<>{}|^", c) {
+			return &url.Error{Op: "validate", URL: "hub URL", Err: errHubURL{}}
+		}
+	}
 	u, e := url.Parse(raw)
 	if e != nil {
 		return e
@@ -310,7 +327,9 @@ func (errHubURL) Error() string {
 	return "use an http(s) hub API URL without credentials, query or fragment"
 }
 func shQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
-func psQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
+func psQuote(s string) string {
+	return "'" + strings.NewReplacer("'", "''", "‘", "‘‘", "’", "’’", "‚", "‚‚", "‛", "‛‛").Replace(s) + "'"
+}
 
 const releaseURL = "https://git.shoemoney.ai/shoemoney/devbox-dist/releases/download/latest"
 
