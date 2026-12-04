@@ -5,8 +5,10 @@
 [Replay the terminal recording](media/tsnet-walkthrough.cast). This demo uses a
 loopback hub and two isolated client configurations on one computer. It shows
 actual file transfer, a live edit arriving, and MCP discovery, without joining a
-tailnet. The tailnet steps below were checked against the source, not executed
-against a real tailnet for this walkthrough.
+tailnet, so the recording shows no tailnet names. I also ran the tailnet steps
+below for real: the hub enrolled on my tailnet, one client on a second machine,
+and a file edit crossed between them. That output is quoted with the tailnet
+name replaced.
 
 ## What I built
 
@@ -50,10 +52,18 @@ devbox-hub serve --data ./hub-data --tailscale \
 ```
 
 Open the authentication URL logged on first enrollment. After `Up` succeeds,
-the code opens the listener and prints a listening message containing the actual
-HTTP endpoint, preferring the node's DNS name and falling back to its Tailscale
-IP. That is the expected behavior from the code, not captured tailnet output.
-Leave this terminal running. Allow both clients to reach the hub under your
+the hub opens the listener and prints the endpoint, preferring the node's DNS
+name and falling back to its Tailscale IP. On my tailnet it printed:
+
+```text
+devbox-hub 0.0.0-dev listening on http://devbox-hub.<your-tailnet>.ts.net:8080 (data: ./hub-data · dashboard: off)
+built-in Tailscale: tailnet-only API · encrypted transport · devbox join tokens required
+```
+
+From another machine on the tailnet, `curl` on that URL's `/healthz` returned
+200. On the hub's own host, `127.0.0.1:8080` refused the connection, which is
+the point: the port exists only on the embedded node. Leave this terminal
+running. Allow both clients to reach the hub under your
 tailnet's access rules.
 
 In a second terminal on the hub, mint a one-time devbox enrollment token:
@@ -86,7 +96,9 @@ devbox mount demo "$HOME/devbox-demo"
 devbox start
 ```
 
-From another terminal, edit A's file and inspect B's copy. Use Ctrl-C in each
+From another terminal, edit A's file and inspect B's copy. In my run, B had
+`hello.txt` within a few seconds of `devbox start`, and a line appended on A
+showed up on B a few seconds later. Use Ctrl-C in each
 daemon terminal to stop live syncing. These operations follow the
 [client command implementations](../cmd/devbox/main.go); the recording executes
 the same join, publish, mount, and start operations with isolated local paths.
@@ -123,7 +135,9 @@ executing commands on another machine. See [MCP setup](MCP.md) and
 
 ## What is next
 
-My next validation is enrollment and restart on an actual tailnet, followed by
-the same two-client file check. To continue, choose the tailnet steps above,
-reproduce the [local recording](media/record-tsnet-demo.py), or stop here and
-keep the demo as a local proof of sync and MCP discovery.
+I restarted the hub once during the tailnet run. It came back under the same
+name with no new login, because the node identity is in the state directory. I
+have not yet measured how long clients take to resume live sync after a hub
+restart, so that is my next test, followed by embedding tsnet in the client so
+a machine needs nothing but devbox. To try it yourself, follow the tailnet steps
+above or reproduce the [local recording](media/record-tsnet-demo.py).
