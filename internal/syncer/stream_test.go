@@ -1,0 +1,180 @@
+package syncer
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/shoemoney/devbox/internal/hub"
+	"github.com/shoemoney/devbox/internal/hub/blobstore"
+	"github.com/shoemoney/devbox/internal/hub/meta"
+)
+
+func TestPullConcurrentAdditions(t *testing.T) {
+	db, err := meta.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	store, err := blobstore.NewDisk(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := hub.NewServer(db, store).Handler()
+	var active, peak atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "GET" && strings.Contains(r.URL.Path, "/v1/blob/") {
+			n := active.Add(1)
+			defer active.Add(-1)
+			for old := peak.Load(); n > old; old = peak.Load() {
+				if peak.CompareAndSwap(old, n) {
+					break
+				}
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		handler.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	c := joinDevice(t, db, srv.URL, "source")
+	if err := c.Publish("s"); err != nil {
+		t.Fatal(err)
+	}
+	src, dst := t.TempDir(), t.TempDir()
+	for i := 0; i < 24; i++ {
+		writeFile(t, src, fmt.Sprintf("file%02d", i), fmt.Sprintf("content %d", i))
+	}
+	if _, err := Push(c, src, "s", "", nil, nil, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Pull(c, dst, "s", "", "", "receiver", 1, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Written) != 24 {
+		t.Fatalf("written %d", len(res.Written))
+	}
+	if peak.Load() < 2 || peak.Load() > downloadConcurrency {
+		t.Fatalf("GET concurrency %d", peak.Load())
+	}
+	for i := 0; i < 24; i++ {
+		b, err := os.ReadFile(filepath.Join(dst, fmt.Sprintf("file%02d", i)))
+		if err != nil || string(b) != fmt.Sprintf("content %d", i) {
+			t.Fatalf("wrong file %d: %q %v", i, b, err)
+		}
+	}
+}
+
+func TestConcurrentStreamFailureKeepsGoodFiles(t *testing.T) {
+	root := t.TempDir()
+	var wg sync.WaitGroup
+	for i := 0; i < downloadConcurrency; i++ {
+		dst := filepath.Join(root, fmt.Sprint(i))
+		if err := atomicWrite(dst, []byte("good"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			err := atomicWriteStream(dst, 0644, func(w io.Writer) error {
+				_, _ = w.Write(bytes.Repeat([]byte("partial"), 10000))
+				return errors.New("download interrupted")
+			})
+			if err == nil {
+				t.Error("expected interruption")
+			}
+			b, err := os.ReadFile(dst)
+			if err != nil || string(b) != "good" {
+				t.Errorf("good file lost: %q %v", b, err)
+			}
+		}()
+	}
+	wg.Wait()
+	temps, _ := filepath.Glob(filepath.Join(root, ".devbox-tmp-*"))
+	if len(temps) != 0 {
+		t.Fatalf("leaked temps %v", temps)
+	}
+}
+
+// Kill a real process while all concurrent writes have partial data in private
+// temps. Every published destination must still contain the prior good bytes.
+func TestConcurrentStreamCrash(t *testing.T) {
+	if root := os.Getenv("DEVBOX_STREAM_CRASH_ROOT"); root != "" {
+		var wg sync.WaitGroup
+		for i := 0; i < downloadConcurrency; i++ {
+			wg.Add(1)
+			go func(i int) {
+				defer wg.Done()
+				_ = atomicWriteStream(filepath.Join(root, fmt.Sprint(i)), 0644, func(w io.Writer) error {
+					_, _ = w.Write(bytes.Repeat([]byte("partial"), 10000))
+					_ = os.WriteFile(filepath.Join(root, fmt.Sprintf("ready%d", i)), nil, 0600)
+					select {}
+				})
+			}(i)
+		}
+		wg.Wait()
+		return
+	}
+	root := t.TempDir()
+	for i := 0; i < downloadConcurrency; i++ {
+		if err := atomicWrite(filepath.Join(root, fmt.Sprint(i)), []byte("good"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestConcurrentStreamCrash$")
+	cmd.Env = append(os.Environ(), "DEVBOX_STREAM_CRASH_ROOT="+root)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		ready, _ := filepath.Glob(filepath.Join(root, "ready*"))
+		if len(ready) == downloadConcurrency {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("child writers did not start")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	_ = cmd.Wait()
+	for i := 0; i < downloadConcurrency; i++ {
+		b, err := os.ReadFile(filepath.Join(root, fmt.Sprint(i)))
+		if err != nil || string(b) != "good" {
+			t.Fatalf("crash damaged destination %d: %q %v", i, b, err)
+		}
+	}
+}
+
+func TestConcurrentAdditionDoesNotClobberNewLocalFile(t *testing.T) {
+	dst := filepath.Join(t.TempDir(), "file")
+	err := atomicWriteStreamMode(dst, 0644, true, func(w io.Writer) error {
+		if err := os.WriteFile(dst, []byte("local edit during download"), 0644); err != nil {
+			return err
+		}
+		_, err := w.Write([]byte("hub bytes"))
+		return err
+	})
+	if !os.IsExist(err) {
+		t.Fatalf("expected existing destination, got %v", err)
+	}
+	b, err := os.ReadFile(dst)
+	if err != nil || string(b) != "local edit during download" {
+		t.Fatalf("local edit clobbered: %q %v", b, err)
+	}
+}

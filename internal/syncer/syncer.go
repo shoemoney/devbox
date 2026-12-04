@@ -4,8 +4,9 @@
 package syncer
 
 import (
+	"fmt"
+	"io"
 	"os"
-	"path/filepath"
 	"sort"
 	"sync"
 
@@ -36,7 +37,7 @@ type Result struct {
 // so a partial mount can push without dropping the rest of the share.
 // parent is the device's last-known head ("" if none).
 func Push(c *transport.Client, root, share, subpath string, ig *ignore.Matcher, guard *secret.Guard, parent string, hk *hooks.Runner) (Result, error) {
-	localM, blocked, err := manifest.Build(root, ig, guard)
+	localM, blocked, sources, err := manifest.BuildWithSources(root, ig, guard)
 	if err != nil {
 		return Result{}, err
 	}
@@ -49,24 +50,9 @@ func Push(c *transport.Client, root, share, subpath string, ig *ignore.Matcher, 
 		return Result{Vetoed: true}, nil // pre-push hook vetoed; skip this push
 	}
 
-	// Gather the bytes of every distinct local chunk (with sizes).
-	blobs := map[string][]byte{}
-	refs := map[string]int64{} // local chunk hash -> size
-	for _, e := range localM.Entries {
-		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(e.Path)))
-		if err != nil {
-			return Result{}, err
-		}
-		cs, err := chunk.Split(data)
-		if err != nil {
-			return Result{}, err
-		}
-		for _, ch := range cs {
-			if _, ok := blobs[ch.Hash]; !ok {
-				blobs[ch.Hash] = data[ch.Offset : ch.Offset+ch.Size]
-				refs[ch.Hash] = ch.Size
-			}
-		}
+	refs := make(map[string]int64, len(sources))
+	for h, src := range sources {
+		refs[h] = src.Size
 	}
 
 	// Splice the local subtree into the full share manifest, carrying forward any
@@ -88,18 +74,23 @@ func Push(c *transport.Client, root, share, subpath string, ig *ignore.Matcher, 
 		return Result{}, err
 	}
 	manHash := fullM.ID()
-	blobs[manHash] = manBytes
 
 	// Upload only what the hub lacks.
-	all := make([]string, 0, len(blobs))
-	for h := range blobs {
+	all := make([]string, 0, len(sources)+1)
+	for h := range sources {
 		all = append(all, h)
 	}
+	all = append(all, manHash)
 	missing, err := c.Have(all)
 	if err != nil {
 		return Result{}, err
 	}
-	if err := uploadBlobs(c, missing, blobs); err != nil {
+	if err := uploadBlobs(c, missing, func(h string) ([]byte, error) {
+		if h == manHash {
+			return manBytes, nil
+		}
+		return readSource(sources[h], h)
+	}); err != nil {
 		return Result{}, err
 	}
 
@@ -129,14 +120,18 @@ func Push(c *transport.Client, root, share, subpath string, ig *ignore.Matcher, 
 		return Result{}, err
 	}
 	if !resp.Conflict {
-		// Only accepted, secret-filtered local chunks enter the LAN cache.
-		for _, e := range localM.Entries {
-			for _, h := range e.Chunks {
-				if b, ok := blobs[h]; ok {
-					c.SeedChunk(share, resp.Snapshot, h, b)
-				}
+		// Seed only accepted, secret-filtered chunks, one bounded read at a time.
+		// Existing hub chunks need no reads on an unchanged rescan; the hub
+		// remains the fallback for chunks not already cached by LAN peers.
+		for _, h := range missing {
+			if h == manHash {
+				continue
+			}
+			if b, err := readSource(sources[h], h); err == nil {
+				c.SeedChunk(share, resp.Snapshot, h, b)
 			}
 		}
+
 		_ = hk.Run(hooks.PostPush, paths, resp.Snapshot) // best-effort; never aborts
 	}
 	return Result{
@@ -215,7 +210,7 @@ const uploadConcurrency = 8
 // uploadBlobs PUTs every missing blob, up to uploadConcurrency in flight, and
 // returns the first error (cancelling further starts). Order doesn't matter —
 // blobs are content-addressed and independent.
-func uploadBlobs(c *transport.Client, missing []string, blobs map[string][]byte) error {
+func uploadBlobs(c *transport.Client, missing []string, read func(string) ([]byte, error)) error {
 	sem := make(chan struct{}, uploadConcurrency)
 	var wg sync.WaitGroup
 	var mu sync.Mutex
@@ -232,7 +227,11 @@ func uploadBlobs(c *transport.Client, missing []string, blobs map[string][]byte)
 		go func(h string) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			if err := c.PutBlob(h, blobs[h]); err != nil {
+			b, err := read(h)
+			if err == nil {
+				err = c.PutBlob(h, b)
+			}
+			if err != nil {
 				mu.Lock()
 				if firstErr == nil {
 					firstErr = err
@@ -252,4 +251,26 @@ func LoadIgnore(root string) (*ignore.Matcher, error) { return LoadIgnoreWith(ro
 // Nested files are loaded lazily during matching, without another tree walk.
 func LoadIgnoreWith(root string, extra []string) (*ignore.Matcher, error) {
 	return ignore.Load(root, extra)
+}
+
+// readSource rejects concurrent local edits rather than uploading bytes under
+// the wrong content address. A later sync will rebuild the changed manifest.
+func readSource(src manifest.Source, hash string) ([]byte, error) {
+	if src.Size < 0 || src.Size > chunk.MaxSize {
+		return nil, fmt.Errorf("invalid chunk size %d", src.Size)
+	}
+	f, err := os.Open(src.Path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	b := make([]byte, int(src.Size))
+	_, err = io.ReadFull(io.NewSectionReader(f, src.Offset, src.Size), b)
+	if err != nil {
+		return nil, err
+	}
+	if chunk.Hash(b) != hash {
+		return nil, fmt.Errorf("file changed while uploading: %s", src.Path)
+	}
+	return b, nil
 }
