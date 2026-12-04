@@ -22,6 +22,8 @@ conflict copies, snapshot history, and structured tools for your AI coding agent
 
 ## 🔒 Built-in Tailscale, one hub binary
 
+[Walkthrough: a tsnet hub, two clients, and a recorded local sync and MCP demo](docs/tsnet-walkthrough.md).
+
 Run your own sync hub on a NAS, Pi, server, or spare computer. **The hub can join
 its tailnet directly** using embedded [Tailscale (`tsnet`)](https://tailscale.com/docs/features/tsnet).
 No separate Tailscale installation on the hub, root privileges, TUN device,
