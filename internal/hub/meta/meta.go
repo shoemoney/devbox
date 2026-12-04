@@ -162,6 +162,8 @@ CREATE TABLE dashboard_known (
 );
 CREATE INDEX snapshots_manifest ON snapshots(manifest_hash);
 `,
+	// 5: dashboard enrollments reference normal one-time join tokens.
+	`CREATE TABLE dashboard_enroll (id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL);`,
 }
 
 // Role levels on a share (higher = more authority). A device's effective write

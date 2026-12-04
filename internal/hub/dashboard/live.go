@@ -22,6 +22,8 @@ type File struct {
 	Size   int64  `json:"size"`
 }
 type Activity struct {
+	Actor              string `json:"actor,omitempty"`
+	EnrollID           string `json:"enroll_id,omitempty"`
 	ID                 int64  `json:"id"`
 	TS                 int64  `json:"ts"`
 	Type               string `json:"type"`
@@ -363,12 +365,16 @@ func (d *Dashboard) FetchedManifest(device, hash string, get func(string) ([]byt
 }
 
 type Client struct {
-	ID             string `json:"id"`
-	Name           string `json:"name"`
-	Connected      bool   `json:"connected"`
-	StreamCount    int    `json:"stream_count"`
-	RemoteAddress  string `json:"remote_address"`
-	ConnectedSince int64  `json:"connected_since"`
+	Shares         []meta.DeviceShare `json:"shares"`
+	Revoked        bool               `json:"revoked"`
+	Principal      string             `json:"principal"`
+	LastSeen       int64              `json:"last_seen"`
+	ID             string             `json:"id"`
+	Name           string             `json:"name"`
+	Connected      bool               `json:"connected"`
+	StreamCount    int                `json:"stream_count"`
+	RemoteAddress  string             `json:"remote_address"`
+	ConnectedSince int64              `json:"connected_since"`
 	Rate
 	History      []Rate    `json:"history"`
 	LastTransfer *Activity `json:"last_transfer"`
@@ -380,11 +386,25 @@ func (d *Dashboard) handleClients(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, e.Error(), 500)
 		return
 	}
+	shares, e := d.db.DeviceShares()
+	if e != nil {
+		http.Error(w, e.Error(), 500)
+		return
+	}
+	transfers, e := d.db.LastTransfers()
+	if e != nil {
+		http.Error(w, e.Error(), 500)
+		return
+	}
 	out := []Client{}
 	for _, dv := range devs {
 		c := d.counter(dv.ID)
 		d.live.mu.Lock()
-		x := Client{ID: dv.ID, Name: dv.Name, Rate: c.rate, History: append([]Rate{}, c.history...), LastTransfer: c.last}
+		ss := shares[dv.ID]
+		if ss == nil {
+			ss = []meta.DeviceShare{}
+		}
+		x := Client{Shares: ss, Revoked: dv.Revoked, Principal: dv.Principal, LastSeen: dv.LastSeen, ID: dv.ID, Name: dv.Name, Rate: c.rate, History: append([]Rate{}, c.history...), LastTransfer: c.last}
 		x.BytesUp = c.up.Load()
 		x.BytesDown = c.down.Load()
 		x.StreamCount = len(c.streams)
@@ -397,13 +417,20 @@ func (d *Dashboard) handleClients(w http.ResponseWriter, r *http.Request) {
 		}
 		d.live.mu.Unlock()
 		if x.LastTransfer == nil {
-			rows, _ := d.db.ActivityLog(meta.ActivityFilter{Device: dv.ID, Type: "transfer", Limit: 1})
-			if len(rows) > 0 {
+			if row, ok := transfers[dv.ID]; ok {
 				var a Activity
-				_ = json.Unmarshal(rows[0].Payload, &a)
-				a.ID = rows[0].ID
-				x.LastTransfer = &a
+				if json.Unmarshal(row.Payload, &a) == nil {
+					a.ID = row.ID
+					x.LastTransfer = &a
+				}
 			}
+		}
+
+		if dv.Revoked {
+			x.Connected = false
+			x.StreamCount = 0
+			x.RemoteAddress = ""
+			x.ConnectedSince = 0
 		}
 		out = append(out, x)
 	}

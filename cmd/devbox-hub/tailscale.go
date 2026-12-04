@@ -20,6 +20,7 @@ type tailnetOptions struct {
 	Hostname       string
 	StateDir       string
 	StartupTimeout time.Duration
+	OnReady        func(tailnetServer, string)
 }
 
 type tailnetServer interface {
@@ -105,6 +106,9 @@ func listenHubWithNode(ctx context.Context, address, data string, opts tailnetOp
 		ln.Close()
 		cleanup()
 		return nil, nil, "", fmt.Errorf("embedded Tailscale has no node address")
+	}
+	if opts.OnReady != nil {
+		opts.OnReady(node, host)
 	}
 	return ln, cleanup, "http://" + net.JoinHostPort(host, port), nil
 }

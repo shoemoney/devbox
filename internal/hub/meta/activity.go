@@ -93,3 +93,23 @@ func (d *DB) ManifestSnapshots(hash string) ([]SnapshotRef, error) {
 	}
 	return out, rows.Err()
 }
+
+// LastTransfers reads every device's latest retained transfer in one query.
+func (d *DB) LastTransfers() (map[string]Activity, error) {
+	rows, err := d.sql.Query(`SELECT a.id,a.ts,a.device,a.share,a.type,a.payload FROM dashboard_activity a JOIN (SELECT device,MAX(id) AS id FROM dashboard_activity WHERE type='transfer' GROUP BY device) latest ON latest.id=a.id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]Activity{}
+	for rows.Next() {
+		var a Activity
+		var p string
+		if err := rows.Scan(&a.ID, &a.TS, &a.Device, &a.Share, &a.Type, &p); err != nil {
+			return nil, err
+		}
+		a.Payload = json.RawMessage(p)
+		out[a.Device] = a
+	}
+	return out, rows.Err()
+}

@@ -53,6 +53,8 @@ type Server struct {
 	publishMu sync.Mutex           // serializes publish so the case-clash check + create is atomic
 	version   string               // build version, surfaced at /healthz (set via SetVersion)
 
+	streamMu     sync.Mutex
+	streams      map[string]map[chan struct{}]struct{}
 	metricsToken string // optional; "" = open (default, matches existing behaviour)
 
 	// Prometheus counters (monotonic). bytesIn/Out are the WAN signal now the hub
@@ -65,7 +67,7 @@ type Server struct {
 
 // NewServer builds a hub server over the given metadata store and blob store.
 func NewServer(db *meta.DB, store blobstore.Store) *Server {
-	return &Server{db: db, store: store, broker: newBroker()}
+	return &Server{db: db, store: store, broker: newBroker(), streams: make(map[string]map[chan struct{}]struct{})}
 }
 
 // SetVersion records the build version for the /healthz response.
@@ -221,7 +223,9 @@ func (s *Server) handleJoin(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	s.dash.Emit(dashboard.Event{Type: "join", Device: deviceID, DeviceName: req.Name})
+	if s.dash != nil {
+		s.dash.Emit(dashboard.Event{Type: "join", Device: deviceID, DeviceName: req.Name, EnrollID: s.db.EnrollmentID(HashToken(req.Token))})
+	}
 	writeJSON(w, http.StatusOK, proto.JoinResponse{DeviceID: deviceID, Bearer: bearer})
 }
 

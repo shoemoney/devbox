@@ -1,0 +1,323 @@
+package dashboard
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"mime"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+)
+
+type HubURL struct {
+	Label       string `json:"label"`
+	URL         string `json:"url"`
+	Recommended bool   `json:"recommended"`
+}
+type AdminOptions struct {
+	Disabled    bool
+	AllowTagged bool
+	HubURLs     []HubURL
+	Revoke      func(string) error
+}
+
+// ListenerOptions is trusted server configuration, never inferred from forwarded
+// headers. WhoIs must use the embedded node that owns this listener.
+type ListenerOptions struct {
+	Tailnet bool
+	Hosts   []string // exact Host authorities, including port
+	WhoIs   func(context.Context, string) (actor string, tagged bool, err error)
+}
+
+func (d *Dashboard) ConfigureAdmin(o AdminOptions) { d.admin = o }
+
+type accessKey struct{}
+type accessInfo struct {
+	admin         bool
+	actor, reason string
+}
+
+func loopback(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		host = addr
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+func (d *Dashboard) hasToken(r *http.Request) bool {
+	if d.token == "" {
+		return false
+	}
+	if tokenEqual(r.URL.Query().Get("token"), d.token) || (strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") && tokenEqual(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), d.token)) {
+		return true
+	}
+	c, e := r.Cookie(dashCookie)
+	return e == nil && tokenEqual(c.Value, d.token)
+}
+func validHost(r *http.Request, o ListenerOptions) bool {
+	for _, h := range o.Hosts {
+		if strings.EqualFold(r.Host, h) {
+			return true
+		}
+	}
+	// Without explicit hosts only literal loopback authorities are accepted. This
+	// also makes a library-default dashboard safe against DNS rebinding.
+	if len(o.Hosts) == 0 {
+		h, _, err := net.SplitHostPort(r.Host)
+		if err != nil {
+			h = r.Host
+		}
+		return h == "localhost" || loopback(h)
+	}
+	return false
+}
+func (d *Dashboard) access(next http.Handler, o ListenerOptions) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		if !validHost(r, o) {
+			adminError(w, 403, "Unrecognized dashboard Host. Open the printed dashboard URL.")
+			return
+		}
+		local := !o.Tailnet && loopback(r.RemoteAddr)
+		tok := d.hasToken(r)
+		if !local && !o.Tailnet && !tok {
+			adminError(w, 401, "Dashboard token required. Open the dashboard URL with ?token=<dashboard token>.")
+			return
+		}
+		if tok && r.URL.Query().Get("token") != "" {
+			http.SetCookie(w, &http.Cookie{Name: dashCookie, Value: d.token, Path: "/", HttpOnly: true, Secure: r.TLS != nil, SameSite: http.SameSiteStrictMode})
+			if r.URL.Path == "/" {
+				http.Redirect(w, r, "/", 303)
+				return
+			}
+		}
+		a := accessInfo{admin: true, actor: "dashboard token"}
+		if local {
+			a.actor = "loopback"
+		}
+		if o.Tailnet {
+			a.admin = false
+			a.reason = "Tailnet admin requires an identifiable user. Sign in with a user-owned node or pass --dashboard-allow-tagged."
+			if o.WhoIs != nil {
+				actor, tagged, err := o.WhoIs(r.Context(), r.RemoteAddr)
+				if err == nil && actor != "" && !tagged {
+					a.admin = true
+					a.actor = actor
+				} else if d.admin.AllowTagged {
+					a.admin = true
+					a.actor = actor
+					if a.actor == "" {
+						a.actor = "unidentified tailnet caller"
+					}
+				}
+			} else if d.admin.AllowTagged {
+				a.admin = true
+				a.actor = "unidentified tailnet caller"
+			}
+		}
+		if d.admin.Disabled {
+			a.admin = false
+			a.reason = "Dashboard administration is disabled. Restart with --dashboard-admin=true to enable it."
+		}
+		mutation := r.Method != "GET" && r.Method != "HEAD"
+		if mutation {
+			if !a.admin {
+				adminError(w, 403, a.reason)
+				return
+			}
+			origin := r.Header.Get("Origin")
+			scheme := "http"
+			if r.TLS != nil {
+				scheme = "https"
+			}
+			// Absent Origin supports curl; browsers must use the exact same origin.
+			if origin != "" && origin != scheme+"://"+r.Host {
+				adminError(w, 403, "Cross-origin dashboard changes are refused. Reload the dashboard at its printed URL.")
+				return
+			}
+			if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {
+				adminError(w, 403, "Cross-site dashboard changes are refused.")
+				return
+			}
+			media, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+			if media != "application/json" {
+				adminError(w, 415, "Send Content-Type: application/json (including DELETE requests).")
+				return
+			}
+		}
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), accessKey{}, a)))
+	})
+}
+func adminError(w http.ResponseWriter, code int, message string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": message})
+}
+func (d *Dashboard) handleEnroll(w http.ResponseWriter, r *http.Request) {
+	a, _ := r.Context().Value(accessKey{}).(accessInfo)
+	pending, err := d.db.PendingEnrollments(time.Now().Unix())
+	if err != nil {
+		adminError(w, 500, "Could not read pending enrollments.")
+		return
+	}
+	enabled := !d.admin.Disabled && len(d.admin.HubURLs) > 0
+	reason := a.reason
+	if !enabled && reason == "" {
+		reason = "No hub URL is configured. Set --dashboard-public-url to a reachable hub API URL."
+	}
+	urls := d.admin.HubURLs
+	if urls == nil {
+		urls = []HubURL{}
+	}
+	writeLiveJSON(w, map[string]any{"enabled": enabled, "admin": a.admin, "reason": reason, "hub_urls": urls, "pending": pending})
+}
+func randomHex(n int) (string, error) {
+	b := make([]byte, n)
+	_, e := rand.Read(b)
+	return hex.EncodeToString(b), e
+}
+func (d *Dashboard) audit(r *http.Request, typ, device, id string) {
+	a, _ := r.Context().Value(accessKey{}).(accessInfo)
+	// Admin traffic is rare: write its audit synchronously so the bounded
+	// transfer queue cannot drop it under load.
+	d.storeActivity(Activity{TS: time.Now().UnixMilli(), Type: typ, Device: device, EnrollID: id, Actor: a.actor, Files: []File{}})
+}
+func (d *Dashboard) handleMint(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		HubURL string `json:"hub_url"`
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
+		adminError(w, 400, "Send a hub_url from GET /api/enroll.")
+		return
+	}
+	if dec.Decode(new(any)) != io.EOF {
+		adminError(w, 400, "Send a single JSON object with hub_url.")
+		return
+	}
+	chosen := ""
+	for _, u := range d.admin.HubURLs {
+		if req.HubURL == u.URL {
+			chosen = u.URL
+			break
+		}
+	}
+	if chosen == "" {
+		adminError(w, 400, "Choose an offered hub URL from GET /api/enroll.")
+		return
+	}
+	d.mintMu.Lock()
+	defer d.mintMu.Unlock()
+	now := time.Now()
+	if now.Sub(d.mintStart) >= time.Minute {
+		d.mintStart = now
+		d.mintCount = 0
+	}
+	if d.mintCount >= 10 {
+		w.Header().Set("Retry-After", "60")
+		adminError(w, 429, "Enrollment limit reached. Wait one minute, cancel unused enrollments, or use devbox-hub token on the hub.")
+		return
+	}
+	token, e := randomHex(16)
+	if e != nil {
+		adminError(w, 500, "Could not create token.")
+		return
+	}
+	id, e := randomHex(12)
+	if e != nil {
+		adminError(w, 500, "Could not create enrollment.")
+		return
+	}
+	expires := now.Add(10 * time.Minute).Unix()
+	hash := sha256.Sum256([]byte(token))
+	if e := d.db.CreateEnrollment(id, hex.EncodeToString(hash[:]), now.UnixMilli(), expires); e != nil {
+		adminError(w, 500, "Could not store enrollment.")
+		return
+	}
+	d.mintCount++
+	d.audit(r, "enroll", "", id)
+	writeLiveJSON(w, map[string]any{"id": id, "token": token, "expires_at": expires * 1000, "commands": JoinCommands(chosen, token)})
+}
+func (d *Dashboard) handleCancel(w http.ResponseWriter, r *http.Request) {
+	ok, e := d.db.CancelEnrollment(r.PathValue("id"), time.Now().Unix())
+	if e != nil {
+		adminError(w, 500, "Could not cancel enrollment.")
+		return
+	}
+	if !ok {
+		adminError(w, 404, "Pending enrollment not found; refresh the dashboard.")
+		return
+	}
+	d.audit(r, "enroll_cancel", "", r.PathValue("id"))
+	writeLiveJSON(w, map[string]bool{"ok": true})
+}
+func (d *Dashboard) handleDelete(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	devs, e := d.db.Devices()
+	if e != nil {
+		adminError(w, 500, "Could not read clients.")
+		return
+	}
+	found := false
+	for _, dv := range devs {
+		if dv.ID == id {
+			found = true
+			break
+		}
+	}
+	if !found {
+		adminError(w, 404, "Client not found; refresh the dashboard.")
+		return
+	}
+	if d.admin.Revoke == nil {
+		adminError(w, 503, "Client revocation is not configured. Use devbox-hub revoke on the hub.")
+		return
+	}
+	if e := d.admin.Revoke(id); e != nil {
+		adminError(w, 500, "Could not revoke client.")
+		return
+	}
+	d.audit(r, "revoke", id, "")
+	d.Emit(Event{Type: "revoke", Device: id})
+	writeLiveJSON(w, map[string]bool{"ok": true})
+}
+
+// ValidateHubURL rejects credentials, control characters and non-HTTP URLs.
+func ValidateHubURL(raw string) error {
+	u, e := url.Parse(raw)
+	if e != nil {
+		return e
+	}
+	if (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || strings.ContainsAny(raw, "\r\n\x00") {
+		return &url.Error{Op: "validate", URL: "hub URL", Err: errHubURL{}}
+	}
+	return nil
+}
+
+type errHubURL struct{}
+
+func (errHubURL) Error() string {
+	return "use an http(s) hub API URL without credentials, query or fragment"
+}
+func shQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
+func psQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
+
+const releaseURL = "https://git.shoemoney.ai/shoemoney/devbox-dist/releases/download/latest"
+
+// JoinCommands uses the documented installers in an explicit user directory.
+// Each command runs in its own scope and joins only after a successful install.
+func JoinCommands(hubURL, token string) map[string]string {
+	posix := `(set -e; if command -v devbox >/dev/null 2>&1; then dbx=$(command -v devbox); else dbx="$HOME/.local/bin/devbox"; tmp=$(mktemp); trap 'rm -f "$tmp"' EXIT; curl -fsSL ` + shQuote(releaseURL+"/install.sh") + ` -o "$tmp"; sh "$tmp" --bin-dir "$HOME/.local/bin" --no-service; fi; "$dbx" join ` + shQuote(hubURL) + ` ` + shQuote(token) + `)`
+	windows := `& { $ErrorActionPreference='Stop'; $dbx=Get-Command devbox -ErrorAction SilentlyContinue; if ($dbx) { $exe=$dbx.Source } else { $dir=Join-Path $env:LOCALAPPDATA 'Programs\devbox'; $tmp=Join-Path $env:TEMP (([IO.Path]::GetRandomFileName())+'.ps1'); try { Invoke-WebRequest -UseBasicParsing ` + psQuote(releaseURL+"/install.ps1") + ` -OutFile $tmp; & ([scriptblock]::Create((Get-Content -Raw $tmp))) -BinDir $dir -NoService; $exe=Join-Path $dir 'devbox.exe' } finally { Remove-Item $tmp -ErrorAction SilentlyContinue } }; & $exe join ` + psQuote(hubURL) + ` ` + psQuote(token) + ` }`
+	return map[string]string{"linux": posix, "macos": posix, "windows": windows}
+}
