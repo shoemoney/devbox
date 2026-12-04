@@ -1,0 +1,248 @@
+[
+  {
+    "width": 308,
+    "word": "DEVBOX",
+    "visible": true,
+    "overflow": false,
+    "oneRow": false,
+    "items": [
+      {
+        "x": 10,
+        "right": 121.9375,
+        "top": 8,
+        "bottom": 52,
+        "width": 111.9375,
+        "height": 44
+      },
+      {
+        "x": 154.4375,
+        "right": 298,
+        "top": 8,
+        "bottom": 52,
+        "width": 143.5625,
+        "height": 44
+      },
+      {
+        "x": 10,
+        "right": 54,
+        "top": 56,
+        "bottom": 100,
+        "width": 44,
+        "height": 44
+      },
+      {
+        "x": 58,
+        "right": 102,
+        "top": 56,
+        "bottom": 100,
+        "width": 44,
+        "height": 44
+      }
+    ]
+  },
+  {
+    "width": 320,
+    "word": "DEVBOX",
+    "visible": true,
+    "overflow": false,
+    "oneRow": false,
+    "items": [
+      {
+        "x": 10,
+        "right": 121.9375,
+        "top": 8,
+        "bottom": 52,
+        "width": 111.9375,
+        "height": 44
+      },
+      {
+        "x": 166.4375,
+        "right": 310,
+        "top": 8,
+        "bottom": 52,
+        "width": 143.5625,
+        "height": 44
+      },
+      {
+        "x": 10,
+        "right": 54,
+        "top": 56,
+        "bottom": 100,
+        "width": 44,
+        "height": 44
+      },
+      {
+        "x": 58,
+        "right": 102,
+        "top": 56,
+        "bottom": 100,
+        "width": 44,
+        "height": 44
+      }
+    ]
+  },
+  {
+    "width": 375,
+    "word": "DEVBOX",
+    "visible": true,
+    "overflow": false,
+    "oneRow": true,
+    "items": [
+      {
+        "x": 10,
+        "right": 121.9375,
+        "top": 8,
+        "bottom": 52,
+        "width": 111.9375,
+        "height": 44
+      },
+      {
+        "x": 198.4140625,
+        "right": 269,
+        "top": 8,
+        "bottom": 52,
+        "width": 70.5859375,
+        "height": 44
+      },
+      {
+        "x": 273,
+        "right": 317,
+        "top": 8,
+        "bottom": 52,
+        "width": 44,
+        "height": 44
+      },
+      {
+        "x": 321,
+        "right": 365,
+        "top": 8,
+        "bottom": 52,
+        "width": 44,
+        "height": 44
+      }
+    ]
+  },
+  {
+    "width": 390,
+    "word": "DEVBOX",
+    "visible": true,
+    "overflow": false,
+    "oneRow": true,
+    "items": [
+      {
+        "x": 14,
+        "right": 134.9375,
+        "top": 10,
+        "bottom": 54,
+        "width": 120.9375,
+        "height": 44
+      },
+      {
+        "x": 168.4140625,
+        "right": 260,
+        "top": 10,
+        "bottom": 54,
+        "width": 91.5859375,
+        "height": 44
+      },
+      {
+        "x": 270,
+        "right": 318,
+        "top": 8,
+        "bottom": 56,
+        "width": 48,
+        "height": 48
+      },
+      {
+        "x": 328,
+        "right": 376,
+        "top": 8,
+        "bottom": 56,
+        "width": 48,
+        "height": 48
+      }
+    ]
+  },
+  {
+    "width": 820,
+    "word": "DEVBOX",
+    "visible": true,
+    "overflow": false,
+    "oneRow": true,
+    "items": [
+      {
+        "x": 14,
+        "right": 134.9375,
+        "top": 10,
+        "bottom": 54,
+        "width": 120.9375,
+        "height": 44
+      },
+      {
+        "x": 451.53125,
+        "right": 543.1171875,
+        "top": 10,
+        "bottom": 54,
+        "width": 91.5859375,
+        "height": 44
+      },
+      {
+        "x": 553.1171875,
+        "right": 601.1171875,
+        "top": 8,
+        "bottom": 56,
+        "width": 48,
+        "height": 48
+      },
+      {
+        "x": 611.1171875,
+        "right": 806,
+        "top": 8,
+        "bottom": 56,
+        "width": 194.8828125,
+        "height": 48
+      }
+    ]
+  },
+  {
+    "width": 1280,
+    "word": "DEVBOX",
+    "visible": true,
+    "overflow": false,
+    "oneRow": true,
+    "items": [
+      {
+        "x": 22,
+        "right": 142.9375,
+        "top": 16,
+        "bottom": 60,
+        "width": 120.9375,
+        "height": 44
+      },
+      {
+        "x": 448.328125,
+        "right": 539.9140625,
+        "top": 16,
+        "bottom": 60,
+        "width": 91.5859375,
+        "height": 44
+      },
+      {
+        "x": 549.9140625,
+        "right": 597.9140625,
+        "top": 14,
+        "bottom": 62,
+        "width": 48,
+        "height": 48
+      },
+      {
+        "x": 607.9140625,
+        "right": 655.9140625,
+        "top": 14,
+        "bottom": 62,
+        "width": 48,
+        "height": 48
+      }
+    ]
+  }
+]
