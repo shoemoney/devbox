@@ -403,6 +403,8 @@ html.present .hbtn.pr span{display:inline}
 #v-shares{padding-bottom:24px}
 .shc .shi{width:36px;height:36px;border-radius:12px;display:grid;place-items:center;color:var(--share);background:rgba(169,139,255,.12);border:1px solid rgba(169,139,255,.4);flex:none}
 .shc .chead h3 a:hover{text-decoration:underline}
+.shc .chead h3{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;line-height:1.2}
+.shc .chead .pill{flex:none}
 .mini{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
 .mini div{padding:8px 10px;border-radius:12px;background:var(--void);border:1px solid var(--edge);min-width:0}
 .mini b{display:block;font:800 1.125rem/1.15 var(--mono);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -1895,14 +1897,14 @@ function setNow(a){
   const el=$("#nowLine"); if(!el) return; S.nowAt=Date.now(); clear(el); el.className="now"; el.style.animation="none"; void el.offsetWidth; el.style.animation="";
   if(a.type==="peer"){ el.append(h("span",{class:"route"},boxSpan(a.peer),h("span",{class:"arr","aria-hidden":"true",text:"⇄"}),boxSpan(a.device),h("span",{class:"hubw",text:"directly, not via the hub"})),h("span",{class:"nf"},h("span",{class:"fn",text:"same network"}),h("span",{class:"sz",text:"· "+fmtB(a.bytes)}))); return; }
   if(a.type==="transfer"){ el.append(routeEl(a),fileLine(a)); return; }
-  if(a.type==="assignment"){ el.append(h("span",{class:"route"},h("span",{class:"sh",text:a.share}),h("span",{class:"arr","aria-hidden":"true",text:"→"}),boxSpan(a.device)),h("span",{class:"nf"},h("span",{class:"fn",text:a.state==="error"?(a.error||"could not sync"):a.state==="syncing"?"now syncing":a.state==="pending"?"given, waiting for the box":"stopped syncing"}))); return; }
+  if(a.type==="assignment"){ el.append(h("span",{class:"route"},h("span",{class:"sh",text:a.share}),h("span",{class:"arr","aria-hidden":"true",text:"→"}),boxSpan(a.device)),h("span",{class:"nf"},h("span",{class:"fn",text:a.state==="error"?shortErr(a.error):a.state==="syncing"?"now syncing":a.state==="pending"?"given, waiting for the box":"stopped syncing"}))); return; }
   el.append(h("span",{class:"route"},boxSpan(a.device),h("span",{class:"hubw",text:a.type==="connect"?"connected":a.type==="disconnect"?"disconnected":str(a.type)})));
 }
 function setNowIdle(){ const el=$("#nowLine"); if(!el||el.classList.contains("idle")) return; clear(el); el.className="now idle"; el.append(h("span",{text:connectedClients().length?"Quiet. The next file appears here.":"Waiting for a box to connect."})); }
 
 function buildFrow(it){
   const el=h("button",{type:"button",class:"frow"}); el._r={};
-  el.addEventListener("click",()=>{ if(it.device&&S.clients.has(it.device)) openClient(it.device); else go("#/log"); });
+  el.addEventListener("click",()=>{ if(it.full){ const m=openModal({title:"Details"}); m.body.append(h("div",{class:"note bad"},h("b",{text:nameOf(it.device,it.name)+" could not sync "+(it.share||"a share")+"."}),h("br"),it.full),optionsList([it.device&&S.clients.has(it.device)?{label:"Open "+nameOf(it.device,it.name),icon:"live",rec:true,run:()=>{ m.close(); openClient(it.device); }}:null,{label:"Close",icon:"x",rec:!(it.device&&S.clients.has(it.device)),run:()=>m.close()}].filter(Boolean))); return; } if(it.device&&S.clients.has(it.device)) openClient(it.device); else go("#/log"); });
   return el;
 }
 function updateFrow(el,it){
@@ -1918,7 +1920,7 @@ function updateFrow(el,it){
     l1=h("span",{class:"l1"},h("span",{class:"route"},boxSpan(a.peer),h("span",{class:"arr","aria-hidden":"true",text:"→"}),boxSpan(a.device),h("span",{class:"hubw",text:"direct"})));
     l2.append(h("span",{text:"same network, not via the hub"})); rt.append(h("span",{class:"sz",text:fmtB(a.bytes)}));
   } else {
-    l1=h("span",{class:"l1"},boxSpan(it.device,it.name)); l2.append(h("span",{text:it.text||""}));
+    l1=h("span",{class:"l1"},boxSpan(it.device,it.name)); l2.append(h("span",{text:it.text||""}),it.full?h("span",{class:"more1",text:"Details",style:"color:var(--cy);flex:none;text-decoration:underline"}):null);
   }
   rt.append(h("span",{class:"ago","data-ago":it.ts,text:ago(it.ts)}));
   el.append(h("span",{class:"fic "+cls},icon(ic)),l1,l2,rt);
@@ -2413,6 +2415,8 @@ function openAddWizard(){
   wiz.w=m; wizardOpen=m; Object.assign(wiz,{step:0,info:null,res:null,state:"loading",err:"",joined:null,copied:false,candidate:null,os:detectOS(),cmdOpen:false,share:"",path:"",sentShare:"",_exp:false});
   loadEnroll(); return m;
 }
+function isLoop(u){ u=str(u).trim(); if(!u) return false; let host=""; try{ host=new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(u)?u:"http://"+u).hostname; }catch(_){ return false; } host=host.replace(/^\[|\]$/g,"").toLowerCase(); return host==="localhost"||host.endsWith(".localhost")||host==="::1"||/^127\./.test(host)||host==="0.0.0.0"; }
+const loopOnly=l=>l.length>0&&l.every(u=>isLoop(u.url));
 async function loadEnroll(){
   wiz.state="loading"; wizRender();
   try{
@@ -2424,7 +2428,7 @@ async function loadEnroll(){
       wiz.info={enabled:!!j.enabled,reason:str(j.reason),hub_urls:Array.isArray(j.hub_urls)?j.hub_urls.filter(u=>u&&u.url):[],pending:Array.isArray(j.pending)?j.pending:[],admin:j.admin!==false,
         shares:Array.isArray(j.shares)?j.shares.filter(x=>x&&x.name).map(x=>({name:str(x.name),recommended:!!x.recommended})):[]};
       S.admin=wiz.info.admin; S.enrollEnabled=wiz.info.enabled; wiz.state=!wiz.info.admin?"locked":!wiz.info.enabled?"disabled":"ready";
-      const rec=wiz.info.hub_urls.find(u=>u.recommended)||wiz.info.hub_urls[0]; wiz.hub=rec?rec.url:"";
+      const rec=wiz.info.hub_urls.find(u=>u.recommended)||wiz.info.hub_urls[0]; wiz.hub=rec&&!loopOnly(wiz.info.hub_urls)?rec.url:"";
       }
   }catch(e){ wiz.state="error"; wiz.err="Could not reach the hub. Check that it is running and try again."; }
   mark("setup"); wizRender();
@@ -2459,16 +2463,22 @@ function wizRender(){
 function wizFocus(){ const m=wiz.w; if(!m||m.closed) return; setTimeout(()=>{ const root=m.body; const ae=document.activeElement; if(ae&&ae.tagName==="INPUT"&&root.contains(ae)) return; const t=$('[role=radio][aria-checked=true]',root)||$('.btn.pri',root)||$('.opt.rec',root)||$('input',root); if(t) try{ t.focus({preventScroll:true}); }catch(_){} },40); }
 function wizStep1(b){
   const info=wiz.info;
-  b.append(h("p",{style:"color:var(--ink2)",text:"The new machine has to reach this hub at the address you pick. The recommended one is already selected. You choose its shares later, from the Shares page."}));
-  if(info.hub_urls.length) b.append(radioGroup({label:"Hub address",tour:"w-hub",get:()=>wiz.custom?"__custom":wiz.hub,set:v=>{ wiz.hub=v; wiz.custom=""; ci.value=""; },
-    items:info.hub_urls.map(u=>({value:u.url,title:u.label||"Address",sub:u.url,mono:true,tag:u.recommended?"Recommended":""}))}));
-  const ci=h("input",{type:"url",placeholder:"https://your-hub.example",value:wiz.custom,"aria-label":"Another address",autocapitalize:"off",spellcheck:"false"});
-  ci.addEventListener("input",()=>{ wiz.custom=ci.value.trim(); cont.disabled=!(wiz.custom||wiz.hub); });
-  b.append(h("div",{class:"fld",style:"margin-top:2px"},h("label",{text:info.hub_urls.length?"Or use another address":"Hub address"}),ci));
+  b.append(h("p",{style:"color:var(--ink2)",text:"The new machine has to reach this hub at the address you pick. "+(loopOnly(info.hub_urls)?"":"The recommended one is already selected. ")+"You choose its shares later, from the Shares page."}));
+  const lo=loopOnly(info.hub_urls);
+  let hint="https://your-hub.example";
+  if(lo){ const hn=location.hostname; let port=""; try{ port=new URL(info.hub_urls[0].url).port; }catch(_){} if(hn&&!isLoop(hn)) hint=(location.protocol==="https:"&&!port?"https://":"http://")+(hn.includes(":")?"["+hn+"]":hn)+(port?":"+port:""); }
+  if(lo) b.append(h("div",{class:"note warn",role:"status"},h("b",{text:"This hub only offered an address that works on this machine."}),h("br"),"127.0.0.1 and localhost point at whichever computer reads them, so a new machine could not use it. Type an address the new machine can reach"+(hint.startsWith("https://your")?" (a LAN IP or a Tailscale name).":", for example the one below.")));
+  if(info.hub_urls.length) b.append(radioGroup({label:lo?"Only for this same machine":"Hub address",tour:"w-hub",get:()=>wiz.custom?"__custom":wiz.hub,set:v=>{ wiz.hub=v; wiz.custom=""; ci.value=""; cont.disabled=!canGo(); },
+    items:info.hub_urls.map(u=>({value:u.url,title:lo?"This machine only":(u.label||"Address"),sub:u.url,mono:true,tag:!lo&&u.recommended?"Recommended":""}))}));
+  const ci=h("input",{type:"url",placeholder:hint,value:wiz.custom,"aria-label":"Another address",autocapitalize:"off",spellcheck:"false"});
+  const canGo=()=>wiz.custom?!isLoop(wiz.custom):!!wiz.hub;
+  ci.addEventListener("input",()=>{ wiz.custom=ci.value.trim(); if(wiz.custom) wiz.hub=""; cont.disabled=!canGo(); loopMsg.hidden=!(wiz.custom&&isLoop(wiz.custom)); });
+  const loopMsg=h("div",{class:"note warn",role:"alert",hidden:!(wiz.custom&&isLoop(wiz.custom))},"That address only works on this machine. Type one the new machine can reach.");
+  b.append(h("div",{class:"fld",style:"margin-top:2px"},h("label",{text:lo?"Address the new machine can reach":info.hub_urls.length?"Or use another address":"Hub address"}),ci),loopMsg);
   const offered=info.shares||[];
   if(offered.length) b.append(pickField({label:"Share this box gets when it joins (optional)",tour:"w-share",value:wiz.share,items:()=>[{value:"",label:"Decide later in the dashboard",sub:"Paste once, then manage shares here",rec:true},...offered.map(x=>({value:x.name,label:x.name,sub:"assigned when it joins"}))],onPick:v=>{ wiz.share=v; }}).el);
   const cont=h("button",{class:"btn pri big-copy",type:"button","data-tour":"w-continue",on:{click:()=>{ wiz.step=1; wizRender(); }}},"Continue",icon("chev"));
-  cont.disabled=!(wiz.custom||wiz.hub); b.append(cont);
+  cont.disabled=!canGo(); b.append(cont);
   if(info.pending.length){ const pl=h("div",{class:"note"},h("b",{text:"Tokens waiting to be used"}));
     for(const p of info.pending){ pl.append(h("div",{style:"display:flex;align-items:center;gap:10px;margin-top:8px"},h("span",{class:"mono",style:"flex:1",text:"…"+shortId(p.id).slice(-6)+" · expires in "+dur((p.expires_at-Date.now())/1000)}),h("button",{class:"btn sm",type:"button","aria-label":"Cancel waiting token "+shortId(p.id),on:{click:async()=>{ try{ const r=await apiFetch("/api/enroll/"+encodeURIComponent(p.id),{method:"DELETE"}); if(r.ok){ info.pending=info.pending.filter(x=>x.id!==p.id); wizRender(); toast("Token cancelled","ok"); } else toast("Could not cancel it. Reload and try again.","bad"); }catch(_){ toast("Could not reach the hub","bad"); } }}},"Cancel it"))); }
     b.append(pl); }
@@ -2661,6 +2671,8 @@ function onAssignment(ev){
   S.assignAt.set(dev+"|"+share,scene.time(performance.now()));
   hero.assign(dev,share,st); refreshSharesSoon(1500); mark("shares","shsheet","shbox","setup","drawer","nsview");
 }
+const MISSING_DIR=/existing directory|no such file|does not exist|not exist|not found/i;
+function shortErr(er){ er=str(er); if(!er) return "could not sync"; if(MISSING_DIR.test(er)) return "folder not found"; if(/permission|denied/i.test(er)) return "folder not allowed"; const t=er.split(/[:\n]/)[0].trim(); return t.length>44?t.slice(0,43)+"…":t||"could not sync"; }
 function assignSentence(share,st,er){
   return st==="pending"?"was given "+share:st==="syncing"?"is syncing "+share:st==="error"?"could not sync "+share+(er?": "+er:""):"stopped syncing "+share;
 }
@@ -2950,9 +2962,11 @@ function nsRender(){
     const row=bx?h("div",{class:"asgs",role:"list","data-tour":"assign-state"},asgRow({share:r.name,devId:bx.device_id,devName:bx.device_name,path:bx.path,mode:bx.mode,state:bx.state,error:bx.error,byShare:false})):null;
     const again={label:"Make another share",icon:"share",run:()=>{ Object.assign(ns,{step:0,kind:"",name:"",touched:false,path:"",res:null}); nsRender(); }};
     const done={label:"Done",hint:"Stay on the Shares page.",icon:"check",run:()=>m.close()};
+    const missing=st==="error"&&r.kind==="folder"&&MISSING_DIR.test(str(bx&&bx.error))&&(s.boxes||[]).length<=1;
     if(st==="error"){ m.setTitle("Could not start");
       b.append(h("div",{class:"note bad",role:"alert"},h("b",{text:r.name+" couldn't start on "+bn+"."}),h("br"),"Nothing was lost: the files on "+bn+" are untouched, and nothing was removed anywhere."),row,
-        optionsList([{label:"Try again with the same folder",hint:"Asks "+bn+" to start "+r.name+" once more.",icon:"live",rec:true,run:()=>retryAssign(r.name,r.device,bx.device_name)},
+        optionsList([...(missing?[{label:"Change folder",hint:"Pick the right folder on "+bn+". "+r.name+" is made again with it in one step.",icon:"folder",rec:true,run:()=>{ ns.fixPath=bx.path||r.path||""; ns.step=5; nsRender(); }}]:[]),
+          {label:"Try again with the same folder",hint:missing?"Helps if the drive was not mounted yet.":"Asks "+bn+" to start "+r.name+" once more.",icon:"live",rec:!missing,run:()=>retryAssign(r.name,r.device,bx.device_name)},
           {label:"Open the share to fix the folder",hint:"Switch the folder or remove it from "+bn+" there.",icon:"folder",run:()=>{ ns.m.close(true); nsOpen=null; ns.m=null; S.pushed=0; go("#/s/"+encodeURIComponent(r.name),true); }},
           again,done])); return; }
     if(st==="pending"||st==="manual"){ m.setTitle("Share created");
@@ -2962,6 +2976,17 @@ function nsRender(){
     b.append(h("div",{class:"celebrate"},h("div",{class:"big",role:"status",text:r.name+" is ready"}),
       h("p",{style:"color:var(--ink2)",text:r.kind==="folder"?bn+" is syncing "+r.path+". Nobody else has it yet.":"It is empty and on no box yet. Give it to a box to start syncing."})),row,
       optionsList([{label:"Give it to other boxes",hint:"Pick which boxes get "+r.name+".",icon:"plus",rec:true,tour:"ns-give",run:()=>{ ns.m.close(true); nsOpen=null; ns.m=null; S.shGive=true; S.pushed=0; go("#/s/"+encodeURIComponent(r.name),true); }},again,done])); return; }
+  if(ns.step===5){ const r=ns.res; const bn=nameOf(r.device); m.setTitle("Change folder");
+    b.append(h("div",{class:"eyebrow",role:"status",text:"Fix the folder on "+bn}),h("p",{style:"color:var(--ink2)",text:r.name+" is made again from the folder you pick. Nothing was uploaded yet, and no file on "+bn+" is touched."}));
+    const pk=pickField({label:"Folder on "+bn,free:true,value:ns.fixPath,placeholder:"~/projects/myapp",items:()=>pathSuggest(r.device),onPick:v=>{ ns.fixPath=v; }});
+    const go3=async()=>{ const np=(pk.input.value||ns.fixPath||"").trim(); if(!np){ toast("Type the folder first.","bad"); pk.input.focus(); return; }
+      ns.fixPath=np; clear(b); b.append(h("div",{class:"note",role:"status"},"Making "+r.name+" again from "+np+"…"));
+      const d=await mutate("DELETE","/api/shares/"+encodeURIComponent(r.name),{confirm:r.name});
+      if(!d.ok&&d.status!==404){ toast("Could not reset "+r.name+": "+d.err,"bad"); ns.step=3; nsRender(); return; }
+      S.sh.list=S.sh.list.filter(x=>x.name!==r.name);
+      Object.assign(ns,{kind:"folder",name:r.name,device:r.device,path:np,pathErr:""}); nsCreate(); };
+    b.append(pk.el,optionsList([{label:"Use this folder",hint:"Starts "+r.name+" again from it.",icon:"check",rec:true,run:go3},{label:"Back",icon:"back",run:()=>{ ns.step=3; nsRender(); }},{label:"Cancel",icon:"x",run:()=>m.close()}]));
+    setTimeout(()=>{ try{ pk.input.focus({preventScroll:true}); pk.input.select(); }catch(_){} },40); return; }
   if(ns.step===4){ const r=ns.err; m.setTitle("Not created");
     b.append(h("div",{class:"note bad"},h("b",{text:"No share was made."}),h("br"),r.err),
       optionsList([{label:"Try again",icon:"live",rec:true,run:()=>nsCreate()},{label:"Back to the form",icon:"back",run:()=>{ ns.step=1; nsRender(); }},{label:"Close",icon:"x",run:()=>m.close()}])); }
@@ -3341,8 +3366,8 @@ function handleEvent(ev){
   case "assignment":{
     const st=str(ev.state), shn=str(ev.share), er=str(ev.error); const nm=ev.device_name||nameOf(ev.device);
     onAssignment(ev); setNow({type:"assignment",device:ev.device,share:shn,state:st,error:er});
-    feedPush({kind:"evt",cls:st==="error"?"e":st==="syncing"?"c":"w",icon:"share",text:assignSentence(shn,st,er),device:ev.device,name:nm,share:shn,ts});
-    if(st==="error") toast(nameOf(ev.device,nm)+" could not sync "+shn+(er?": "+er:""),"bad",{ms:8000}); else if(st==="syncing"&&!shSheet&&!nsOpen&&!drawer) toast(shn+" is syncing to "+nameOf(ev.device,nm),"ok");
+    feedPush({kind:"evt",cls:st==="error"?"e":st==="syncing"?"c":"w",icon:"share",text:st==="error"?shortErr(er)+" · "+shn:assignSentence(shn,st,er),full:st==="error"&&er?er:"",device:ev.device,name:nm,share:shn,ts});
+    if(st==="error") toast(nameOf(ev.device,nm)+" could not sync "+shn+(er?": "+shortErr(er):""),"bad",{ms:8000}); else if(st==="syncing"&&!shSheet&&!nsOpen&&!drawer) toast(shn+" is syncing to "+nameOf(ev.device,nm),"ok");
     break; }
   case "peer":{
     const b=num(ev.bytes); const pa={type:"peer",device:ev.device,peer:ev.peer,share:ev.share,bytes:b,ts};
