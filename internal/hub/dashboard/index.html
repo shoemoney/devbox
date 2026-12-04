@@ -427,6 +427,11 @@ svg.i{width:1.25em;height:1.25em;flex:none;fill:none;stroke:currentColor;stroke-
 .chk .more{display:flex;flex-direction:column;gap:8px;padding:0 14px 14px}
 .chk .more input{min-height:48px;padding:0 12px;border-radius:12px;border:1px solid var(--edge2);background:var(--void)}
 .chk .more .seg{align-self:flex-start}
+.dz{margin-top:22px;padding:14px;border:1px dashed rgba(255,92,120,.5);border-radius:14px;display:flex;flex-direction:column;gap:8px}
+.dz p{color:var(--ink2);font-size:1rem}
+.dz .btn{align-self:flex-start;background:transparent}
+.confirm-in{min-height:52px;padding:0 14px;border-radius:12px;border:1px solid rgba(255,92,120,.55);background:var(--void);width:100%}
+.opt[aria-disabled=true]{opacity:.5;cursor:not-allowed}
 .sumline{padding:10px 12px;border-radius:12px;background:var(--void);border:1px dashed var(--edge2);color:var(--ink2);font-size:1rem}
 .sumline b{color:var(--ink)}
 
@@ -1705,6 +1710,7 @@ function fileCount(a){ return Math.max(num(a.file_count),actFiles(a).length); }
 function actKind(a){ // icon class + icon name
   if(a.type==="enroll") return ["c","plus"]; if(a.type==="enroll_cancel") return ["x","x"]; if(a.type==="revoke") return ["e","unlink"];
   if(a.type==="peer") return ["c","link"];
+  if(a.type==="share_delete") return ["e","trash"]; if(a.type&&a.type.indexOf("share_")===0) return ["c","share"];
   if(a.type==="connect") return ["c","bolt"];
   if(a.type==="disconnect") return ["x","unlink"];
   return a.direction==="down"?["d","down"]:["u","up"];
@@ -2072,6 +2078,7 @@ function logRow(a,opts){
   else if(a.type==="enroll"){ l2.append(h("span",{text:"a join token was created"+(a.actor?" by "+a.actor:"")})); }
   else if(a.type==="enroll_cancel"){ l2.append(h("span",{text:"a join token was cancelled"+(a.actor?" by "+a.actor:"")})); }
   else if(a.type==="revoke"){ l2.append(h("span",{text:"access revoked"+(a.actor?" by "+a.actor:"")})); }
+  else if(a.type&&a.type.indexOf("share_")===0){ const T={share_create:"created share",share_assign:"gave a share to a box",share_unassign:"took a share off a box",share_delete:"deleted the share"}; l2.append(h("span",{text:(T[a.type]||str(a.type))+(a.share?" "+a.share:"")+(a.actor?" · by "+a.actor:"")})); }
   else l2.append(h("span",{text:str(a.type)}));
   rt.append(h("span",{class:"ago",title:new Date(a.ts).toLocaleString(),text:dayTime(a.ts)}));
   head.append(h("span",{class:"fic "+cls},icon(ic)),l1,l2,rt);
@@ -2613,6 +2620,7 @@ function assignmentsOn(id){
 }
 function onAssignment(ev){
   const dev=str(ev.device), share=str(ev.share), st=str(ev.state), er=str(ev.error); if(!dev||!share) return;
+  if(st==="removed"&&(!findShare(share)||(S.deleted&&S.deleted.has(share)))){ hero.assign(dev,share,st); mark("shares","shbox","setup","drawer"); return; }
   if(st==="removed"){ setAssign(share,dev,ev.device_name,{state:"removed",error:""}); setTimeout(()=>{ dropAssign(share,dev); hero.sync(); mark("shares","shsheet","shbox","setup"); },3500); }
   else if(SH_STATES.includes(st)) setAssign(share,dev,ev.device_name,{state:st,error:st==="error"?er:""});
   S.assignAt.set(dev+"|"+share,scene.time(performance.now()));
@@ -2692,6 +2700,41 @@ function removeAssign(share,dev){
     mark("shares","shsheet","shbox","setup"); refreshSharesSoon(1500); m.close(); toast(cn+" stopped syncing "+share+". Its files stay.","ok");
   }
   step1();
+}
+
+function deleteShare(name){
+  if(lockedState()) return lockedModal("Deleting "+name);
+  const s=findShare(name); const bx=s?liveBoxes(s):[];
+  const m=openModal({title:"Delete share "+name+"?"}); const body=m.body;
+  const inp=h("input",{type:"text",class:"confirm-in",id:"delConfirm",autocomplete:"off",autocapitalize:"off",spellcheck:"false","aria-label":"Type "+name+" to confirm",placeholder:name});
+  const list=bx.length?h("ul",{style:"margin:6px 0 0 18px"},...bx.map(b=>h("li",null,...nameNodes(b.device_id,b.device_name),h("span",{style:"color:var(--ink3)",text:"  "+(b.path||"default folder")})))):null;
+  const optsHost=h("div"); const msg=h("div",{role:"status"});
+  function drawOpts(){
+    clear(optsHost); const ok=inp.value===name;
+    const ul=optionsList([{label:"Keep the share",hint:"Nothing changes.",icon:"check",rec:true,run:()=>m.close()},{label:"Delete "+name,hint:ok?"Removes it from the hub now.":"Type the name above to enable this.",icon:"trash",danger:true,run:()=>{ if(inp.value===name) go2(); else { toast("Type "+name+" exactly to enable Delete.","bad"); inp.focus(); } }}]);
+    const danger=ul._btns[1]; if(!ok){ danger.setAttribute("aria-disabled","true"); danger.classList.add("dis"); } optsHost.append(ul);
+  }
+  inp.addEventListener("input",drawOpts);
+  inp.addEventListener("keydown",e=>{ if(e.key==="Enter"){ e.preventDefault(); if(inp.value===name) go2(); } });
+  function step1(){ clear(body); m.setTitle("Delete share "+name+"?"); clear(msg);
+    body.append(h("div",{class:"note bad"},h("b",{text:"What happens"}),h("br"),bx.length?plural(bx.length,"box")+" will stop syncing "+name+":":"No box has "+name+" right now.",list,h("br"),"Every file stays on every box. The hub's copy of "+name+" and its history are removed. This cannot be undone."),
+      h("div",{class:"fld"},h("label",{for:"delConfirm",text:"Type "+name+" to confirm"}),inp),msg,optsHost); drawOpts(); setTimeout(()=>inp.focus(),40); }
+  async function go2(){
+    clear(body); body.append(h("div",{class:"note",role:"status"},"Deleting "+name+"…"));
+    const r=await mutate("DELETE","/api/shares/"+encodeURIComponent(name),{confirm:name});
+    if(r.locked){ m.close(true); return lockedModal("Deleting "+name); }
+    if(r.status===404){ m.close(); loadShares(true); toast(name+" is already gone. The list is refreshing.","ok"); return; }
+    if(!r.ok){ clear(body); m.setTitle("Not deleted"); body.append(h("div",{class:"note bad"},h("b",{text:"Not deleted. "+name+" is still on the hub."}),h("br"),r.err),optionsList([{label:"Try again",icon:"live",rec:true,run:step1},{label:"Keep the share",icon:"check",run:()=>m.close()}])); return; }
+    shareGone(name); m.close(true); if(shSheet&&shSheet.name===name){ shSheet.api.close(); }
+    toast(str(r.j&&r.j.message)||"Deleted "+name+". Every file stays on every box.","ok",{ms:8000});
+  }
+  step1();
+}
+function shareGone(name){
+  S.sh.list=S.sh.list.filter(x=>x.name!==name); S.shares=S.shares.filter(x=>x.name!==name);
+  for(const c of S.clients.values()) if(c.shares) c.shares=c.shares.filter(x=>x.name!==name);
+  (S.deleted=S.deleted||new Set()).add(name); setTimeout(()=>S.deleted.delete(name),30000);
+  hero.sync(); mark("shares","shsheet","shbox","setup","stats","nsview"); refreshSharesSoon(1200);
 }
 
 /* ---- type-ahead picker: pick from known values, or type your own when free ---- */
@@ -2917,7 +2960,9 @@ function renderShSheet(force){
   if(!bx.length) rows.append(h("div",{class:"note"},"No box has this share yet. Give it to one to start syncing."));
   bx.forEach(x=>rows.append(asgRow(Object.assign(rowOpts(D.name,x.device_id,x.device_name),{path:x.path,mode:x.mode,state:x.state,error:x.error,managed:true}))));
   b.append(rows,h("div",{class:"cact"},h("button",{class:"btn pri",type:"button","data-tour":"give-btn",on:{click:()=>{ if(lockedState()) return lockedModal("Giving "+D.name+" to boxes"); D.mode="give"; D.sel=new Map(); D._pre=false; renderShSheet(true); }}},icon(lockedState()?"lock":"plus"),"Give to boxes"),
-    h("button",{class:"btn",type:"button",on:{click:()=>{ D.api.close(true); shSheet=null; $("#shareHost").replaceChildren(); logFor({share:D.name}); }}},icon("log"),"This share's log")));
+    h("button",{class:"btn",type:"button",on:{click:()=>{ D.api.close(true); shSheet=null; $("#shareHost").replaceChildren(); logFor({share:D.name}); }}},icon("log"),"This share's log")),
+    h("section",{class:"dz","data-tour":"share-danger","aria-label":"Danger zone"},h("div",{class:"eyebrow",text:"Danger zone"}),h("p",{text:"Deleting removes the share from the hub. Every box keeps all its files."}),
+      h("button",{class:"btn dng sm",type:"button","aria-label":"Delete share "+D.name,on:{click:()=>deleteShare(D.name)}},icon(lockedState()?"lock":"trash"),"Delete share…")));
 }
 function giveView(D,s){
   const b=D.api.body; clear(b);
@@ -3042,7 +3087,8 @@ const tour=(function(){
       {sel:"[data-tour=ns-give]",title:"Give it to other boxes",text:"Tap this to choose which boxes get the new share.",advance:{click:"[data-tour=ns-give]"},fb:"Create the share first. This button appears when it is ready."},
       {sel:"[data-tour=give-list]",title:"Tick the boxes",text:"One is ticked for you. Tick more, then choose Read & write or Read only for each, and a folder if you want one. Tap Next when ready."},
       {sel:"[data-tour=give-go]",title:"Send it",text:"The first choice, already highlighted, gives the share to every ticked box.",advance:{click:"[data-tour=give-go] .opt.rec"}},
-      {sel:"[data-tour=assign-state]",title:"Watch it change",text:"Each box shows Pending, then Syncing as it answers. A problem shows here with the message and what to do next."}]},
+      {sel:"[data-tour=assign-state]",title:"Watch it change",text:"Each box shows Pending, then Syncing as it answers. A problem shows here with the message and what to do next."},
+      {sel:"#shareHost .opt.rec",title:"Done. Deleting comes later",text:"Tap Done. To remove a share from the hub later, open its Details and use Delete share… in the danger zone: it asks you to type the name, and every box keeps its files."}]},
     see:{title:"See what a box transferred",hint:"Open a box and read its files",steps:[
       {route:"#/",sel:["[data-tour=client]","#strip .chipb"],title:"Tap a box",text:"Each row is a connected box with its live speed and the last file it moved. Tap one.",advance:{click:"[data-tour=client]"},fb:"No box is connected yet, so there is nothing to tap. Pick what to do:",fbOpts:true},
       {sel:"[data-tour=d-rates]",title:"Live speed and totals",text:"Cyan is upload to the hub, magenta is download from it."},
@@ -3242,6 +3288,10 @@ function handleEvent(ev){
     hero.connected(ev.device,false); hero.rates(); setNow({type:"disconnect",device:ev.device});
     feedPush({kind:"evt",cls:"x",icon:"unlink",text:"disconnected",device:ev.device,name:ev.device_name,ts});
     mark("clients","setup","stats","drawer"); if(S.base==="log"){ L.newCount++; mark("log"); } break; }
+  case "share_delete":{
+    const nm=str(ev.share); if(nm){ shareGone(nm); if(shSheet&&shSheet.name===nm){ shSheet.api.close(); toast(nm+" was deleted. Every file stays on every box.","ok"); }
+      feedPush({kind:"evt",cls:"e",icon:"trash",text:"share "+nm+" was deleted",device:"",name:"Hub",ts}); }
+    if(S.base==="log"){ L.newCount++; mark("log"); } break; }
   case "assignment":{
     const st=str(ev.state), shn=str(ev.share), er=str(ev.error); const nm=ev.device_name||nameOf(ev.device);
     onAssignment(ev); setNow({type:"assignment",device:ev.device,share:shn,state:st,error:er});
@@ -3395,6 +3445,13 @@ const fake=(function(){
       if(M.shares.has(name)) return J({error:"a share named "+name+" already exists"},409);
       let boxes=[]; if(body.from_device){ const d=devList().find(y=>y.id===body.from_device); if(!d) return J({error:"no such box"},404); if(!str(body.from_path).trim()) return J({error:"from_path is required with from_device"},400); boxes=[{device_id:d.id,device_name:d.name,path:str(body.from_path).trim(),mode:"rw",state:"pending",error:""}]; }
       const x={name,head:"",updated_at:Math.floor(Date.now()/1000),files:0,bytes:0,boxes}; M.shares.set(name,x); boxes.forEach(b=>settle(x,b,true)); return J({name},201); }
+    const dm=p.match(/^\/api\/shares\/([^/]+)$/);
+    if(dm&&m==="DELETE"){ const sn=decodeURIComponent(dm[1]); const x=M.shares.get(sn); if(!x) return J({error:"Share not found; refresh shares."},404);
+      if(body.confirm!==sn) return J({error:"Type the share name exactly to confirm deleting it."},400);
+      const gone=x.boxes.filter(b=>b.state!=="removed"); M.shares.delete(sn);
+      enqueue({ts:Date.now(),type:"share_delete",device:"",share:sn,activity:{id:++R.seq,ts:Date.now(),type:"share_delete",share:sn,device:"",files:[],bytes:0,file_count:0}});
+      gone.forEach(b=>enqueue({ts:Date.now(),type:"assignment",device:b.device_id,device_name:b.device_name,share:sn,state:"removed",error:""}));
+      return J({ok:true,removed_from:gone.length,message:"Deleted "+sn+". "+gone.length+" box(es) stopped syncing it and kept every file."}); }
     const mm=p.match(/^\/api\/clients\/([^/]+)\/shares\/([^/]+)$/);
     if(mm){ const id=decodeURIComponent(mm[1]), sn=decodeURIComponent(mm[2]); const d=devList().find(y=>y.id===id), x=M.shares.get(sn);
       if(!d) return J({error:"no such box"},404); if(!x) return J({error:"no such share"},404);
