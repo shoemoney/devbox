@@ -475,6 +475,7 @@ html.present .hbtn.pr span{display:inline}
 .addhero.shr.locked .plus{background:#c9d4ea;color:var(--ink2);animation:none;box-shadow:none}
 #v-shares{padding-bottom:24px}
 .shc .shi{width:40px;height:40px;border-radius:13px;display:grid;place-items:center;color:var(--share);background:var(--tint-share);border:1.5px solid rgba(104,65,214,.45);flex:none}
+.shc .chead h3 a{display:inline-flex;align-items:center;min-height:44px}
 .shc .chead h3 a:hover{text-decoration:underline}
 .shc .chead h3{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;line-height:1.2}
 .shc .chead .pill{flex:none}
@@ -3547,8 +3548,8 @@ function nsRender(){
       const p=nsProblem(); prob.hidden=!p; clear(prob);
       if(p){ prob.append(p); if(shareExists(ns.name)){ let n=2; while(shareExists(ns.name+"-"+n)) n++; const alt=ns.name+"-"+n; prob.append(h("div",{style:"margin-top:8px"},h("button",{class:"btn sm",type:"button",on:{click:()=>{ ns.name=alt; nameIn.value=alt; ns.touched=true; refresh(); }}},"Use "+alt+" (recommended)"))); } }
       clear(sumL); const bn=ns.device?nameOf(ns.device):"the box";
-      sumL.append(...(ns.kind==="folder"?["Creates ",h("b",{text:ns.name||"…"})," from ",h("b",{class:"mono",text:ns.path.trim()||"a folder"})," on ",h("b",{text:bn}),". ",bn," uploads it first; the row says Pending until it does."]:["Creates an empty share named ",h("b",{text:ns.name||"…"}),". You choose the boxes next."]));
-      clear(foot); foot.append(optionsList([{label:"Create "+(ns.name||"the share"),hint:p?"Fix the note above first.":"Sends it to the hub now.",icon:"plus",rec:true,tour:"ns-create",run:()=>{ const q=nsProblem(); if(q){ toast(q,"bad"); (q.startsWith("Pick")||q.startsWith("Type")?(pathPick&&pathPick.input):nameIn).focus(); } else nsCreate(); }},
+      sumL.append(...(ns.kind==="folder"?["Creates ",h("b",{text:ns.name||"…"})," from ",h("b",{class:"mono",text:ns.path.trim()||"a folder"})," on ",h("b",{text:bn}),". That box uploads it first; the row says Pending until it does."]:["Creates an empty share named ",h("b",{text:ns.name||"…"}),". You choose the boxes next."]));
+      clear(foot); foot.append(optionsList([{label:"Create "+(ns.name||"the share"),hint:p?"Fix the note above first.":"Sends it to the hub now.",icon:"plus",rec:!p,tour:"ns-create",run:()=>{ const q=nsProblem(); if(q){ toast(q,"bad"); (q.startsWith("Pick")||q.startsWith("Type")?(pathPick&&pathPick.input):nameIn).focus(); } else nsCreate(); }},
         {label:"Back",icon:"back",run:()=>{ ns.step=0; nsRender(); }},{label:"Cancel",icon:"x",run:()=>m.close()}]));
     }
     b.append(form,prob,sumL,foot); refresh();
@@ -3674,16 +3675,16 @@ function resultView(D,s){
   const errNames=Array.from(errIds).map(id=>nameOf(id));
   D.api.setTitle(errIds.size?D.name+" couldn't start on "+(errIds.size===1?errNames[0]:plural(errIds.size,"box","boxes")):D.name+" is on its way");
   const adopted=D.res.reduce((n,r)=>n+(r.ok&&r.r&&r.r.j?num(r.r.j.adopted):0),0);
-  b.append(h("div",{class:"note "+(errIds.size?"bad":"ok"),role:"status"},h("b",{text:errIds.size?"Not every box could start "+D.name+".":ok.length?plural(ok.length,"box")+" asked to sync "+D.name+".":"Nothing was sent."}),h("br"),ok.length?"Each box shows Pending, then Syncing when it answers. A problem shows here with what to do next."+(adopted>0?" "+plural(adopted,"box","boxes")+" that could already read this share kept "+(adopted===1?"its":"their")+" access.":""):bad[0]&&bad[0].err));
+  b.append(h("div",{class:"note "+(errIds.size?"bad":"ok"),role:"status"},h("b",{text:errIds.size?"Not every box could start "+D.name+".":ok.length?plural(ok.length,"box")+" asked to sync "+D.name+".":"Nothing was sent."}),h("br"),ok.length?"Each box shows Pending, then Syncing when it answers. A problem shows here with what to do next."+(adopted>0?" "+plural(adopted,"box","boxes")+" that could already read this share kept "+(adopted===1?"its":"their")+" access.":""):"Review the box below and choose a recovery option."));
   const rows=h("div",{class:"asgs",role:"list","data-tour":"assign-state"});
   for(const r of D.res){ if(r.ok){ const x=s.boxes.find(y=>y.device_id===r.id); if(x) rows.append(asgRow(Object.assign(rowOpts(D.name,x.device_id,x.device_name),{path:x.path,mode:x.mode,state:x.state,error:x.error,managed:true,full:x.state==="error"}))); }
-    else rows.append(h("div",{class:"asg"},h("span",{class:"st","aria-hidden":"true",style:"--bx:"+boxCSS(r.id)}),h("span",{class:"an"},...nameNodes(r.id)),h("span",{class:"ar"},h("span",{class:"pill bad",text:"Not sent"})),h("div",{class:"aerr"},r.err))); }
+    else rows.append(h("div",{class:"asg"},h("span",{class:"st","aria-hidden":"true",style:"--bx:"+boxCSS(r.id)}),h("span",{class:"an"},...nameNodes(r.id)),h("span",{class:"ar"},h("span",{class:"pill bad",text:"Not sent"})),h("div",{class:"aerr"},OUTSIDE.test(r.err)?"This folder is outside the box’s allowed sync location. Choose the default folder below or use a permitted location.":r.err))); }
   b.append(rows);
   const opts=[];
   const pathBad=bad.filter(r=>r.path);
   if(pathBad.length) opts.push({label:"Use ~/devbox/"+D.name+" instead",hint:"Drops the folder that was refused and uses the default every box accepts.",icon:"folder",rec:true,run:()=>{ D.sel=new Map(bad.map(r=>[r.id,{mode:r.mode,path:""}])); doGive(D); }});
   const outBad=bad.filter(r=>r.path&&OUTSIDE.test(r.err));
-  if(outBad.length) opts.push({label:"This box allows any folder (allow_any_path is on)",hint:"Sends the same folder again, marked as allowed outside ~/devbox.",icon:"unlink",run:()=>doGive(D,new Set(outBad.map(r=>r.id)),outBad.map(r=>[r.id,{mode:r.mode,path:r.path}]))});
+  if(outBad.length) opts.push({label:"Use this folder anyway",hint:"Only works if this box permits folders outside ~/devbox.",icon:"unlink",run:()=>doGive(D,new Set(outBad.map(r=>r.id)),outBad.map(r=>[r.id,{mode:r.mode,path:r.path}]))});
   if(bad.length) opts.push({label:"Try again with the same folder for the "+bad.length+" that failed",icon:"live",rec:!pathBad.length&&!liveErr.length,run:()=>{ D.sel=new Map(bad.map(r=>[r.id,{mode:r.mode,path:r.path||""}])); doGive(D); }});
   opts.push({label:"Done",hint:"Back to the share.",icon:"check",rec:!errIds.size,run:()=>{ D.mode="list"; renderShSheet(true); }},{label:"Watch it on the live map",hint:"The box and the share light up when they link.",icon:"live",run:()=>{ D.api.close(true); shSheet=null; $("#shareHost").replaceChildren(); S.pushed=0; go("#/",true); }});
   b.append(optionsList(opts));
