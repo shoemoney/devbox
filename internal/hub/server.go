@@ -46,12 +46,13 @@ const deviceKey ctxKey = iota // *string holder; auth writes deviceID; AccessLog
 // Server is the devbox hub: metadata in db, blob bytes in store, change events
 // fanned out via broker.
 type Server struct {
-	db        *meta.DB
-	store     blobstore.Store
-	broker    *broker
-	dash      *dashboard.Dashboard // optional live dashboard; nil = disabled (Emit is nil-safe)
-	publishMu sync.Mutex           // serializes publish so the case-clash check + create is atomic
-	version   string               // build version, surfaced at /healthz (set via SetVersion)
+	peerDiscoveryKey [32]byte
+	db               *meta.DB
+	store            blobstore.Store
+	broker           *broker
+	dash             *dashboard.Dashboard // optional live dashboard; nil = disabled (Emit is nil-safe)
+	publishMu        sync.Mutex           // serializes publish so the case-clash check + create is atomic
+	version          string               // build version, surfaced at /healthz (set via SetVersion)
 
 	streamMu     sync.Mutex
 	streams      map[string]map[chan struct{}]struct{}
@@ -67,7 +68,11 @@ type Server struct {
 
 // NewServer builds a hub server over the given metadata store and blob store.
 func NewServer(db *meta.DB, store blobstore.Store) *Server {
-	return &Server{db: db, store: store, broker: newBroker(), streams: make(map[string]map[chan struct{}]struct{})}
+	s := &Server{db: db, store: store, broker: newBroker(), streams: make(map[string]map[chan struct{}]struct{})}
+	if _, err := rand.Read(s.peerDiscoveryKey[:]); err != nil {
+		panic(err)
+	}
+	return s
 }
 
 // SetVersion records the build version for the /healthz response.

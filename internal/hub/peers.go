@@ -1,7 +1,9 @@
 package hub
 
 import (
-	"encoding/json"
+	"crypto/hmac"
+	"crypto/sha256"
+	"errors"
 	"net/http"
 	"time"
 
@@ -40,7 +42,9 @@ func (s *Server) handlePeers(w http.ResponseWriter, r *http.Request, device stri
 		writeErr(w, 500, "head unavailable")
 		return
 	}
-	writeJSON(w, 200, proto.PeerRoster{Snapshot: head, Expires: expires, Devices: peers})
+	mac := hmac.New(sha256.New, s.peerDiscoveryKey[:])
+	mac.Write([]byte(share))
+	writeJSON(w, 200, proto.PeerRoster{Snapshot: head, TTL: proto.PeerRosterSeconds, DiscoveryKey: mac.Sum(nil), Expires: expires, Devices: peers})
 }
 
 func (s *Server) handlePeerReport(w http.ResponseWriter, r *http.Request, device string) {
@@ -66,18 +70,29 @@ func (s *Server) handlePeerReport(w http.ResponseWriter, r *http.Request, device
 	for _, p := range allowed {
 		known[p.ID] = true
 	}
+	if !known[device] {
+		writeErr(w, 403, "share read access required")
+		return
+	}
+	var total int64
+	seen := map[string]bool{}
 	for _, p := range report.Peers {
-		if !known[p.Peer] || p.Peer == device || p.Bytes <= 0 || p.Bytes > 1<<40 {
+		total += p.Bytes
+		if seen[p.Peer] || !known[p.Peer] || p.Peer == device || p.Bytes <= 0 || p.Bytes > meta.MaxPeerMinuteBytes || total > meta.MaxPeerMinuteBytes {
 			writeErr(w, 400, "invalid peer byte report")
 			return
 		}
+		seen[p.Peer] = true
 	}
-	for _, p := range report.Peers {
-		payload, _ := json.Marshal(p)
-		if _, err := s.db.AddActivity(meta.Activity{TS: time.Now().UnixMilli(), Device: device, Share: report.Share, Type: "peer", Payload: payload}); err != nil {
-			writeErr(w, 500, "report unavailable")
+	if err := s.db.RecordPeerReport(device, report, time.Now()); err != nil {
+		if errors.Is(err, meta.ErrPeerReportRate) {
+			writeErr(w, 429, "peer report rate exceeded")
 			return
 		}
+		writeErr(w, 500, "report unavailable")
+		return
+	}
+	for _, p := range report.Peers {
 		s.dash.Emit(dashboard.Event{Type: "peer", Device: device, Peer: p.Peer, Share: report.Share, Bytes: p.Bytes})
 	}
 	w.WriteHeader(http.StatusNoContent)

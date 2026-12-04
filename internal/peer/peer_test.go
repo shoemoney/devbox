@@ -40,7 +40,7 @@ func makeIdentity(t *testing.T) identity.Identity {
 func setup(t *testing.T) (*Manager, *Manager, *testHub) {
 	t.Helper()
 	a, b := makeIdentity(t), makeIdentity(t)
-	h := &testHub{r: proto.PeerRoster{Snapshot: chunk.Hash([]byte("accepted manifest")), Expires: time.Now().Unix() + 30, Devices: []proto.PeerDevice{{ID: a.Fingerprint(), Pubkey: a.Pub}, {ID: b.Fingerprint(), Pubkey: b.Pub}}}}
+	h := &testHub{r: proto.PeerRoster{DiscoveryKey: bytes.Repeat([]byte{42}, 32), Snapshot: chunk.Hash([]byte("accepted manifest")), Expires: time.Now().Unix() + 30, Devices: []proto.PeerDevice{{ID: a.Fingerprint(), Pubkey: a.Pub}, {ID: b.Fingerprint(), Pubkey: b.Pub}}}}
 	start := func(id identity.Identity) *Manager {
 		m, err := New(h, "test-hub", id, []string{"share"}, t.TempDir())
 		if err != nil {
@@ -206,7 +206,7 @@ func TestHashMismatchAndDeadPeerFallback(t *testing.T) {
 			b.mu.Lock()
 			e := b.endpoints[a.id.Fingerprint()]
 			b.mu.Unlock()
-			if !time.Now().Before(e.banned) {
+			if bad != "dead" && !time.Now().Before(e.banned) {
 				t.Fatal("bad peer not quarantined")
 			}
 		})

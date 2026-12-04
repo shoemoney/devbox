@@ -2,6 +2,8 @@ package peer
 
 import (
 	"bytes"
+	"crypto/hmac"
+	"crypto/sha256"
 	"encoding/binary"
 	"net"
 	"strconv"
@@ -9,42 +11,72 @@ import (
 )
 
 const discoveryAddress = "239.255.42.99:21037"
-const announceBytes = 38 // magic(4), opaque hub scope(16), device ID(16), TLS port(2)
+const announceBytes = 38 // magic(4), rotating share token(16), rotating device token(16), TLS port(2)
 
+// Tokens rotate each minute and cannot be linked across rosters without the
+// hub-issued share key. Adjacent epochs tolerate discovery clock skew.
+func discoveryToken(key []byte, epoch int64, id string) []byte {
+	mac := hmac.New(sha256.New, key)
+	var b [8]byte
+	binary.BigEndian.PutUint64(b[:], uint64(epoch))
+	mac.Write(b[:])
+	mac.Write([]byte(id))
+	return mac.Sum(nil)[:16]
+}
+func (m *Manager) announcements() [][]byte {
+	var packets [][]byte
+	for share := range m.shares {
+		r, err := m.roster(share)
+		if err != nil || len(r.DiscoveryKey) != 32 {
+			continue
+		}
+		epoch := time.Now().Unix() / 60
+		b := make([]byte, announceBytes)
+		copy(b, "DBL2")
+		copy(b[4:20], discoveryToken(r.DiscoveryKey, epoch, "scope"))
+		copy(b[20:36], discoveryToken(r.DiscoveryKey, epoch, m.id.Fingerprint()))
+		binary.BigEndian.PutUint16(b[36:], uint16(m.listener.Addr().(*net.TCPAddr).Port))
+		packets = append(packets, b)
+	}
+	return packets
+}
 func (m *Manager) announcement() []byte {
-	b := make([]byte, announceBytes)
-	copy(b, "DBL1")
-	copy(b[4:20], m.scope[:])
-	copy(b[20:36], m.id.Fingerprint())
-	binary.BigEndian.PutUint16(b[36:], uint16(m.listener.Addr().(*net.TCPAddr).Port))
-	return b
+	packets := m.announcements()
+	if len(packets) == 0 {
+		return nil
+	}
+	return packets[0]
 }
 func (m *Manager) discover(b []byte, from *net.UDPAddr) bool {
-	if len(b) != announceBytes || !bytes.Equal(b[:4], []byte("DBL1")) || !bytes.Equal(b[4:20], m.scope[:]) || from.IP.To4() == nil || from.IP.IsMulticast() || from.IP.IsUnspecified() {
+	if len(b) != announceBytes || !bytes.Equal(b[:4], []byte("DBL2")) || from.IP.To4() == nil || from.IP.IsMulticast() || from.IP.IsUnspecified() {
 		return false
 	}
-	id := string(b[20:36])
 	port := binary.BigEndian.Uint16(b[36:])
-	if id == m.id.Fingerprint() || port == 0 {
+	if port == 0 {
 		return false
 	}
-	// Ignore unknown identities before allocating a peer slot. Membership and
-	// certificate pins, rather than these spoofable announcements, establish trust.
-	known := false
+	id := ""
 	for _, s := range m.shares {
 		s.mu.Lock()
-		for _, p := range s.value.Devices {
-			if p.ID == id {
-				known = true
-				break
+		if s.value.Expires > time.Now().Unix() && len(s.value.DiscoveryKey) == 32 {
+			for epoch := time.Now().Unix()/60 - 1; epoch <= time.Now().Unix()/60+1; epoch++ {
+				if !hmac.Equal(b[4:20], discoveryToken(s.value.DiscoveryKey, epoch, "scope")) {
+					continue
+				}
+				for _, p := range s.value.Devices {
+					if hmac.Equal(b[20:36], discoveryToken(s.value.DiscoveryKey, epoch, p.ID)) {
+						id = p.ID
+						break
+					}
+				}
 			}
 		}
 		s.mu.Unlock()
-		if known {
+		if id != "" {
 			break
 		}
 	}
-	if !known {
+	if id == "" || id == m.id.Fingerprint() {
 		return false
 	}
 	m.mu.Lock()
@@ -80,19 +112,23 @@ func (m *Manager) startDiscovery() error {
 	if err != nil {
 		return err
 	}
-	announce := m.announcement()
+	announce := func() {
+		for _, packet := range m.announcements() {
+			_, _ = m.sender.Write(packet)
+		}
+	}
 	m.wg.Add(2)
 	go func() {
 		defer m.wg.Done()
 		ticker := time.NewTicker(20 * time.Second)
 		defer ticker.Stop()
-		_, _ = m.sender.Write(announce)
+		announce()
 		for {
 			select {
 			case <-m.done:
 				return
 			case <-ticker.C:
-				_, _ = m.sender.Write(announce)
+				announce()
 			}
 		}
 	}()
@@ -106,7 +142,7 @@ func (m *Manager) startDiscovery() error {
 				return
 			}
 			if m.discover(b[:n], from) && time.Since(lastReply) > time.Second {
-				_, _ = m.sender.Write(announce)
+				announce()
 				lastReply = time.Now()
 			}
 		}

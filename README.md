@@ -441,8 +441,9 @@ enabled = true
 LAN sync is off by default. Enabled clients discover one another with a 38-byte
 IPv4 multicast announcement every 20 seconds (UDP `239.255.42.99:21037`) and serve
 chunks on an ephemeral TCP port. Allow those through your LAN firewall. Use the
-same hub URL on both clients. Initial `devbox mount` downloads also use peers;
-keep `devbox start` running on the source machine to serve its chunks.
+same hub on both clients. Only `devbox start` opens LAN sockets; one-shot
+`mount`, `restore` and `deploy` commands download through the hub. Keep the
+source daemon running to serve chunks to other daemons.
 
 The hub still controls snapshots and access. Peers fetch a membership roster
 through your configured hub connection and pin HTTPS device keys against it;
@@ -450,17 +451,25 @@ keep that hub connection trusted (TLS or Tailscale). Each chunk request checks
 read access to its share, including on reused TLS connections. Rosters expire
 within 30 seconds; expired authorization fails closed if the hub cannot refresh
 it. An already-started transfer has a two-second write deadline. Discovery
-exposes opaque device/hub identifiers and a port, never share or file names.
+uses minute-rotating keyed tokens from hub-issued share keys and a port, never
+stable device identifiers, hub URLs, share names or file names. Relative roster
+lifetimes tolerate hub clock skew; failed shares are retried while running.
 
 Only chunks from successful, secret-filtered pushes enter a private, temporary
 256 MiB / 32,768-chunk cache. Peers serve only chunks indexed by the snapshot
 confirmed in their current hub roster; manifests always come from the hub. Downloads verify BLAKE3 and
 fall back to the hub after corruption, refusal, or a 400 ms peer deadline.
-Parallel transfers and connections are bounded. A failed peer is skipped for
-one minute. Read-only sources do not seed the cache, and caches refill after a
+Parallel transfers and connections are bounded, with an eight-connection cap per
+identity and a one-second idle timeout.
+Hash failures and timeouts after pinned TLS skip a peer for one minute. Missing
+chunks never quarantine an honest peer that is still preparing a push. Old
+snapshot cache files are reclaimed and crash caches are removed at startup. Read-only sources do not seed the cache, and caches refill after a
 daemon restart. Missing/unsupported peers or older hubs use ordinary hub sync.
 
 Clients report batched peer byte counts to the hub for dashboard peer links.
+The hub checks both memberships, limits reports to 60 per device per minute,
+aggregates each device/peer/share/minute to at most 1 GiB, and retains at most
+10,000 peer rows for 24 hours even with the dashboard disabled.
 These are self-reported telemetry, not security or billing records. LAN sync
 protects against LAN snooping and unauthorized peers; it cannot erase bytes a
 revoked member already downloaded, hide traffic timing, or protect a compromised
