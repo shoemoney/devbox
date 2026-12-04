@@ -531,3 +531,24 @@ files or replace end-to-end file encryption.
 
 The hub and client are licensed under [AGPLv3](LICENSE). Self-host the core for
 free. See dependency licenses for third-party components, including Tailscale.
+
+## Manage shares from the dashboard
+
+Join each box once and keep `devbox start` running (or use the installed background
+service). The hub then controls managed shares without further commands on boxes.
+In the dashboard, create a share from an existing project folder on a connected
+box, then assign it to other boxes as read/write or read-only. Changes arrive over
+the existing event stream. Removing an assignment stops syncing and **keeps every
+file on the box and hub**.
+
+Without a path hint, a managed share goes into `~/devbox/<share>`. Set
+`managed_root = "/your/projects"` in `daemon.toml` to choose another root. Explicit
+paths may be absolute or begin with `~/`. Unrelated non-empty folders are refused;
+select an empty folder or use the create-from-folder flow for the initial source.
+The filesystem root, home directory, and overlapping mounts are refused. Existing
+manual mounts continue to work and are identified as manual in dashboard status.
+
+Administration uses the dashboard's existing loopback, token, or explicit tailnet
+admin policy. The API contract is documented in
+[`internal/hub/dashboard/dashboard.go`](internal/hub/dashboard/dashboard.go); the
+[API and real two-box proof](docs/managed-shares.md) include curl responses and SSE.
