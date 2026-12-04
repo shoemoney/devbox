@@ -64,3 +64,7 @@ Pending implementation and harness.
 - Actual rebuilt-hub caption proof at390/820/1920: all idle-t scrollWidth==clientWidth, full summary visible, no page overflow; screenshots and geometry in caption-proof. Served UI SHA256c0c43f8488568822f5ede65d6408881bd31dc7b0788d258dc615fce6166aedf3.
 - Server restart killed fixture processes; same data/client IDs restored and reviewer resumed. Final fixture then upgraded to matching3e0b10a binaries. Failed first hardware retry used a mismatched forwarded port and was correctly refused by Host checks; corrected same-port18399 capture runs against real clients, not demo.
 - Deployment script now requires exact dashboard-body hash during readiness; original binary-pair rollback remains in place. Source/main, publication and deployment await final hardware production gate.
+
+## Final production gate
+- All four corrected3e0b10a production cases pass against real clients: desktop/phone Apple Metal WebGPU, reduced-motion static and explicit Canvas for both layers. All11 mutation tests pass; manifests, actual timestamps, clips, contact sheets and ambient-only captures retained in production-proof-caption.
+- A mislabeled Canvas invocation was rejected after provenance review and replaced; collector now enforces both layers use Canvas. The route-only first check found no transients but used a phone animation ROI outside the visible cube; corrected source-pixel ROI is being checked, with original metrics preserved.
