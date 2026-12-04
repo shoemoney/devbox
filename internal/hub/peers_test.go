@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"encoding/json"
 	"net/http/httptest"
 	"testing"
 	"time"
@@ -64,6 +65,12 @@ func TestPeerRosterAuthorizationAndReports(t *testing.T) {
 	if _, err := b.PeerRoster("share"); err == nil {
 		t.Fatal("non-member got roster")
 	}
+	if err := b.ReportPeers(proto.PeerReport{Share: "share", Peers: []proto.PeerBytes{{Peer: aid, Bytes: 1}}}); err == nil {
+		t.Fatal("non-member reporter accepted")
+	}
+	if err := a.ReportPeers(proto.PeerReport{Share: "share", Peers: []proto.PeerBytes{{Peer: bid, Bytes: 1}}}); err == nil {
+		t.Fatal("non-member claimed peer accepted")
+	}
 	r, err = a.PeerRoster("share")
 	if err != nil || len(r.Devices) != 1 {
 		t.Fatalf("non-member leaked: %+v %v", r, err)
@@ -80,6 +87,32 @@ func TestPeerRosterAuthorizationAndReports(t *testing.T) {
 	}
 	if err := b.ReportPeers(proto.PeerReport{Share: "share", Peers: []proto.PeerBytes{{Peer: aid, Bytes: -1}}}); err == nil {
 		t.Fatal("accepted negative report")
+	}
+	// Dashboard is disabled. Flooding must aggregate, rate limit, cap claims,
+	// and prune an old peer row without any dashboard worker.
+	if err := b.ReportPeers(proto.PeerReport{Share: "share", Peers: []proto.PeerBytes{{Peer: aid, Bytes: 2 << 30}}}); err == nil {
+		t.Fatal("implausible bytes accepted")
+	}
+	payload, _ := json.Marshal(proto.PeerBytes{Peer: aid, Bytes: 100})
+	if _, err := db.AddActivity(meta.Activity{TS: time.Now().Add(-48 * time.Hour).UnixMilli(), Device: bid, Share: "share", Type: "peer", Payload: payload}); err != nil {
+		t.Fatal(err)
+	}
+	rejected := 0
+	for i := 0; i < 80; i++ {
+		if err := b.ReportPeers(proto.PeerReport{Share: "share", Peers: []proto.PeerBytes{{Peer: aid, Bytes: 32 << 20}}}); err != nil {
+			rejected++
+		}
+	}
+	if rejected == 0 {
+		t.Fatal("report flood was not rate limited")
+	}
+	rows, err := db.ActivityLog(meta.ActivityFilter{Type: "peer", Limit: 200})
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("unbounded/unpruned rows: %d %v", len(rows), err)
+	}
+	transfers, err = db.PeerTransfers()
+	if err != nil || len(transfers) != 1 || transfers[0].Bytes > 1<<30 {
+		t.Fatalf("uncapped aggregate: %+v %v", transfers, err)
 	}
 	if err := db.Revoke(bid); err != nil {
 		t.Fatal(err)

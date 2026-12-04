@@ -14,9 +14,11 @@ type PeerDevice struct {
 // PeerRoster is obtained directly from the authenticated hub, never from a peer.
 // Its absolute expiry is checked on EVERY request, including reused TLS sessions.
 type PeerRoster struct {
-	Snapshot string       `json:"snapshot"` // current hub-authoritative manifest; peers only seed this snapshot
-	Expires  int64        `json:"expires"`
-	Devices  []PeerDevice `json:"devices"`
+	Snapshot     string       `json:"snapshot"`      // current hub-authoritative manifest; peers only seed this snapshot
+	TTL          int64        `json:"ttl,omitempty"` // relative lifetime; clients use their own clock
+	DiscoveryKey []byte       `json:"discovery_key,omitempty"`
+	Expires      int64        `json:"expires"`
+	Devices      []PeerDevice `json:"devices"`
 }
 type PeerBytes struct {
 	Peer  string `json:"peer"`
