@@ -233,6 +233,10 @@ def sampler():
             STOP.wait(1)
 
 
+class ScenarioFailure(RuntimeError):
+    pass
+
+
 def measure(label, action):
     global PHASE
     print('Measuring ' + label, flush=True)
@@ -242,7 +246,12 @@ def measure(label, action):
         wake_begin = dict(WAKES)
     begin = {name: sample(p, True) for name, p in active.items()}
     started = time.monotonic()
-    action()
+    error = None
+    try:
+        action()
+    except ScenarioFailure as e:
+        error = str(e)
+        print('Scenario incomplete: ' + error, flush=True)
     elapsed = time.monotonic() - started
     with LOCK:
         wake_end = dict(WAKES)
@@ -252,6 +261,7 @@ def measure(label, action):
             window = [begin[name]] + [s for s in SAMPLES if s['pid'] == p.pid and started <= s['t'] <= end['t']] + [end]
         switches = sum(sum(max(0, s['switches'].get(t, 0) - prev['switches'].get(t, s['switches'].get(t, 0))) for t in s['switches']) for prev, s in zip(window, window[1:]))
         row = dict(scenario=label, process=name, pid=p.pid, started=started, ended=started+elapsed, seconds=round(elapsed, 3),
+                   error=error,
                    wakeups_s=round((wake_end.get(p.pid, 0)-wake_begin.get(p.pid, 0))/elapsed, 2) if TRACE_READY.is_set() and TRACE_PROCESS.poll() is None else None,
                    cpu_s=round(end['cpu_s']-begin[name]['cpu_s'], 3),
                    rss_mean_mib=round(sum(s['rss_kib'] for s in window)/len(window)/1024, 2),
@@ -265,6 +275,7 @@ def measure(label, action):
         ROWS.append(row)
         print(f"{label:24} {name:7} {elapsed:7.1f}s CPU {row['cpu_s']:7.2f}s RSS mean/peak {row['rss_mean_mib']:8.1f}/{row['rss_peak_mib']:8.1f} MiB G {row['goroutines']:3} FD {row['fds']:3} ctx/s {row['context_switches_s']:7.1f} wake/s {str(row['wakeups_s']):>7}", flush=True)
     (OUT / 'results.json').write_text(json.dumps(ROWS, indent=2) + '\n')
+    return error is None
 
 
 def main():
@@ -451,6 +462,14 @@ def main():
             expected = hashlib.file_digest(source, 'sha256').hexdigest()
         # Stream hash (avoid observer allocating 2 GiB).
         def received():
+            # A fixed control-message size rejection cannot heal on retry. Save
+            # its measured cost and continue to restart/benchmark deliverables.
+            for env in envs:
+                state = json.loads(run([TMP / 'devbox', 'status', '--json'], env, 10))
+                for mount in state.get('mounts', []):
+                    error = mount.get('last_err', '')
+                    if '413' in error or 'request body too large' in error:
+                        raise ScenarioFailure('bulk rejected: ' + error)
             for t in trees:
                 p = t / 'bulk.bin'
                 if not p.exists() or p.stat().st_size != BULK:
@@ -459,13 +478,19 @@ def main():
                     if hashlib.file_digest(f, 'sha256').hexdigest() != expected:
                         return False
             return True
-        wait_for(received, 'bulk checksums', 1800)
-        settle()
+        failure = None
+        try:
+            wait_for(received, 'bulk checksums', 1800)
+            settle()
+        except ScenarioFailure as e:
+            failure = e
         for p in profiles:
             p.result()
         for name, proc in [('hub-bulk', hub), ('client-bulk', clients[0]), ('receiver-bulk', clients[1])]:
             for typ in ['heap', 'allocs']:
                 (OUT / (name + '-' + typ + '.pprof')).write_bytes(fetch(f'http://127.0.0.1:{proc.probe}/debug/pprof/{typ}'))
+        if failure:
+            raise failure
     measure('bulk-dash1', bulk)
     # Stop clients to isolate startup cost from reconnect and queued work.
     for i, p in enumerate(clients):
@@ -486,7 +511,8 @@ def main():
     for p in OUT.glob('*.pprof'):
         typ = 'alloc_space' if '-allocs' in p.name else 'inuse_space' if '-heap' in p.name else 'cpu'
         (OUT / (p.name + '.txt')).write_text(run(['go', 'tool', 'pprof', '-top', '-sample_index=' + typ, '-nodecount=20', p]))
-    print(f'Completed; evidence: {OUT}\nOptions: [1 default] inspect results.json and profiles; [2] rerun without --quick for full measurements; [Ctrl-C] exit.\nverified', flush=True)
+    outcome = 'unverified' if any(row.get('error') for row in ROWS) else 'verified'
+    print(f'Completed; evidence: {OUT}\nOptions: [1 default] inspect results.json and profiles; [2] rerun without --quick for full measurements; [Ctrl-C] exit.\n{outcome}', flush=True)
 
 
 if __name__ == '__main__':
