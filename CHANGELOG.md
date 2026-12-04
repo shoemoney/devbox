@@ -2,6 +2,10 @@
 
 All notable changes to devbox. Newest first. Dates are release dates.
 
+## [2.4.6] — 2026-12-04
+### Changed
+- Replaced the dashboard’s pink accent with electric blue, paired with cyan for uploads. Updated gradients, logos, download charts and all three map renderers, including their accessible descriptions.
+
 ## [2.4.5] — 2026-12-04
 ### Fixed
 - Map labels never clip on phones; the quiet Live screen offers one recommended next step (Add a box, Make a share or Open Shares).

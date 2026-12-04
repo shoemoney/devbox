@@ -6,7 +6,7 @@
 <meta name="color-scheme" content="dark" />
 <meta name="theme-color" content="#04060c" />
 <title>devbox hub live</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2304060c'/%3E%3Cpath d='M32 10 54 22v20L32 54 10 42V22z' fill='none' stroke='%2327e8ff' stroke-width='4' stroke-linejoin='round'/%3E%3Cpath d='M10 22 32 34 54 22M32 34v20' fill='none' stroke='%23ff4fd8' stroke-width='4' stroke-linejoin='round'/%3E%3C/svg%3E" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2304060c'/%3E%3Cpath d='M32 10 54 22v20L32 54 10 42V22z' fill='none' stroke='%2327e8ff' stroke-width='4' stroke-linejoin='round'/%3E%3Cpath d='M10 22 32 34 54 22M32 34v20' fill='none' stroke='%23779dff' stroke-width='4' stroke-linejoin='round'/%3E%3C/svg%3E" />
 <!--
   devbox hub dashboard. One self-contained file: no build step, no CDN, no external
   fonts or scripts (the hub may run air-gapped). Served from the hub binary via go:embed.
@@ -25,12 +25,12 @@
   against a real hub that lacks them: ?mockshares=1 (add =404 to see the unsupported state).
 -->
 <style>
-/* ===== tokens: the hub's own world: signal cyan up, signal magenta down, shares in violet ===== */
+/* ===== tokens: the hub's own world: signal cyan up, signal blue down, shares in violet ===== */
 :root{
   --void:#04060c; --hull:#090e1a; --plate:#0e1626; --plate2:#152036; --plate3:#1c2a47;
   --edge:rgba(120,160,230,.17); --edge2:rgba(120,160,230,.32);
   --ink:#eaf1ff; --ink2:#aebbd8; --ink3:#8391b3;
-  --up:#27e8ff; --down:#ff4fd8; --share:#a98bff; --ok:#b6ff3a; --warn:#ffb23d; --alarm:#ff5c78;
+  --up:#27e8ff; --down:#779dff; --share:#a98bff; --ok:#b6ff3a; --warn:#ffb23d; --alarm:#ff5c78;
   --ui:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
   --mono:ui-monospace,"SF Mono","JetBrains Mono","Cascadia Mono","Roboto Mono",Menlo,Consolas,monospace;
   --gut:14px; --nav:66px; --r1:10px; --r2:16px; --r3:22px;
@@ -41,7 +41,7 @@ html{font-size:16px;-webkit-text-size-adjust:100%;scroll-padding-top:70px}
 body{
   background:var(--void);color:var(--ink);font:400 1.125rem/1.4 var(--ui);
   -webkit-font-smoothing:antialiased;min-height:100dvh;overflow-x:hidden;
-  background-image:radial-gradient(900px 600px at 85% -10%,rgba(255,79,216,.10),transparent 60%),radial-gradient(900px 600px at 0% 100%,rgba(39,232,255,.10),transparent 60%);
+  background-image:radial-gradient(900px 600px at 85% -10%,rgba(119,157,255,.10),transparent 60%),radial-gradient(900px 600px at 0% 100%,rgba(39,232,255,.10),transparent 60%);
   background-attachment:fixed;
 }
 button,input,select,textarea{font:inherit;color:inherit}
@@ -73,7 +73,7 @@ svg.i{width:1.25em;height:1.25em;flex:none;fill:none;stroke:currentColor;stroke-
 .conn.recon .dot{background:var(--warn);animation:beat .7s ease-in-out infinite}
 .conn.down{color:var(--alarm);border-color:rgba(255,92,120,.4)}
 .conn.down .dot{background:var(--alarm)}
-.conn.demo{color:var(--down);border-color:rgba(255,79,216,.4)}
+.conn.demo{color:var(--down);border-color:rgba(119,157,255,.4)}
 .conn.demo .dot{background:var(--down)}
 @keyframes beat{50%{transform:scale(1.55);opacity:.55}}
 .hbtn{display:inline-flex;align-items:center;gap:8px;min-height:44px;min-width:44px;justify-content:center;padding:0 12px;border-radius:12px;border:1px solid var(--edge);background:var(--plate);font-weight:600;font-size:1rem;color:var(--ink)}
@@ -140,7 +140,7 @@ html.present .hbtn.pr span{display:inline}
 .rate .rn{display:flex;align-items:baseline;gap:6px;font-family:var(--mono);font-variant-numeric:tabular-nums;white-space:nowrap}
 .rate .rn b{font-size:clamp(2.3rem,11.5vw,4.4rem);font-weight:800;line-height:1.02;letter-spacing:-.03em;text-shadow:0 0 26px currentColor}
 .rate.up .rn b{color:#dffbff;text-shadow:0 0 24px rgba(39,232,255,.8)}
-.rate.down .rn b{color:#ffe3f8;text-shadow:0 0 24px rgba(255,79,216,.8)}
+.rate.down .rn b{color:#e2ebff;text-shadow:0 0 24px rgba(119,157,255,.8)}
 .rate .rn i{font-style:normal;font-size:clamp(.95rem,3.4vw,1.35rem);font-weight:700;color:var(--ink2)}
 .rate .rs{font-size:.9375rem;color:var(--ink2);font-variant-numeric:tabular-nums}
 .hero-foot{position:absolute;left:0;right:0;bottom:0;display:flex;align-items:center;gap:10px;padding:6px 12px 10px;height:68px;min-height:68px;overflow:hidden;background:linear-gradient(0deg,rgba(3,5,11,.94),rgba(3,5,11,.55) 70%,rgba(3,5,11,0));isolation:isolate}
@@ -229,7 +229,7 @@ html.present .hbtn.pr span{display:inline}
 @keyframes rowIn{from{opacity:0;transform:translateY(-10px);background:rgba(39,232,255,.14)}to{opacity:1;transform:none}}
 .fic{grid-row:1/3;width:40px;height:40px;border-radius:12px;display:grid;place-items:center;background:var(--plate2);border:1px solid var(--edge)}
 .fic.u{color:var(--up);background:rgba(39,232,255,.1);border-color:rgba(39,232,255,.35)}
-.fic.d{color:var(--down);background:rgba(255,79,216,.1);border-color:rgba(255,79,216,.35)}
+.fic.d{color:var(--down);background:rgba(119,157,255,.1);border-color:rgba(119,157,255,.35)}
 .fic.c{color:var(--ok);background:rgba(182,255,58,.08);border-color:rgba(182,255,58,.3)}
 .fic.x{color:var(--ink3)}
 .fic.w{color:var(--warn)} .fic.e{color:var(--alarm)}
@@ -244,10 +244,10 @@ html.present .hbtn.pr span{display:inline}
 .empty p{margin-bottom:12px}
 
 /* ===== setup page ===== */
-.addhero{position:relative;display:grid;grid-template-columns:auto 1fr;gap:16px;align-items:center;width:100%;text-align:left;padding:18px;border-radius:var(--r3);border:1px solid rgba(39,232,255,.6);background:radial-gradient(120% 160% at 0% 0%,rgba(39,232,255,.28),rgba(255,79,216,.12) 60%,rgba(8,12,22,.9));min-height:116px;transition:transform .15s;isolation:isolate}
+.addhero{position:relative;display:grid;grid-template-columns:auto 1fr;gap:16px;align-items:center;width:100%;text-align:left;padding:18px;border-radius:var(--r3);border:1px solid rgba(39,232,255,.6);background:radial-gradient(120% 160% at 0% 0%,rgba(39,232,255,.28),rgba(119,157,255,.12) 60%,rgba(8,12,22,.9));min-height:116px;transition:transform .15s;isolation:isolate}
 .addhero:hover{transform:translateY(-2px)}
 .addhero:active{transform:scale(.98)}
-.addhero .plus{position:relative;width:84px;height:84px;border-radius:50%;display:grid;place-items:center;background:linear-gradient(135deg,#2fe3ff,#ff4fd8);color:#06101a;box-shadow:0 0 0 0 rgba(39,232,255,.7),0 10px 40px rgba(39,232,255,.4);animation:plusPulse 2.4s ease-out infinite}
+.addhero .plus{position:relative;width:84px;height:84px;border-radius:50%;display:grid;place-items:center;background:linear-gradient(135deg,#2fe3ff,#779dff);color:#06101a;box-shadow:0 0 0 0 rgba(39,232,255,.7),0 10px 40px rgba(39,232,255,.4);animation:plusPulse 2.4s ease-out infinite}
 .addhero .plus svg{width:46px;height:46px;stroke-width:3.4}
 @keyframes plusPulse{0%{box-shadow:0 0 0 0 rgba(39,232,255,.6),0 10px 40px rgba(39,232,255,.4)}80%,100%{box-shadow:0 0 0 30px rgba(39,232,255,0),0 10px 40px rgba(39,232,255,.4)}}
 .addhero h2{font:800 clamp(1.5rem,6.5vw,2.2rem)/1.05 var(--ui);letter-spacing:-.01em}
@@ -395,8 +395,8 @@ html.present .hbtn.pr span{display:inline}
 .tip .skip2{margin-left:auto;white-space:nowrap;color:var(--ink2);text-decoration:underline;min-height:44px;padding:0 6px}
 
 /* ===== shares: the violet half of the hub ===== */
-.addhero.shr{border-color:rgba(169,139,255,.7);background:radial-gradient(120% 160% at 0% 0%,rgba(169,139,255,.34),rgba(255,79,216,.14) 60%,rgba(8,12,22,.9))}
-.addhero.shr .plus{background:linear-gradient(135deg,#b79dff,#ff4fd8);box-shadow:0 0 0 0 rgba(169,139,255,.7),0 10px 40px rgba(169,139,255,.4);animation:plusPulseV 2.4s ease-out infinite}
+.addhero.shr{border-color:rgba(169,139,255,.7);background:radial-gradient(120% 160% at 0% 0%,rgba(169,139,255,.34),rgba(119,157,255,.14) 60%,rgba(8,12,22,.9))}
+.addhero.shr .plus{background:linear-gradient(135deg,#b79dff,#779dff);box-shadow:0 0 0 0 rgba(169,139,255,.7),0 10px 40px rgba(169,139,255,.4);animation:plusPulseV 2.4s ease-out infinite}
 @keyframes plusPulseV{0%{box-shadow:0 0 0 0 rgba(169,139,255,.6),0 10px 40px rgba(169,139,255,.4)}80%,100%{box-shadow:0 0 0 30px rgba(169,139,255,0),0 10px 40px rgba(169,139,255,.4)}}
 .addhero.shr.locked{border-color:var(--edge2);background:var(--plate)}
 .addhero.shr.locked .plus{background:var(--plate3);color:var(--ink2);animation:none;box-shadow:none}
@@ -574,7 +574,7 @@ html.present #v-front .hero{height:calc(100dvh - 120px)}
 <div id="app">
 <header class="top">
   <a class="brand" href="#/" aria-label="devbox hub, live dashboard">
-    <svg viewBox="0 0 64 64" aria-hidden="true"><path d="M32 8 56 21v22L32 56 8 43V21z" fill="none" stroke="#27e8ff" stroke-width="4.5" stroke-linejoin="round"/><path d="M8 21 32 34 56 21M32 34v22" fill="none" stroke="#ff4fd8" stroke-width="4.5" stroke-linejoin="round"/></svg>
+    <svg viewBox="0 0 64 64" aria-hidden="true"><path d="M32 8 56 21v22L32 56 8 43V21z" fill="none" stroke="#27e8ff" stroke-width="4.5" stroke-linejoin="round"/><path d="M8 21 32 34 56 21M32 34v22" fill="none" stroke="#779dff" stroke-width="4.5" stroke-linejoin="round"/></svg>
     <b>DEVBOX</b><small>hub live</small>
   </a>
   <div class="sp"></div>
@@ -594,7 +594,7 @@ html.present #v-front .hero{height:calc(100dvh - 120px)}
 <!-- ============ FRONT: live, read-only, no secrets ============ -->
 <section class="view" id="v-front" aria-label="Live dashboard">
   <div class="hero" id="hero" data-tour="hero">
-    <canvas id="gl" role="img" aria-label="Live map: boxes around the hub, particles flow up to the hub in cyan and down to boxes in magenta"></canvas>
+    <canvas id="gl" role="img" aria-label="Live map: boxes around the hub, particles flow up to the hub in cyan and down to boxes in blue"></canvas>
     <canvas id="lbl" aria-hidden="true"></canvas>
     <div class="hero-top" aria-live="off">
       <div class="rate up"><span class="rl"><svg class="i"><use href="#i-up"/></svg>Uploading</span><span class="rn"><b id="upN">0</b><i id="upU">B/s</i></span><span class="rs" id="upS">0 B sent</span></div>
@@ -809,7 +809,7 @@ function nameOf(id,hint){
 }
 function isDup(id){ const c=S.clients.get(id); return !!(c&&S.dups&&S.dups.has(c.name)&&!c.revoked); }
 /* each box keeps one colour for its dot, its node, its particles and its sentences */
-const BOX_COLORS=["#ffb23d","#b6ff3a","#6fa8ff","#ff6b57","#35e0a1","#ffd93d","#ff9f6b","#cfe3ff","#ff8fa3"];
+const BOX_COLORS=["#ffb23d","#b6ff3a","#6fa8ff","#ff6b57","#35e0a1","#ffd93d","#ff9f6b","#cfe3ff","#7dd3fc"];
 const boxIdx=new Map();
 function boxCSS(id){ let i=boxIdx.get(id); if(i==null){ i=boxIdx.size%BOX_COLORS.length; boxIdx.set(id,i); } return BOX_COLORS[i]; }
 function boxRGB(id){ const h=boxCSS(id); return [parseInt(h.slice(1,3),16)/255,parseInt(h.slice(3,5),16)/255,parseInt(h.slice(5,7),16)/255]; }
@@ -956,7 +956,7 @@ window.addEventListener("hashchange",route);
    Instance layout (12 floats): a0=(kind,from,to,via) a1=(t0,dur,size,color) a2=extra
    kinds: 0 dust, 1 node, 2 ripple, 3 link, 4 comet.  via: >=0 route through that
    node, -1 straight, -2 curved arc (peer to peer, deliberately not via the hub).
-   colors: 0 up cyan, 1 down magenta, 2 share violet, 3 peer lime, 4 red, 5 white, 6 amber, 7 idle grey
+   colors: 0 up cyan, 1 down blue, 2 share violet, 3 peer lime, 4 red, 5 white, 6 amber, 7 idle grey
    ========================================================================= */
 const MAXN=128, IF=16;
 const WGSL_COMMON=`
@@ -964,7 +964,7 @@ struct U{ res:vec2f, tgt:vec2f, now:f32, flare:f32, up:f32, down:f32, rm:f32, hx
 @group(0) @binding(0) var<uniform> u:U;
 @group(0) @binding(1) var<uniform> nodes:array<vec4f,${MAXN}>;
 fn pal(i:f32)->vec3f{
-  if(i<0.5){return vec3f(0.15,0.91,1.0);} if(i<1.5){return vec3f(1.0,0.31,0.85);} if(i<2.5){return vec3f(0.66,0.55,1.0);}
+  if(i<0.5){return vec3f(0.15,0.91,1.0);} if(i<1.5){return vec3f(0.467,0.616,1.0);} if(i<2.5){return vec3f(0.66,0.55,1.0);}
   if(i<3.5){return vec3f(0.71,1.0,0.23);} if(i<4.5){return vec3f(1.0,0.36,0.47);} if(i<5.5){return vec3f(1.0,1.0,1.0);}
   if(i<6.5){return vec3f(1.0,0.7,0.24);} return vec3f(0.40,0.47,0.62);
 }
@@ -1030,14 +1030,14 @@ fn arcT(q:vec2f)->f32{ return fract((atan2(q.y,q.x)+1.5707963)/6.2831853); }
     if(i.shape<1.5){
       let rU=smoothstep(0.1,0.0,abs(d-1.6)); let rD=smoothstep(0.1,0.0,abs(d-1.92));
       let aU=step(fract(1.0-t),upA); let aD=step(t,dnA);
-      c+=vec3f(0.15,0.91,1.0)*rU*(aU*1.2+0.1)+vec3f(1.0,0.31,0.85)*rD*(aD*1.2+0.1);
+      c+=vec3f(0.15,0.91,1.0)*rU*(aU*1.2+0.1)+vec3f(0.467,0.616,1.0)*rD*(aD*1.2+0.1);
     } else {
       let e=glow; let ph=u.now*0.2;
       let r1=smoothstep(0.07,0.0,abs(d-2.2))*(0.3+0.7*step(0.5,fract(t*6.0+ph)));
       let r2=smoothstep(0.07,0.0,abs(d-3.0))*(0.25+0.75*step(0.5,fract(t*9.0-ph*1.4)));
       let rf=smoothstep(0.12,0.0,abs(d-(2.0+u.flare*1.6)))*u.flare;
       c=i.col*(body*0.9)+vec3f(1.0)*smoothstep(0.7,0.0,d)*0.85+i.col*halo*(0.3+e*0.3)
-        +vec3f(0.15,0.91,1.0)*r1*(0.5+e*0.6)+vec3f(1.0,0.31,0.85)*r2*(0.4+e*0.6)+vec3f(1.0)*rf*0.8;
+        +vec3f(0.15,0.91,1.0)*r1*(0.5+e*0.6)+vec3f(0.467,0.616,1.0)*r2*(0.4+e*0.6)+vec3f(1.0)*rf*0.8;
     }
   } else if(k<2.5){
     let rr=length(i.q)*i.w.y; let ring=smoothstep(2.4,0.0,abs(rr-i.w.x)); c=i.col*ring*1.2;
@@ -1047,7 +1047,7 @@ fn arcT(q:vec2f)->f32{ return fract((atan2(q.y,q.x)+1.5707963)/6.2831853); }
     let pu=fract(dist*0.03+u.now*(0.5+upI*2.6)); let pd=fract(dist*0.03-u.now*(0.5+dnI*2.6));
     let lu=exp(-(ly+3.6)*(ly+3.6)*0.9)*smoothstep(0.45,0.8,pu)*upI;
     let ld=exp(-(ly-3.6)*(ly-3.6)*0.9)*smoothstep(0.45,0.8,pd)*dnI;
-    c=i.col*base+vec3f(0.15,0.91,1.0)*lu*1.4+vec3f(1.0,0.31,0.85)*ld*1.4;
+    c=i.col*base+vec3f(0.15,0.91,1.0)*lu*1.4+vec3f(0.467,0.616,1.0)*ld*1.4;
   } else {
     let lx=i.w.x; let ly=i.w.y; let head=exp(-(lx*lx+ly*ly)*2.4);
     var tail=0.0; if(lx<0.0){ tail=exp(lx*0.5)*exp(-ly*ly*(3.0+(-lx)*0.5))*0.75; }
@@ -1073,7 +1073,7 @@ fn fbm(p:vec2f)->f32{ var v=0.0; var a=0.5; var q=p; for(var i=0;i<4;i++){ v+=a*
   let fu=smoothstep(0.38,0.85,fbm(pp*2.6+vec2f(-t*(3.0+u.up*9.0),w1*1.5)))*u.up;
   let fd=smoothstep(0.38,0.85,fbm(pp*2.6+vec2f(t*(3.0+u.down*9.0),w1*1.5+9.0)))*u.down;
   var col=vec3f(0.012,0.02,0.045)+vec3f(0.02,0.055,0.12)*w2;
-  col+=vec3f(0.0,0.34,0.44)*fu*0.5+vec3f(0.52,0.1,0.42)*fd*0.5;
+  col+=vec3f(0.0,0.34,0.44)*fu*0.5+vec3f(0.243,0.32,0.52)*fd*0.5;
   col+=exp(-r*r*1.1)*vec3f(0.02,0.07,0.13)*(1.0+u.up+u.down);
   let g=abs(fract(pp*3.0)-vec2f(0.5)); col+=vec3f(0.04,0.07,0.14)*smoothstep(0.47,0.5,max(g.x,g.y))*0.55*exp(-r*0.7);
   let vq=uv-vec2f(0.5); col*=1.0-0.6*dot(vq,vq)*2.0;
@@ -1091,7 +1091,7 @@ const GLSL_VS=GLSL_COMMON+`
 layout(location=0) in vec4 a0; layout(location=1) in vec4 a1; layout(location=2) in vec4 a2; layout(location=3) in vec4 a3;
 out vec2 vq; flat out float vkind; out vec3 vcol; out vec4 va; flat out float vshape; out vec2 vw; out float venv;
 vec3 pal(float i){
-  if(i<0.5) return vec3(0.15,0.91,1.0); if(i<1.5) return vec3(1.0,0.31,0.85); if(i<2.5) return vec3(0.66,0.55,1.0);
+  if(i<0.5) return vec3(0.15,0.91,1.0); if(i<1.5) return vec3(0.467,0.616,1.0); if(i<2.5) return vec3(0.66,0.55,1.0);
   if(i<3.5) return vec3(0.71,1.0,0.23); if(i<4.5) return vec3(1.0,0.36,0.47); if(i<5.5) return vec3(1.0);
   if(i<6.5) return vec3(1.0,0.7,0.24); return vec3(0.40,0.47,0.62);
 }
@@ -1145,14 +1145,14 @@ void main(){
       c=vcol*(body*(0.7+0.6*pulse))+vcol*halo*0.75+vec3(1.0)*smoothstep(0.5,0.0,d)*body*0.75;
       float rU=smoothstep(0.1,0.0,abs(d-1.6)); float rD=smoothstep(0.1,0.0,abs(d-1.92));
       float aU=step(fract(1.0-t),upA); float aD=step(t,dnA);
-      c+=vec3(0.15,0.91,1.0)*rU*(aU*1.2+0.1)+vec3(1.0,0.31,0.85)*rD*(aD*1.2+0.1);
+      c+=vec3(0.15,0.91,1.0)*rU*(aU*1.2+0.1)+vec3(0.467,0.616,1.0)*rD*(aD*1.2+0.1);
     } else {
       float e=glow; float ph=now*0.2;
       float r1=smoothstep(0.07,0.0,abs(d-2.2))*(0.3+0.7*step(0.5,fract(t*6.0+ph)));
       float r2=smoothstep(0.07,0.0,abs(d-3.0))*(0.25+0.75*step(0.5,fract(t*9.0-ph*1.4)));
       float rf=smoothstep(0.12,0.0,abs(d-(2.0+flare*1.6)))*flare;
       c=vcol*(body*0.9)+vec3(1.0)*smoothstep(0.7,0.0,d)*0.85+vcol*halo*(0.3+e*0.3)
-        +vec3(0.15,0.91,1.0)*r1*(0.5+e*0.6)+vec3(1.0,0.31,0.85)*r2*(0.4+e*0.6)+vec3(1.0)*rf*0.8;
+        +vec3(0.15,0.91,1.0)*r1*(0.5+e*0.6)+vec3(0.467,0.616,1.0)*r2*(0.4+e*0.6)+vec3(1.0)*rf*0.8;
     }
   } else if(k<2.5){ float rr=length(vq)*vw.y; float ring=smoothstep(2.4,0.0,abs(rr-vw.x)); c=vcol*ring*1.2; }
   else if(k<3.5){
@@ -1161,7 +1161,7 @@ void main(){
     float pu=fract(dist*0.03+now*(0.5+upI*2.6)); float pd=fract(dist*0.03-now*(0.5+dnI*2.6));
     float lu=exp(-(ly+3.6)*(ly+3.6)*0.9)*smoothstep(0.45,0.8,pu)*upI;
     float ld=exp(-(ly-3.6)*(ly-3.6)*0.9)*smoothstep(0.45,0.8,pd)*dnI;
-    c=vcol*base+vec3(0.15,0.91,1.0)*lu*1.4+vec3(1.0,0.31,0.85)*ld*1.4;
+    c=vcol*base+vec3(0.15,0.91,1.0)*lu*1.4+vec3(0.467,0.616,1.0)*ld*1.4;
   } else {
     float lx=vw.x, ly=vw.y; float head=exp(-(lx*lx+ly*ly)*2.4); float tail=0.0;
     if(lx<0.0) tail=exp(lx*0.5)*exp(-ly*ly*(3.0+(-lx)*0.5))*0.75;
@@ -1186,7 +1186,7 @@ void main(){
   float fu=smoothstep(0.38,0.85,fbm(pp*2.6+vec2(-t*(3.0+up*9.0),w1*1.5)))*up;
   float fd=smoothstep(0.38,0.85,fbm(pp*2.6+vec2(t*(3.0+down*9.0),w1*1.5+9.0)))*down;
   vec3 col=vec3(0.012,0.02,0.045)+vec3(0.02,0.055,0.12)*w2;
-  col+=vec3(0.0,0.34,0.44)*fu*0.5+vec3(0.52,0.1,0.42)*fd*0.5;
+  col+=vec3(0.0,0.34,0.44)*fu*0.5+vec3(0.243,0.32,0.52)*fd*0.5;
   col+=exp(-r*r*1.1)*vec3(0.02,0.07,0.13)*(1.0+up+down);
   vec2 g=abs(fract(pp*3.0)-vec2(0.5)); col+=vec3(0.04,0.07,0.14)*smoothstep(0.47,0.5,max(g.x,g.y))*0.55*exp(-r*0.7);
   vec2 vq=uv-vec2(0.5); col*=1.0-0.6*dot(vq,vq)*2.0;
@@ -1388,7 +1388,7 @@ function makeWebGL2(canvas,sc,onLost){
 }
 function makeCanvas2D(canvas,sc){
   const ctx=canvas.getContext("2d",{alpha:false}); if(!ctx) throw new Error("no 2d context");
-  const COLS=[[39,232,255],[255,79,216],[169,139,255],[182,255,58],[255,92,120],[255,255,255],[255,178,61],[102,120,158]];
+  const COLS=[[39,232,255],[119,157,255],[169,139,255],[182,255,58],[255,92,120],[255,255,255],[255,178,61],[102,120,158]];
   const sprites=COLS.map(c=>{ const s=document.createElement("canvas"); s.width=s.height=64; const x=s.getContext("2d");
     const g=x.createRadialGradient(32,32,0,32,32,32); g.addColorStop(0,"rgba(255,255,255,1)"); g.addColorStop(.18,`rgba(${c[0]},${c[1]},${c[2]},.95)`); g.addColorStop(.5,`rgba(${c[0]},${c[1]},${c[2]},.28)`); g.addColorStop(1,`rgba(${c[0]},${c[1]},${c[2]},0)`);
     x.fillStyle=g; x.fillRect(0,0,64,64); return s; });
@@ -1425,7 +1425,7 @@ function makeCanvas2D(canvas,sc){
         ctx.strokeStyle=n.kind==="share"?"rgba(169,139,255,.12)":(n.connected?"rgba(120,180,255,.14)":"rgba(100,120,160,.07)"); ctx.setLineDash([]); ctx.beginPath(); ctx.moveTo(hub.x,hub.y); ctx.lineTo(n.x,n.y); ctx.stroke();
         if(n.kind==="dev"&&n.connected){
           if(n.upN>.02){ ctx.setLineDash([6,14]); ctx.lineDashOffset=REDUCED?0:(T*(30+n.upN*120)); ctx.strokeStyle=`rgba(39,232,255,${.35+.6*n.upN})`; ctx.lineWidth=1.8; ctx.beginPath(); ctx.moveTo(n.x-nx,n.y-ny); ctx.lineTo(hub.x-nx,hub.y-ny); ctx.stroke(); }
-          if(n.dnN>.02){ ctx.setLineDash([6,14]); ctx.lineDashOffset=REDUCED?0:(-T*(30+n.dnN*120)); ctx.strokeStyle=`rgba(255,79,216,${.35+.6*n.dnN})`; ctx.lineWidth=1.8; ctx.beginPath(); ctx.moveTo(hub.x+nx,hub.y+ny); ctx.lineTo(n.x+nx,n.y+ny); ctx.stroke(); }
+          if(n.dnN>.02){ ctx.setLineDash([6,14]); ctx.lineDashOffset=REDUCED?0:(-T*(30+n.dnN*120)); ctx.strokeStyle=`rgba(119,157,255,${.35+.6*n.dnN})`; ctx.lineWidth=1.8; ctx.beginPath(); ctx.moveTo(hub.x+nx,hub.y+ny); ctx.lineTo(n.x+nx,n.y+ny); ctx.stroke(); }
         }
       }
       ctx.setLineDash([]); ctx.lineWidth=1;
@@ -1445,7 +1445,7 @@ function makeCanvas2D(canvas,sc){
         const sz=n.size*(.35+.65*n.appear)*(1+.5*n.pulse); spr(col,n.x,n.y,sz*3.6,.45+.5*clamp(n.glow+n.pulse,0,1),nrgb); spr(5,n.x,n.y,sz*.9,.9);
         ctx.globalAlpha=.9; ctx.lineWidth=2.2; if(n.kind==="dev"&&n.connected){
           if(n.upN>.02){ ctx.strokeStyle="#27e8ff"; ctx.beginPath(); ctx.arc(n.x,n.y,sz*1.6,-Math.PI/2,-Math.PI/2-n.upN*TAU,true); ctx.stroke(); }
-          if(n.dnN>.02){ ctx.strokeStyle="#ff4fd8"; ctx.beginPath(); ctx.arc(n.x,n.y,sz*1.92,-Math.PI/2,-Math.PI/2+n.dnN*TAU); ctx.stroke(); } }
+          if(n.dnN>.02){ ctx.strokeStyle="#779dff"; ctx.beginPath(); ctx.arc(n.x,n.y,sz*1.92,-Math.PI/2,-Math.PI/2+n.dnN*TAU); ctx.stroke(); } }
         if(n.kind==="share"){ ctx.strokeStyle="rgba(169,139,255,.8)"; ctx.beginPath(); for(let a=0;a<6;a++){ const an=a*TAU/6+Math.PI/6; const x=n.x+Math.cos(an)*sz*1.5,y=n.y+Math.sin(an)*sz*1.5; a?ctx.lineTo(x,y):ctx.moveTo(x,y);} ctx.closePath(); ctx.stroke(); }
       }
       const hs=hub.size*(1+.06*Math.sin(T*1.1)+sc2.flare*.25); spr(0,hub.x,hub.y,hs*5,.5+.4*clamp(sc2.energy,0,1)); spr(5,hub.x,hub.y,hs*1.3,1);
@@ -1788,7 +1788,7 @@ function butterfly(ctx,hist,w,hh,o){
   const step=w/(RATE_MAX-1);
   const sm=(key,i)=>{ const a=hist[Math.max(0,i-2)][key],b=hist[Math.max(0,i-1)][key],c=hist[i][key]; return (a+2*b+3*c)/6; };
   const path=(key,dir)=>{ ctx.beginPath(); ctx.moveTo(w-(n-1)*step,mid); for(let i=0;i<n;i++){ const x=w-(n-1-i)*step; const v=Math.sqrt(sm(key,i)/mx); ctx.lineTo(x,mid+dir*v*(mid-2)); } ctx.lineTo(w,mid); ctx.closePath(); };
-  for(const [key,dir,c0,c1] of [["up_bps",-1,"rgba(39,232,255,.85)","rgba(39,232,255,.05)"],["down_bps",1,"rgba(255,79,216,.85)","rgba(255,79,216,.05)"]]){
+  for(const [key,dir,c0,c1] of [["up_bps",-1,"rgba(39,232,255,.85)","rgba(39,232,255,.05)"],["down_bps",1,"rgba(119,157,255,.85)","rgba(119,157,255,.05)"]]){
     const g=ctx.createLinearGradient(0,mid,0,dir<0?0:hh); g.addColorStop(0,c1); g.addColorStop(1,c0);
     path(key,dir); ctx.fillStyle=g; ctx.fill();
   }
@@ -2317,7 +2317,7 @@ routeHooks.openDrawer=function(id){
   const els=D.els;
   els.status=h("div",{style:"display:flex;gap:8px;align-items:center;flex-wrap:wrap"});
   els.rates=h("div",{class:"rbox","data-tour":"d-rates"});
-  els.chart=h("canvas",{class:"dchart","aria-label":"Last minute of upload (cyan, up) and download (magenta, down) for this box",role:"img"});
+  els.chart=h("canvas",{class:"dchart","aria-label":"Last minute of upload (cyan, up) and download (blue, down) for this box",role:"img"});
   els.seg=h("div",{class:"seg",role:"group","aria-label":"Show"});
   for(const [k,t] of [["all","All"],["up","Uploads"],["down","Downloads"]]){ const bt=h("button",{type:"button","aria-pressed":k==="all"?"true":"false",text:t,on:{click:()=>{ D.dir=k; $$("button",els.seg).forEach(x=>x.setAttribute("aria-pressed",x.textContent===t?"true":"false")); renderDrawerList(); }}}); els.seg.append(bt); }
   els.list=h("section",{class:"panel","data-tour":"d-files"});
@@ -3188,7 +3188,7 @@ const tour=(function(){
       {sel:"#shareHost .opt.rec",title:"Done. Deleting comes later",text:"Tap Done. To remove a share from the hub later, open its Details and use Delete share… in the danger zone: it asks you to type the name, and every box keeps its files."}]},
     see:{title:"See what a box transferred",hint:"Open a box and read its files",steps:[
       {route:"#/",sel:["[data-tour=client]","#strip .chipb"],title:"Tap a box",text:"Each row is a connected box with its live speed and the last file it moved. Tap one.",advance:{click:"[data-tour=client]"},fb:"No box is connected yet, so there is nothing to tap. Pick what to do:",fbOpts:true},
-      {sel:"[data-tour=d-rates]",title:"Live speed and totals",text:"Cyan is upload to the hub, magenta is download from it."},
+      {sel:"[data-tour=d-rates]",title:"Live speed and totals",text:"Cyan is upload to the hub, blue is download from it."},
       {sel:"[data-tour=d-files]",title:"Every file it moved",text:"Real paths and sizes. Tap a row to see all its files, marked added, modified or deleted. Downloads tagged inferred are the hub's best inference."},
       {sel:"#drawerHost [data-tour=close]",title:"Close it",text:"Tap the X, or press Escape, to go back.",advance:{click:"#drawerHost [data-tour=close]"}}]},
     find:{title:"Find a file in the log",hint:"Search, filter, page back in time",steps:[
