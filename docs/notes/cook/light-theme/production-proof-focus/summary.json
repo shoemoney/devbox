@@ -1,0 +1,122 @@
+{
+  "desktop": {
+    "passed": true,
+    "backend": "webgpu",
+    "atmosphere": "webgpu",
+    "adapter": {
+      "info": {
+        "vendor": "apple",
+        "architecture": "metal-3",
+        "device": "",
+        "description": ""
+      }
+    },
+    "page_errors": [],
+    "frames": 100,
+    "self_test": {
+      "white_1_frames_rejected": true,
+      "white_2_frames_rejected": true,
+      "white_3_frames_rejected": true,
+      "black_1_frames_rejected": true,
+      "black_2_frames_rejected": true,
+      "black_3_frames_rejected": true,
+      "frozen_animation_rejected": true,
+      "reduced_motion_static_passes": true,
+      "white_flash_on_light_structure_rejected": true,
+      "visible_animation_activity_passes": true,
+      "sustained_transition_passes": true
+    },
+    "preference_transitions_checked": true,
+    "ambient_mean_abs_delta": 5.227811805555556,
+    "ambient_changed_fraction": 0.5573472222222222
+  },
+  "phone": {
+    "passed": true,
+    "backend": "webgpu",
+    "atmosphere": "webgpu",
+    "adapter": {
+      "info": {
+        "vendor": "apple",
+        "architecture": "metal-3",
+        "device": "",
+        "description": ""
+      }
+    },
+    "page_errors": [],
+    "frames": 93,
+    "self_test": {
+      "white_1_frames_rejected": true,
+      "white_2_frames_rejected": true,
+      "white_3_frames_rejected": true,
+      "black_1_frames_rejected": true,
+      "black_2_frames_rejected": true,
+      "black_3_frames_rejected": true,
+      "frozen_animation_rejected": true,
+      "reduced_motion_static_passes": true,
+      "white_flash_on_light_structure_rejected": true,
+      "visible_animation_activity_passes": true,
+      "sustained_transition_passes": true
+    },
+    "preference_transitions_checked": true,
+    "ambient_mean_abs_delta": 5.27538177988415,
+    "ambient_changed_fraction": 0.520625227852716
+  },
+  "reduced": {
+    "passed": true,
+    "backend": "webgpu",
+    "atmosphere": "webgpu",
+    "adapter": {
+      "info": {
+        "vendor": "apple",
+        "architecture": "metal-3",
+        "device": "",
+        "description": ""
+      }
+    },
+    "page_errors": [],
+    "frames": 38,
+    "self_test": {
+      "white_1_frames_rejected": true,
+      "white_2_frames_rejected": true,
+      "white_3_frames_rejected": true,
+      "black_1_frames_rejected": true,
+      "black_2_frames_rejected": true,
+      "black_3_frames_rejected": true,
+      "frozen_animation_rejected": true,
+      "reduced_motion_static_passes": true,
+      "white_flash_on_light_structure_rejected": true,
+      "visible_animation_activity_passes": true,
+      "sustained_transition_passes": true
+    },
+    "preference_transitions_checked": true
+  },
+  "canvas": {
+    "passed": true,
+    "backend": "canvas",
+    "atmosphere": "canvas",
+    "adapter": {
+      "info": {
+        "vendor": "apple",
+        "architecture": "metal-3",
+        "device": "",
+        "description": ""
+      }
+    },
+    "page_errors": [],
+    "frames": 96,
+    "self_test": {
+      "white_1_frames_rejected": true,
+      "white_2_frames_rejected": true,
+      "white_3_frames_rejected": true,
+      "black_1_frames_rejected": true,
+      "black_2_frames_rejected": true,
+      "black_3_frames_rejected": true,
+      "frozen_animation_rejected": true,
+      "reduced_motion_static_passes": true,
+      "white_flash_on_light_structure_rejected": true,
+      "visible_animation_activity_passes": true,
+      "sustained_transition_passes": true
+    },
+    "preference_transitions_checked": true
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "commit": "3aeb297",
+  "ui_sha256": "5cd88a95f51d924e8d7146bc3d768757294dde7aa0308acdb8f0dcd5186e05b0",
+  "method": "390x844; real v2.5.0 production hub. Custom reachable-format address, Continue, focus Linux, Tab twice to Back, Enter. No token generated.",
+  "result": {
+    "step": "STEP 1 OF 4 \u00b7 WHERE WILL IT CONNECT?",
+    "active": "STEP 1 OF 4 \u00b7 WHERE WILL IT CONNECT?",
+    "heading": true,
+    "focusVisible": true,
+    "scrollTop": 0,
+    "rect": {
+      "y": 182.0234375,
+      "height": 45
+    },
+    "body": {
+      "y": 161.0234375,
+      "height": 682.9765625
+    },
+    "visible": true
+  }
+}

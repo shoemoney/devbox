@@ -1,4 +1,4 @@
-Status: running
+Status: waiting
 
 # Light-theme run
 
@@ -43,3 +43,12 @@ Pending implementation and harness.
 - All four exact production-build temporal gates passed in production-proof-final: desktop and phone WebGPU (Apple metal-3), reduced-motion static, Canvas fallback; both live preference transitions checked in each capture, all11 injected-flash/freeze/legitimate-transition self-tests passed.
 - Binariesv2.5.0 built from9287c34; served source SHA2560b2b6fc0cfd4f54a9e0f425dbcc42c0b0c309b13ba9cc361920479e2325bb1af. Production-build gates pass; deployed gates not yet run. Live demo remainsv2.4.6.
 - Final fresh Codex round is running on production binaries/current document. Second-seat choice remains unanswered and no replacement is authorized. Release assets and rollback deployment script are prepared; publishing/deployment await completing jury scope.
+
+## Ready candidate / required jury-path decision
+- Available Codex seat stopped above-nine and flat after three fresh reviews:8.4,9.71,9.57. Final subjective floor9; no material visual or sync blocker. Its last minor focus issue is fixed in3aeb297 and independently exercised by the parent, not re-scored.
+- Exact keyboard reproduction in focus-proof/keyboard-back.json: custom address -> system -> Linux -> Tab twice -> Back/Enter; focus lands on visible step status, focus-visible=true, scrollTop0. No token generated.
+- Current production binaries built from3aeb297; source UI SHA2565cd88a95f51d924e8d7146bc3d768757294dde7aa0308acdb8f0dcd5186e05b0. All four exact production motion gates pass in production-proof-focus/summary.json, with timing preserved, both live preference transitions, ambient-only changes and injected-flash/freeze self-tests.
+- Matching immutable source and checked binaries staged in /var/tmp/devbox-light-release at3aeb297.18binary checksums pass. Deployment script prepared in /var/tmp/devbox-light-production/deploy.sh forv2.5.0; not executed. Live hub remainsv2.4.6.
+- Kimi CLI2.9.0 has no configured providers or model aliases (safe metadata-only provider-list inspection). The exact requested model could not run; no substitute/model configuration was made. The user has a pending3-path choice: fresh Sonnet (recommended cross-company), second Codex, or finish with current Codex coverage. Neither silence nor runtime-completion notifications authorize replacement.
+- hueb cleanup complete: owned source/tools/bundles/capture directories removed, capture processes absent, owned18899/19899 forwards closed and ports checked clear. No model/server/LaunchAgent or user Chrome session was stopped or changed. Local isolated test listeners and parent preview tab are closed. Retained source/proof/release assets stay on dev3.
+- Remaining authorized pipeline after jury-path choice: run requested second seat if any, address material findings, publish matching source/release/latest, deploy matching pair with rollback, cloud E2E and deployed temporal gate, record proof and final cleanup. Existing AWS post-demo teardown is separate and is not a blocker for this theme.
