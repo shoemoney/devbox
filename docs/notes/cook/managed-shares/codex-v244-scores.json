@@ -1,0 +1,46 @@
+{
+  "C1": 10,
+  "C2": 10,
+  "C3": 9,
+  "C4": 9,
+  "C5": 8,
+  "C6": 9,
+  "C7": 8,
+  "findings": [
+    {
+      "criterion": "C3",
+      "severity": "medium",
+      "where": "#/setup; 390x844 then 820x844; open Boxes and revisit after roughly 100 seconds. Evidence: shots/11-boxes-phone.png and shots/19-box-times-820.png.",
+      "saw": "build-box remained 'Connected since 39s ago · 01:07 PM' in both captures while desktop advanced from 3m 29s to 5m 9s and laptop advanced from 3m 46s to 5m 10s. The connected build-box card has a stale relative time.",
+      "fix": "Recompute every box's relative timestamps on the same ticking clock, independent of which client receives an SSE update; keep absolute connection timestamps as the source."
+    },
+    {
+      "criterion": "C4",
+      "severity": "low",
+      "where": "#/s/review244; 390x844; Delete share. Evidence: shots/06-delete-confirm-phone.png and accessibility snapshot showed the confirmation textbox active.",
+      "saw": "'Keep the share' is marked Recommended, but initial keyboard focus is on 'Type review244 to confirm', rather than on the safe option. Removal correctly focused its safe 'Keep it' option.",
+      "fix": "Initially focus Keep the share, retaining the typed-name gate and disabled destructive button; let the user explicitly move to the confirmation field."
+    },
+    {
+      "criterion": "C5",
+      "severity": "medium",
+      "where": "#/; Present at 1920x1080, then resize to 390x844. Also inspect at 820x844. Evidence: shots/17-present-shrink-390.png and shots/18-live-820.png.",
+      "saw": "All 3 box nodes and all 3 share nodes stayed inside the frame at 390, 820 and 1920. At 390 the idle footer text wraps behind/alongside WebGL2 and is cut off at the map bottom. missing244 and myapp labels are absent at 390; build-box's label is absent at 820.",
+      "fix": "Give the footer natural height with a separate badge row on phones. Reserve label lanes or provide compact labelled node chips so every node can still be identified when collision avoidance hides its canvas label."
+    },
+    {
+      "criterion": "C6",
+      "severity": "low",
+      "where": "#/; 390x844 and 1920x1080; finish share operations and wait until transfers are idle. Evidence: shots/16-present-1920.png and shots/17-present-shrink-390.png.",
+      "saw": "The idle map ends with 'Waiting for the next file.' It has no labelled next action or Recommended choice explaining how to create the next visible event. Global navigation and Show me how remain available; error recovery and empty log states were much stronger.",
+      "fix": "Offer 'Edit a file on laptop (Recommended)' with a short path hint, 'Manage shares', and a dismiss/continue-watching option in the idle state."
+    },
+    {
+      "criterion": "C7",
+      "severity": "medium",
+      "where": "#/; 1920x1080 Present after the share lifecycle and recovery tasks. Evidence: shots/16-present-1920.png.",
+      "saw": "The glowing topology and large counters look appealing, but 'Latest files' is dominated by administrative events and a zero-byte 'no file names' row after setup. The map caption says '3 boxs connected'. This makes the stage screen feel like an administration log during idle moments.",
+      "fix": "Prioritize named file transfers in Latest files, separate administrative events into a compact activity feed, use an intentional idle invitation, and correct the boxes plural."
+    }
+  ]
+}
