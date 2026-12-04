@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/shoemoney/devbox/internal/hub/dashboard"
+	"tailscale.com/client/tailscale/apitype"
 	"tailscale.com/tsnet"
 )
 
@@ -21,10 +22,13 @@ func dashboardHosts(addr string, extra []string) []string {
 		return extra
 	}
 	out := append([]string{}, extra...)
-	if host != "" && host != "0.0.0.0" && host != "::" {
+	if host != "localhost" && !net.ParseIP(host).IsLoopback() && host != "" && host != "0.0.0.0" && host != "::" {
 		return append(out, addr)
 	}
 	out = append(out, net.JoinHostPort("localhost", port), net.JoinHostPort("127.0.0.1", port), net.JoinHostPort("::1", port))
+	if host == "localhost" || net.ParseIP(host).IsLoopback() {
+		return out
+	}
 	if h, e := os.Hostname(); e == nil {
 		out = append(out, net.JoinHostPort(h, port))
 	}
@@ -112,21 +116,12 @@ func startTailnetDashboard(ctx context.Context, node *tsnet.Server, host string,
 	if port != "443" {
 		authority = net.JoinHostPort(host, port)
 	}
-	opts := dashboard.ListenerOptions{Tailnet: true, Hosts: []string{authority, net.JoinHostPort(host, port)}, WhoIs: func(ctx context.Context, remote string) (string, bool, error) {
-		who, e := lc.WhoIs(ctx, remote)
-		if e != nil {
-			return "", false, e
+	opts := dashboard.ListenerOptions{Tailnet: true, Hosts: []string{authority, net.JoinHostPort(host, port)}, WhoIs: func(ctx context.Context, remote string) (dashboard.TailnetIdentity, error) {
+		who, err := lc.WhoIs(ctx, remote)
+		if err != nil {
+			return dashboard.TailnetIdentity{}, err
 		}
-		if who.Node == nil {
-			return "", false, fmt.Errorf("missing tailnet node")
-		}
-		if len(who.Node.Tags) > 0 {
-			return strings.Join(who.Node.Tags, ","), true, nil
-		}
-		if who.UserProfile == nil || who.UserProfile.LoginName == "" {
-			return "", false, fmt.Errorf("missing tailnet user")
-		}
-		return who.UserProfile.LoginName, false, nil
+		return dashboardIdentity(who)
 	}}
 	srv := &http.Server{Handler: d.HandlerFor(opts), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
@@ -135,4 +130,25 @@ func startTailnetDashboard(ctx context.Context, node *tsnet.Server, host string,
 		}
 	}()
 	return srv, scheme + "://" + authority, nil
+}
+
+func dashboardIdentity(who *apitype.WhoIsResponse) (dashboard.TailnetIdentity, error) {
+	if who == nil || who.Node == nil {
+		return dashboard.TailnetIdentity{}, fmt.Errorf("missing tailnet node")
+	}
+	identity := dashboard.TailnetIdentity{Tagged: len(who.Node.Tags) > 0, Shared: who.Node.Sharer != 0}
+	_, identity.Capable = who.CapMap[dashboard.AdminCapability]
+	if identity.Tagged {
+		identity.Login = strings.Join(who.Node.Tags, ",")
+	} else if who.UserProfile != nil {
+		identity.Login = who.UserProfile.LoginName
+	}
+	return identity, nil
+}
+
+func dashboardLoopbackTrusted(hosts []string, public string, explicit, value bool) bool {
+	if explicit {
+		return value
+	}
+	return len(hosts) == 0 && public == ""
 }

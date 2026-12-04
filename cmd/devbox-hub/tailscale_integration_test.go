@@ -43,7 +43,8 @@ func TestEmbeddedTailnetIntegration(t *testing.T) {
 	defer cancel()
 	peer := &tsnet.Server{Dir: t.TempDir(), Hostname: "test-client", ControlURL: control.HTTPTestServer.URL, Logf: logger.Discard, UserLogf: logger.Discard}
 	t.Cleanup(func() { peer.Close() })
-	if _, err := peer.Up(ctx); err != nil {
+	peerStatus, err := peer.Up(ctx)
+	if err != nil {
 		t.Fatal(err)
 	}
 	client := peer.HTTPClient()
@@ -122,7 +123,7 @@ func TestEmbeddedTailnetIntegration(t *testing.T) {
 		// This control plane cannot issue real certificates: test HTTP fallback
 		// and the actual embedded LocalClient.WhoIs authorization path.
 		d := dashboard.New(db, "tailnet-test")
-		d.ConfigureAdmin(dashboard.AdminOptions{HubURLs: []dashboard.HubURL{{URL: endpoint}}})
+		d.ConfigureAdmin(dashboard.AdminOptions{AdminUsers: []string{peerStatus.User[peerStatus.Self.UserID].LoginName}, HubURLs: []dashboard.HubURL{{URL: endpoint}}})
 		endpointURL, _ := url.Parse(endpoint)
 		tsdash, dashURL, err := startTailnetDashboard(ctx, node, endpointURL.Hostname(), d, io.Discard)
 		if err != nil {

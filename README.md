@@ -322,9 +322,14 @@ clipboard access may be unavailable over that HTTP URL. Hub startup continues.
 
 | Dashboard connection | View | Add / delete clients |
 |---|---|---|
-| Loopback | Allowed | Allowed |
-| Tailnet listener, identified user | Allowed without token | Allowed; WhoIs user recorded in activity log |
-| Tailnet listener, tagged or unidentified node | Allowed without token | Refused unless `--dashboard-allow-tagged` |
+| Trusted loopback, no dashboard token | Allowed | Allowed |
+| Host listener with configured token (including loopback/proxy) | Token required | Same token required |
+| Loopback with `--dashboard-host` or `--dashboard-public-url`, no token | Refused by default | Refused by default |
+| Tailnet user with `--dashboard-admin-user=<login>` or explicit admin capability | Allowed without token | Allowed; configured dashboard token also required |
+| Other tailnet users (including owner/admin without a grant) | Allowed without token | Refused |
+| Shared-in tailnet node | Allowed by tailnet policy | Always refused |
+| Tagged tailnet node | Allowed without token | Requires admin capability **and** `--dashboard-allow-tagged` |
+| Unidentified tailnet caller | Allowed by tailnet policy | Refused |
 | Other host connection | Requires `--dashboard-token` | Requires the same token |
 | Any connection with `--dashboard-admin=false` | As above | Disabled |
 
@@ -343,8 +348,18 @@ it does not delete files on the client. Administration is on by default; pass
 `Content-Type: application/json`, even DELETE; browser requests must have the same
 Origin as the dashboard. Host authorities are allowlisted against the listener;
 `--dashboard-host=name:port` adds an explicit dashboard authority when needed.
-Do not expose a loopback listener through an unauthenticated proxy: the proxy is
-itself a loopback caller. Authenticate at that proxy or use the tailnet listener.
+For tailnet administration, repeat `--dashboard-admin-user=you@example.com` for
+approved login names (recommended), or grant the Tailscale application capability
+`https://devbox.shoemoney.ai/cap/dashboard-admin` to this hub through tailnet policy.
+WhoIs does not infer owner/admin roles. Shared-in nodes are always denied, even
+with an allowlist match or capability. `--dashboard-allow-tagged` only permits
+tagged nodes that also hold that capability; it never permits unidentified callers.
+
+Host listeners trust loopback without a token only when neither `--dashboard-host`
+nor `--dashboard-public-url` is configured. `--dashboard-trust-loopback=true|false`
+explicitly overrides that default; a configured token always takes precedence.
+Set a token for any reverse proxy, including proxies connecting through loopback.
+Loopback binds accept `localhost`, `127.0.0.1`, and `[::1]` at the bound port.
 Plain host HTTP transmits dashboard tokens without TLS; prefer tailnet HTTPS.
 
 `/healthz`, `/readyz`, and Prometheus `/metrics` remain on the API listener;

@@ -35,33 +35,51 @@ func adminRequest(d *Dashboard, o ListenerOptions, method, path, remote, token, 
 }
 func TestAccessMatrix(t *testing.T) {
 	for _, tc := range []struct {
-		name, remote, token, identity    string
-		tailnet, tagged, allow, disabled bool
-		view, admin                      int
+		name, remote, configured, token      string
+		identity                             TailnetIdentity
+		users                                []string
+		tailnet, untrusted, tagged, disabled bool
+		view, admin                          int
 	}{
 		{name: "loopback", remote: "127.0.0.1:123", view: 200, admin: 200},
 		{name: "ipv6 loopback", remote: "[::1]:123", view: 200, admin: 200},
-		{name: "identified tailnet", remote: "100.64.0.1:123", tailnet: true, identity: "alice@example.com", view: 200, admin: 200},
-		{name: "tagged tailnet", remote: "100.64.0.1:123", tailnet: true, identity: "tag:server", tagged: true, view: 200, admin: 403},
-		{name: "tagged override", remote: "100.64.0.1:123", tailnet: true, identity: "tag:server", tagged: true, allow: true, view: 200, admin: 200},
-		{name: "unknown tailnet", remote: "100.64.0.1:123", tailnet: true, view: 200, admin: 403},
-		{name: "unknown override", remote: "100.64.0.1:123", tailnet: true, allow: true, view: 200, admin: 200},
+		{name: "loopback token absent", remote: "127.0.0.1:123", configured: "secret", view: 401, admin: 401},
+		{name: "loopback token wrong", remote: "127.0.0.1:123", configured: "secret", token: "bad", view: 401, admin: 401},
+		{name: "loopback token", remote: "127.0.0.1:123", configured: "secret", token: "secret", view: 200, admin: 200},
+		{name: "proxy no token", remote: "127.0.0.1:123", untrusted: true, view: 401, admin: 401},
+		{name: "proxy token absent", remote: "127.0.0.1:123", untrusted: true, configured: "secret", view: 401, admin: 401},
+		{name: "proxy token", remote: "127.0.0.1:123", untrusted: true, configured: "secret", token: "secret", view: 200, admin: 200},
 		{name: "plain unauthenticated", remote: "192.0.2.1:123", view: 401, admin: 401},
-		{name: "plain token", remote: "192.0.2.1:123", token: "secret", view: 200, admin: 200},
-		{name: "plain wrong token", remote: "192.0.2.1:123", token: "bad", view: 401, admin: 401},
+		{name: "plain token", remote: "192.0.2.1:123", configured: "secret", token: "secret", view: 200, admin: 200},
+		{name: "owner without grant", tailnet: true, identity: TailnetIdentity{Login: "owner@example.com"}, view: 200, admin: 403},
+		{name: "admin without grant", tailnet: true, identity: TailnetIdentity{Login: "admin@example.com"}, view: 200, admin: 403},
+		{name: "owner explicit capability", tailnet: true, identity: TailnetIdentity{Login: "owner@example.com", Capable: true}, view: 200, admin: 200},
+		{name: "admin allowlist", tailnet: true, identity: TailnetIdentity{Login: "admin@example.com"}, users: []string{"admin@example.com"}, view: 200, admin: 200},
+		{name: "ordinary member", tailnet: true, identity: TailnetIdentity{Login: "member@example.com"}, view: 200, admin: 403},
+		{name: "allowlist hit", tailnet: true, identity: TailnetIdentity{Login: "alice@example.com"}, users: []string{"alice@example.com"}, view: 200, admin: 200},
+		{name: "allowlist miss", tailnet: true, identity: TailnetIdentity{Login: "bob@example.com"}, users: []string{"alice@example.com"}, view: 200, admin: 403},
+		{name: "shared capability and allowlist", tailnet: true, identity: TailnetIdentity{Login: "alice@example.com", Shared: true, Capable: true}, users: []string{"alice@example.com"}, view: 200, admin: 403},
+		{name: "tagged", tailnet: true, identity: TailnetIdentity{Login: "tag:server", Tagged: true}, view: 200, admin: 403},
+		{name: "tagged flag alone", tailnet: true, tagged: true, identity: TailnetIdentity{Login: "tag:server", Tagged: true}, view: 200, admin: 403},
+		{name: "tagged capability alone", tailnet: true, identity: TailnetIdentity{Login: "tag:server", Tagged: true, Capable: true}, view: 200, admin: 403},
+		{name: "tagged capability and flag", tailnet: true, tagged: true, identity: TailnetIdentity{Login: "tag:server", Tagged: true, Capable: true}, view: 200, admin: 200},
+		{name: "unknown with flag", tailnet: true, tagged: true, view: 200, admin: 403},
+		{name: "tailnet configured token absent", tailnet: true, configured: "secret", identity: TailnetIdentity{Login: "alice", Capable: true}, view: 200, admin: 403},
+		{name: "tailnet configured token present", tailnet: true, configured: "secret", token: "secret", identity: TailnetIdentity{Login: "alice", Capable: true}, view: 200, admin: 200},
+		{name: "tailnet token alone", tailnet: true, configured: "secret", token: "secret", identity: TailnetIdentity{Login: "alice"}, view: 200, admin: 403},
 		{name: "disabled local", remote: "127.0.0.1:123", disabled: true, view: 200, admin: 403},
-		{name: "disabled tailnet", remote: "100.64.0.1:123", tailnet: true, identity: "alice", disabled: true, view: 200, admin: 403},
-		{name: "disabled token", remote: "192.0.2.1:123", token: "secret", disabled: true, view: 200, admin: 403},
+		{name: "disabled tailnet", tailnet: true, identity: TailnetIdentity{Login: "alice", Capable: true}, disabled: true, view: 200, admin: 403},
+		{name: "disabled token", remote: "192.0.2.1:123", configured: "secret", token: "secret", disabled: true, view: 200, admin: 403},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := liveTest(t)
-			d.SetToken("secret")
-			d.ConfigureAdmin(AdminOptions{Disabled: tc.disabled, AllowTagged: tc.allow, HubURLs: []HubURL{{URL: "http://hub:8080"}}})
-			o := ListenerOptions{Tailnet: tc.tailnet, Hosts: []string{"hub.test"}, WhoIs: func(context.Context, string) (string, bool, error) {
-				if tc.identity == "" {
-					return "", false, errors.New("unknown")
+			d.SetToken(tc.configured)
+			d.ConfigureAdmin(AdminOptions{Disabled: tc.disabled, AllowTagged: tc.tagged, AdminUsers: tc.users, HubURLs: []HubURL{{URL: "http://hub:8080"}}})
+			o := ListenerOptions{Tailnet: tc.tailnet, UntrustedLoopback: tc.untrusted, Hosts: []string{"hub.test"}, WhoIs: func(context.Context, string) (TailnetIdentity, error) {
+				if tc.identity.Login == "" {
+					return TailnetIdentity{}, errors.New("unknown")
 				}
-				return tc.identity, tc.tagged, nil
+				return tc.identity, nil
 			}}
 			w := adminRequest(d, o, "GET", "/api/enroll", tc.remote, tc.token, "", "", "")
 			if w.Code != tc.view {
@@ -84,22 +102,19 @@ func TestAccessMatrix(t *testing.T) {
 			if w.Code == 200 {
 				drain(d)
 				rows, _ := d.db.ActivityLog(meta.ActivityFilter{Limit: 10})
-				expectedActor := tc.identity
+				actor := tc.identity.Login
 				if !tc.tailnet {
-					expectedActor = "dashboard token"
-					if strings.Contains(tc.remote, "127.0.0.1") || strings.Contains(tc.remote, "::1") {
-						expectedActor = "loopback"
+					actor = "dashboard token"
+					if tc.token == "" {
+						actor = "loopback"
 					}
-				}
-				if expectedActor == "" {
-					expectedActor = "unidentified tailnet caller"
 				}
 				var activity Activity
 				if len(rows) == 1 {
 					json.Unmarshal(rows[0].Payload, &activity)
 				}
-				if len(rows) != 1 || activity.Actor != expectedActor {
-					t.Fatalf("audit %v", rows)
+				if len(rows) != 1 || activity.Actor != actor {
+					t.Fatalf("audit %+v expected %q", activity, actor)
 				}
 			}
 		})
@@ -259,6 +274,23 @@ func TestJoinCommandsShellSafety(t *testing.T) {
 	for _, u := range []string{"http://127.0.0.1:8080", "https://hub.test/api"} {
 		if ValidateHubURL(u) != nil {
 			t.Fatalf("valid URL %q", u)
+		}
+	}
+}
+
+func TestPowerShellCurlyQuotes(t *testing.T) {
+	for _, quote := range []string{"'", "‘", "’", "‚", "‛"} {
+		input := "x" + quote + ";Start-Process calc;" + quote
+		if got, want := psQuote(input), "'x"+quote+quote+";Start-Process calc;"+quote+quote+"'"; got != want {
+			t.Fatalf("quote %q: got %q want %q", quote, got, want)
+		}
+		if ValidateHubURL("https://hub.example.com/"+input) == nil {
+			t.Fatalf("accepted quote %q", quote)
+		}
+	}
+	for _, raw := range []string{"https://hüb.test", "https://hub.test/\t", "https://hub.test/\x7f", "https://hub.test/\\evil", "https://hub.test/a b"} {
+		if ValidateHubURL(raw) == nil {
+			t.Fatalf("accepted %q", raw)
 		}
 	}
 }

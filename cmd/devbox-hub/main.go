@@ -89,7 +89,8 @@ func serveCmd() *cobra.Command {
 	var dash, accessLog bool
 	var dashTailnet, dashAdmin, dashAllowTagged bool
 	var dashPublic string
-	var dashHosts []string
+	var dashHosts, dashAdminUsers []string
+	var dashTrustLoopback bool
 	var dashRetention time.Duration
 	var dashRows int
 	var dashFiles bool
@@ -160,19 +161,20 @@ func serveCmd() *cobra.Command {
 						offeredListen = ln.Addr().String()
 					}
 				}
-				d.ConfigureAdmin(dashboard.AdminOptions{Disabled: !dashAdmin, AllowTagged: dashAllowTagged, HubURLs: hubURLs(endpoint, offeredListen, dashPublic, tailnet.Enabled), Revoke: srv.RevokeDevice})
+				d.ConfigureAdmin(dashboard.AdminOptions{Disabled: !dashAdmin, AllowTagged: dashAllowTagged, AdminUsers: dashAdminUsers, HubURLs: hubURLs(endpoint, offeredListen, dashPublic, tailnet.Enabled), Revoke: srv.RevokeDevice})
 				if dashToken != "" {
-					fmt.Fprintf(out, "🔐 dashboard token configured for non-loopback host access\n")
+					fmt.Fprintf(out, "🔐 dashboard token required for all host access and tailnet administration\n")
 				} else if !isLoopback(dashAddr) {
 					fmt.Fprintln(out, "🔐 non-loopback dashboard requests require --dashboard-token. Options: 1) set a dashboard token (recommended); 2) use loopback; 3) use --dashboard-tailscale.")
 				}
+				fmt.Fprintf(out, "🔐 dashboard admin: enabled=%t; tailnet logins=%v; capability=%s; tagged capability holders=%t; shared-in nodes=denied; host access=token or trusted loopback (trust=%t). Options: 1) set --dashboard-admin-user=<login> (repeatable, recommended); 2) grant the explicit Tailscale capability; 3) set --dashboard-admin=false for view-only. Stop: Ctrl+C.\n", dashAdmin, dashAdminUsers, dashboard.AdminCapability, dashAllowTagged, dashboardLoopbackTrusted(dashHosts, dashPublic, cmd.Flags().Changed("dashboard-trust-loopback"), dashTrustLoopback))
 				if dashTailnet {
 					var u string
 					tsdash, u, err = startTailnetDashboard(ctx, dashNode, dashName, d, out)
 					if err != nil {
 						fmt.Fprintf(out, "⚠️  tailnet dashboard unavailable: %v. Options: 1) use the local dashboard (recommended); 2) restart hub; 3) disable --dashboard-tailscale.\n", err)
 					} else {
-						fmt.Fprintf(out, "📊 tailnet dashboard live at %s (tailnet membership gates view; user identity gates admin)\n", u)
+						fmt.Fprintf(out, "📊 tailnet dashboard live at %s (tailnet policy gates view; explicit authorization gates admin)\n", u)
 					}
 				}
 
@@ -183,7 +185,7 @@ func serveCmd() *cobra.Command {
 					allowedHosts := dashboardHosts(dashAddr, dashHosts)
 					dashAddr = dashLN.Addr().String()
 					allowedHosts = append(allowedHosts, dashboardHosts(dashAddr, nil)...)
-					ds = &http.Server{Addr: dashAddr, Handler: d.HandlerFor(dashboard.ListenerOptions{Hosts: allowedHosts}), ReadHeaderTimeout: 10 * time.Second}
+					ds = &http.Server{Addr: dashAddr, Handler: d.HandlerFor(dashboard.ListenerOptions{Hosts: allowedHosts, UntrustedLoopback: !dashboardLoopbackTrusted(dashHosts, dashPublic, cmd.Flags().Changed("dashboard-trust-loopback"), dashTrustLoopback)}), ReadHeaderTimeout: 10 * time.Second}
 					defer ds.Close()
 					fmt.Fprintf(out, "📊 dashboard live at http://%s\n", dashAddr)
 					go func() {
@@ -288,7 +290,9 @@ func serveCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&dashFiles, "dashboard-record-files", true, "record file names in dashboard activity")
 	cmd.Flags().BoolVar(&dashTailnet, "dashboard-tailscale", false, "publish dashboard inside embedded Tailscale, preferring HTTPS")
 	cmd.Flags().BoolVar(&dashAdmin, "dashboard-admin", true, "allow dashboard enrollment and client revocation")
-	cmd.Flags().BoolVar(&dashAllowTagged, "dashboard-allow-tagged", false, "allow tagged or unidentified tailnet callers to administer the dashboard")
+	cmd.Flags().BoolVar(&dashAllowTagged, "dashboard-allow-tagged", false, "allow tagged tailnet nodes with the explicit dashboard admin capability; unidentified and shared-in nodes remain denied")
+	cmd.Flags().StringArrayVar(&dashAdminUsers, "dashboard-admin-user", nil, "tailnet login allowed to administer (repeatable; shared-in nodes denied)")
+	cmd.Flags().BoolVar(&dashTrustLoopback, "dashboard-trust-loopback", true, "trust loopback without a token (defaults off with dashboard-host or dashboard-public-url; configured tokens are always required)")
 	cmd.Flags().StringVar(&dashPublic, "dashboard-public-url", "", "public hub API URL offered for enrollment behind a reverse proxy")
 	cmd.Flags().StringSliceVar(&dashHosts, "dashboard-host", nil, "additional allowed dashboard Host authorities (including port)")
 	cmd.Flags().BoolVar(&dash, "dashboard", false, "serve the live web dashboard")
