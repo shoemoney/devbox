@@ -14,6 +14,7 @@ All notable changes to devbox. Newest first. Dates are release dates.
 - 📡 **LAN sync (opt-in, `[lan] enabled = true`):** boxes on the same network swap chunks directly over mutual TLS pinned to device keys, authorised by short-lived hub rosters, hash-verified, falling back to the hub.
 - 🪄 **One pasted line, then manage it from the GUI:** the dashboard's add-a-box line joins the box and always installs a per-user background service, so shares assigned later from the dashboard just arrive; it can also mount a chosen share straight away (systemd user unit on Linux; launchd and a logon task on macOS and Windows, which resume at login).
 - 🗂️ **Shares from the dashboard:** create a share (empty, or from a folder on any box), choose which boxes get it read-write or read-only, change or remove it — boxes follow on their own into `~/devbox/<share>` with no command on the box; removal keeps every file. Live per-box state (pending, syncing, error).
+- 🗑️ **Delete a share from the dashboard** (`DELETE /api/shares/{name}` with `{"confirm":"<name>"}`, admin only): every box stops syncing it and keeps every file, the share leaves the hub (blobs go to the normal GC), and the name is refused for push and publish until created again from the dashboard.
 - 📖 [tsnet walkthrough](docs/tsnet-walkthrough.md) with two-client setup and a recorded local sync and MCP demo.
 - 🏷️ `devbox join --name` and `DEVBOX_DEVICE_NAME` set a box's display name.
 - 🎬 `scripts/dashboard-demo.sh`: a throwaway hub plus three busy clients for demos.

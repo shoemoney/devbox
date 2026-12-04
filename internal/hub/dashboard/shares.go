@@ -21,6 +21,7 @@ func (d *Dashboard) SetShareManifestReader(f func(string) ([]byte, error)) { d.s
 func (d *Dashboard) shareRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/shares", d.handleShares)
 	m.HandleFunc("POST /api/shares", d.handleCreateShare)
+	m.HandleFunc("DELETE /api/shares/{name}", d.handleDeleteShare)
 	m.HandleFunc("PUT /api/clients/{id}/shares/{share}", d.handleAssignShare)
 	m.HandleFunc("DELETE /api/clients/{id}/shares/{share}", d.handleUnassignShare)
 }
@@ -222,4 +223,58 @@ func (d *Dashboard) handleUnassignShare(w http.ResponseWriter, r *http.Request) 
 	}
 	d.assignmentChanged(r, "share_unassign", id, share)
 	writeLiveJSON(w, map[string]any{"ok": true, "message": "Assignment removed. Every file stays on the box and hub."})
+}
+
+// handleDeleteShare removes a share from the hub. Boxes assigned to it stop
+// syncing and keep every file; the name is tombstoned until created again.
+func (d *Dashboard) handleDeleteShare(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	var q struct {
+		Confirm string `json:"confirm"`
+	}
+	if !shareBody(w, r, &q) {
+		return
+	}
+	if q.Confirm != name {
+		adminError(w, 400, "Type the share name exactly to confirm deleting it.")
+		return
+	}
+	var chunksOf func(string) []string
+	if d.shareManifest != nil {
+		chunksOf = func(h string) []string {
+			b, e := d.shareManifest(h)
+			if e != nil {
+				return nil
+			}
+			m, e := manifest.Unmarshal(b)
+			if e != nil {
+				return nil
+			}
+			var out []string
+			for _, f := range m.Entries {
+				out = append(out, f.Chunks...)
+			}
+			return out
+		}
+	}
+	devices, e := d.db.DeleteManagedShare(name, chunksOf)
+	if errors.Is(e, meta.ErrShareNotFound) {
+		adminError(w, 404, "Share not found; refresh shares.")
+		return
+	}
+	if e != nil {
+		adminError(w, 500, "Could not delete the share. Try again; if it keeps failing check the hub log.")
+		return
+	}
+	// Audit entry and live dashboard event (type share_delete), then one
+	// assignment event per box so open dashboards and the boxes update at once.
+	d.assignmentChanged(r, "share_delete", "", name)
+	for _, id := range devices {
+		d.Emit(Event{Type: "assignment", Device: id, Share: name, State: "removed"})
+		if d.assignmentNotify != nil {
+			d.assignmentNotify(id)
+		}
+	}
+	writeLiveJSON(w, map[string]any{"ok": true, "removed_from": len(devices),
+		"message": fmt.Sprintf("Deleted %s. %d box(es) stopped syncing it and kept every file.", name, len(devices))})
 }

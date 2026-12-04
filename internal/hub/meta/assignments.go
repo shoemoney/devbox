@@ -2,6 +2,7 @@ package meta
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 
@@ -355,6 +356,10 @@ func (d *DB) CreateManagedShare(name, device, path string) error {
 	if exists {
 		return UserError("share already exists")
 	}
+	// An explicit create clears the tombstone of a previously deleted name.
+	if _, e = tx.Exec(`DELETE FROM deleted_shares WHERE name=?`, name); e != nil {
+		return e
+	}
 	if _, e = tx.Exec(`INSERT INTO shares(name,created_by,created_at,acl_mode) VALUES(?,?,?,'explicit')`, name, "dashboard", time.Now().Unix()); e != nil {
 		return e
 	}
@@ -364,3 +369,116 @@ func (d *DB) CreateManagedShare(name, device, path string) error {
 	}
 	return tx.Commit()
 }
+
+// ErrShareDeleted is returned when a name was deleted from the dashboard and has
+// not been created again. Boxes must pick another name or ask for a re-create.
+var ErrShareDeleted = errors.New("this share was deleted from the dashboard; pick another name (recommended), or ask an admin to create it again")
+
+// ShareDeleted reports whether the name is tombstoned.
+func (d *DB) ShareDeleted(name string) (bool, error) {
+	var n int
+	e := d.sql.QueryRow(`SELECT EXISTS(SELECT 1 FROM deleted_shares WHERE name=?)`, name).Scan(&n)
+	return n == 1, e
+}
+
+// DeleteManagedShare removes a share from the hub in one transaction. Every
+// active assignment becomes desired='removed' (revision bumped, so each box
+// stops syncing and keeps its files); snapshots, members, access, manual mounts
+// and enrollment references go; the share row is replaced by a tombstone. The
+// assignment rows stay so boxes that have not caught up read desired=removed and
+// the share stays protected with no readers. chunksOf (optional) maps a manifest
+// hash to its chunk hashes so refcounts drop and the existing GC can collect the
+// blobs. It returns the devices with a managed assignment that was removed.
+func (d *DB) DeleteManagedShare(name string, chunksOf func(manifest string) []string) ([]string, error) {
+	tx, e := d.sql.Begin()
+	if e != nil {
+		return nil, e
+	}
+	defer tx.Rollback()
+	// Take the write lock first, as every other mutation does.
+	if _, e = tx.Exec(`UPDATE shares SET name=name WHERE 0`); e != nil {
+		return nil, e
+	}
+	var one int
+	if e = tx.QueryRow(`SELECT 1 FROM shares WHERE name=?`, name).Scan(&one); e != nil {
+		if errors.Is(e, sql.ErrNoRows) {
+			return nil, ErrShareNotFound
+		}
+		return nil, e
+	}
+	rows, e := tx.Query(`SELECT device FROM assignments WHERE share=? AND desired='present' AND adopted=0 ORDER BY device`, name)
+	if e != nil {
+		return nil, e
+	}
+	var devices []string
+	for rows.Next() {
+		var id string
+		if e = rows.Scan(&id); e != nil {
+			rows.Close()
+			return nil, e
+		}
+		devices = append(devices, id)
+	}
+	e = rows.Err()
+	rows.Close()
+	if e != nil {
+		return nil, e
+	}
+	// Adopted (access-only) rows are never sent to boxes; they just stop granting access.
+	if _, e = tx.Exec(`UPDATE assignments SET desired='removed',revision=revision+1,state='pending',error='',publish_from='' WHERE share=? AND desired='present'`, name); e != nil {
+		return nil, e
+	}
+	if chunksOf != nil {
+		srows, e := tx.Query(`SELECT manifest_hash FROM snapshots WHERE share=?`, name)
+		if e != nil {
+			return nil, e
+		}
+		var manifests []string
+		for srows.Next() {
+			var h string
+			if e = srows.Scan(&h); e != nil {
+				srows.Close()
+				return nil, e
+			}
+			manifests = append(manifests, h)
+		}
+		e = srows.Err()
+		srows.Close()
+		if e != nil {
+			return nil, e
+		}
+		for _, m := range manifests {
+			seen := map[string]bool{}
+			for _, h := range chunksOf(m) {
+				if seen[h] {
+					continue
+				}
+				seen[h] = true
+				if _, e = tx.Exec(`UPDATE chunks SET refcount=max(0, refcount-1) WHERE hash=?`, h); e != nil {
+					return nil, e
+				}
+			}
+		}
+	}
+	for _, q := range []string{
+		`DELETE FROM snapshots WHERE share=?`,
+		`DELETE FROM members WHERE share=?`,
+		`DELETE FROM access WHERE share=?`,
+		`DELETE FROM manual_mounts WHERE share=?`,
+		`DELETE FROM invites WHERE share=?`,
+		`DELETE FROM dashboard_known WHERE share=?`,
+		`UPDATE dashboard_enroll SET share='',path='' WHERE share=?`,
+		`DELETE FROM shares WHERE name=?`,
+	} {
+		if _, e = tx.Exec(q, name); e != nil {
+			return nil, e
+		}
+	}
+	if _, e = tx.Exec(`INSERT INTO deleted_shares(name,deleted_at) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET deleted_at=excluded.deleted_at`, name, time.Now().Unix()); e != nil {
+		return nil, e
+	}
+	return devices, tx.Commit()
+}
+
+// ErrShareNotFound is returned when a share does not exist.
+var ErrShareNotFound = errors.New("share not found")

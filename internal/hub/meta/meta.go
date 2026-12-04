@@ -181,6 +181,9 @@ CREATE INDEX snapshots_manifest ON snapshots(manifest_hash);
 	// 8: which box proved it holds a blob by uploading it. Lets a box re-use content
 	// it holds itself without being able to claim another share's blobs.
 	`CREATE TABLE blob_uploaders (device TEXT NOT NULL, hash TEXT NOT NULL, PRIMARY KEY(device,hash));`,
+	// 9: tombstones for deleted shares. A name in here is refused for publish, push
+	// and reads until the dashboard explicitly creates the share again.
+	`CREATE TABLE deleted_shares (name TEXT PRIMARY KEY, deleted_at INTEGER NOT NULL);`,
 }
 
 // Role levels on a share (higher = more authority). A device's effective write
@@ -410,6 +413,13 @@ func (d *DB) CreateShare(name, createdBy string, createdAt int64) error {
 	}
 	if e = ValidateShareName(name, names); e != nil {
 		return e
+	}
+	var gone int
+	if e = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM deleted_shares WHERE name=?)`, name).Scan(&gone); e != nil {
+		return e
+	}
+	if gone == 1 {
+		return ErrShareDeleted
 	}
 	if _, e = tx.Exec(`INSERT INTO shares(name,created_by,created_at) VALUES(?,?,?) ON CONFLICT(name) DO NOTHING`, name, createdBy, createdAt); e != nil {
 		return e

@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"sync"
 
+	"github.com/shoemoney/devbox/internal/hub/meta"
 	"github.com/shoemoney/devbox/internal/manifest"
 )
 
@@ -13,6 +14,9 @@ const errForeignContent = "this push claims content that belongs to a share this
 // mayRead applies the per-device read gate. A share without assignments keeps
 // the legacy open behaviour; one with assignments needs an active one.
 func (s *Server) mayRead(w http.ResponseWriter, device, share string) bool {
+	if s.refuseDeleted(w, share, http.StatusNotFound) {
+		return false
+	}
 	ok, err := s.db.DeviceMayRead(device, share)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "could not check access")
@@ -184,4 +188,18 @@ func (s *Server) mayHoldIndexed(device, hash, except string, uploaderOK bool) (b
 // protected share the box may not read.
 func (s *Server) mayReadBlob(device, hash string) (bool, error) {
 	return s.mayHold(device, hash, "", false)
+}
+
+// refuseDeleted answers a request naming a share that was deleted from the
+// dashboard. The name is never recreated by a box.
+func (s *Server) refuseDeleted(w http.ResponseWriter, share string, code int) bool {
+	gone, err := s.db.ShareDeleted(share)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "could not check access")
+		return true
+	}
+	if gone {
+		writeErr(w, code, meta.ErrShareDeleted.Error())
+	}
+	return gone
 }

@@ -267,3 +267,101 @@ func TestUnchangedStatusDoesNotAddIdleRequests(t *testing.T) {
 		t.Fatalf("new revision was not reported: %d", n)
 	}
 }
+
+// Deleting a share from the dashboard makes every box stop syncing it while it
+// keeps every file; the share is gone from the hub.
+func TestDeleteShareBoxesKeepFiles(t *testing.T) {
+	db, e := meta.Open(":memory:")
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer db.Close()
+	store, _ := blobstore.NewDisk(t.TempDir())
+	dash := dashboard.New(db, "test")
+	defer dash.Close()
+	h := hub.NewServer(db, store).WithDashboard(dash)
+	srv := httptest.NewServer(h.Handler())
+	defer srv.Close()
+	api := httptest.NewServer(dash.Handler())
+	defer api.Close()
+	bearerA := join(t, db, srv.URL, "A")
+	bearerB := join(t, db, srv.URL, "B")
+	devs, _ := db.Devices()
+	ids := map[string]string{}
+	for _, v := range devs {
+		ids[v.Name] = v.ID
+	}
+	base := t.TempDir()
+	source := filepath.Join(base, "source")
+	os.Mkdir(source, 0700)
+	writeF(t, source, "hello.txt", "from A")
+	da, e := New(t.TempDir(), config.Daemon{Hub: srv.URL, Bearer: bearerA, ManagedRoot: filepath.Join(base, "a")}, "A", t.Logf)
+	if e != nil {
+		t.Fatal(e)
+	}
+	dbb, e := New(t.TempDir(), config.Daemon{Hub: srv.URL, Bearer: bearerB, ManagedRoot: filepath.Join(base, "b")}, "B", t.Logf)
+	if e != nil {
+		t.Fatal(e)
+	}
+	stop := startDaemons(t, da, dbb)
+	defer stop()
+	call := func(method, path, body string) (int, string) {
+		t.Helper()
+		req, _ := http.NewRequest(method, api.URL+path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		resp, e := http.DefaultClient.Do(req)
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer resp.Body.Close()
+		var sb strings.Builder
+		buf := make([]byte, 4096)
+		for {
+			n, e := resp.Body.Read(buf)
+			sb.Write(buf[:n])
+			if e != nil {
+				break
+			}
+		}
+		return resp.StatusCode, sb.String()
+	}
+	body, _ := json.Marshal(map[string]string{"name": "project", "from_device": ids["A"], "from_path": source})
+	if st, out := call("POST", "/api/shares", string(body)); st != 200 {
+		t.Fatal(st, out)
+	}
+	if st, out := call("PUT", "/api/clients/"+ids["B"]+"/shares/project", `{"mode":"rw"}`); st != 200 {
+		t.Fatal(st, out)
+	}
+	dest := filepath.Join(base, "b", "project")
+	if !waitFor(filepath.Join(dest, "hello.txt"), "from A", 5*time.Second) {
+		t.Fatal("B did not receive the share")
+	}
+	if st, out := call("DELETE", "/api/shares/project", `{"confirm":"project"}`); st != 200 || !strings.Contains(out, `"removed_from":2`) {
+		t.Fatal(st, out)
+	}
+	deadline := time.Now().Add(8 * time.Second)
+	for {
+		as, _ := db.Assignments(ids["B"])
+		if len(as) == 1 && as[0].Desired == "removed" && as[0].State == "removed" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("B never reported removed: %+v", as)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !waitFor(filepath.Join(dest, "hello.txt"), "from A", time.Second) {
+		t.Fatal("deleting the share removed files from the box")
+	}
+	if !waitFor(filepath.Join(source, "hello.txt"), "from A", time.Second) {
+		t.Fatal("deleting the share removed files from the publisher")
+	}
+	writeF(t, source, "after.txt", "must not sync")
+	time.Sleep(500 * time.Millisecond)
+	if _, e := os.Stat(filepath.Join(dest, "after.txt")); !os.IsNotExist(e) {
+		t.Fatal("box still syncing a deleted share")
+	}
+	if _, out := call("GET", "/api/shares", ""); strings.Contains(out, `"project"`) {
+		t.Fatal("deleted share still listed: " + out)
+	}
+}

@@ -73,3 +73,63 @@ func TestShareAdminContractAndAudit(t *testing.T) {
 	}
 
 }
+
+func TestDeleteShare(t *testing.T) {
+	d := liveTest(t)
+	if e := d.db.AddDevice("box", "Laptop", []byte("public"), 1); e != nil {
+		t.Fatal(e)
+	}
+	o := ListenerOptions{Hosts: []string{"hub.test"}}
+	req := func(remote, method, path, body string) *httptest.ResponseRecorder {
+		return adminRequest(d, o, method, path, remote, "", "", "application/json", body)
+	}
+	local := func(method, path, body string, want int) string {
+		t.Helper()
+		w := req("127.0.0.1:10", method, path, body)
+		if w.Code != want {
+			t.Fatalf("%s %s: %d %s", method, path, w.Code, w.Body.String())
+		}
+		return w.Body.String()
+	}
+	local("POST", "/api/shares", `{"name":"gone","from_device":"box","from_path":"/work/gone"}`, 200)
+	if w := req("203.0.113.9:10", "DELETE", "/api/shares/gone", `{"confirm":"gone"}`); w.Code != 401 && w.Code != 403 {
+		t.Fatalf("non-admin got %d", w.Code)
+	}
+	if out := local("DELETE", "/api/shares/gone", `{"confirm":"gon"}`, 400); !strings.Contains(out, "exactly") {
+		t.Fatal(out)
+	}
+	local("DELETE", "/api/shares/gone", `{}`, 400)
+	if out := local("GET", "/api/shares", "", 200); !strings.Contains(out, `"gone"`) {
+		t.Fatal(out)
+	}
+	notified := ""
+	d.SetAssignmentNotifier(func(id string) { notified = id })
+	out := local("DELETE", "/api/shares/gone", `{"confirm":"gone"}`, 200)
+	for _, part := range []string{`"ok":true`, `"removed_from":1`, `Deleted gone. 1 box(es) stopped syncing it and kept every file.`} {
+		if !strings.Contains(out, part) {
+			t.Fatalf("missing %s in %s", part, out)
+		}
+	}
+	if notified != "box" {
+		t.Fatal("box not nudged")
+	}
+	if out := local("GET", "/api/shares", "", 200); strings.Contains(out, `"gone"`) {
+		t.Fatal(out)
+	}
+	as, _ := d.db.Assignments("box")
+	if len(as) != 1 || as[0].Desired != "removed" || as[0].Revision < 2 {
+		t.Fatalf("%+v", as)
+	}
+	local("DELETE", "/api/shares/gone", `{"confirm":"gone"}`, 404)
+	if log := local("GET", "/api/log", "", 200); !strings.Contains(log, `"type":"share_delete"`) {
+		t.Fatal(log)
+	}
+	// Explicit re-create clears the tombstone.
+	local("POST", "/api/shares", `{"name":"gone"}`, 200)
+	if out := local("GET", "/api/shares", "", 200); !strings.Contains(out, `"gone"`) {
+		t.Fatal(out)
+	}
+	if gone, _ := d.db.ShareDeleted("gone"); gone {
+		t.Fatal("tombstone not cleared")
+	}
+}

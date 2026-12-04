@@ -390,6 +390,9 @@ func (s *Server) handlePublish(w http.ResponseWriter, r *http.Request, deviceID 
 	// two concurrent publishes of "Foo"/"foo" must not both pass the check.
 	s.publishMu.Lock()
 	defer s.publishMu.Unlock()
+	if s.refuseDeleted(w, req.Share, http.StatusConflict) {
+		return
+	}
 	existing, err := s.db.ShareNames()
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
@@ -566,6 +569,9 @@ func (s *Server) handleBlob(w http.ResponseWriter, r *http.Request, deviceID str
 func (s *Server) handlePush(w http.ResponseWriter, r *http.Request, deviceID string) {
 	var req proto.PushRequest
 	if !decode(w, r, &req) {
+		return
+	}
+	if s.refuseDeleted(w, req.Share, http.StatusNotFound) {
 		return
 	}
 	// Write gate (M8a): the device's effective role must be >= editor AND its

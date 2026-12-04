@@ -191,3 +191,51 @@ func TestEnrollShareBecomesAssignmentOnJoin(t *testing.T) {
 		t.Fatalf("%+v %v", as, err)
 	}
 }
+
+// A deleted share: boxes read desired=removed, pushes and publishes fail
+// cleanly, nothing recreates the name, and an explicit create brings it back.
+func TestDeletedShareTombstone(t *testing.T) {
+	base, db := testHub(t)
+	if err := db.CreateToken(HashToken("tx"), time.Now().Unix()+3600); err != nil {
+		t.Fatal(err)
+	}
+	a := joinWith(t, base, "tx")
+	if st, body := do(t, "POST", base+proto.PathPublish, a.Bearer, mustJSON(t, proto.PublishRequest{Share: "proj"})); st != 200 {
+		t.Fatal(st, string(body))
+	}
+	if _, err := db.AssignShareAdopt(deviceOf(t, a), "proj", "/work/proj", "rw", ""); err != nil {
+		t.Fatal(err)
+	}
+	r1 := uploadSnapshot(t, base, a.Bearer, "proj", "", "one")
+	if st, b := do(t, "POST", base+proto.PathPush, a.Bearer, mustJSON(t, r1)); st != 200 {
+		t.Fatal(st, string(b))
+	}
+	devices, err := db.DeleteManagedShare("proj", nil)
+	if err != nil || len(devices) != 1 {
+		t.Fatalf("%v %v", devices, err)
+	}
+	st, body := do(t, "GET", base+proto.PathAssignments, a.Bearer, nil)
+	if st != 200 || !strings.Contains(string(body), `"removed"`) {
+		t.Fatalf("assignments %d %s", st, body)
+	}
+	r2 := uploadSnapshot(t, base, a.Bearer, "proj", r1.ManifestHash, "two")
+	if st, _ := do(t, "POST", base+proto.PathPush, a.Bearer, mustJSON(t, r2)); st != 404 && st != 403 {
+		t.Fatalf("push to deleted share: %d", st)
+	}
+	st, body = do(t, "POST", base+proto.PathPublish, a.Bearer, mustJSON(t, proto.PublishRequest{Share: "proj"}))
+	if st == 200 || !strings.Contains(string(body), "pick another name (recommended)") {
+		t.Fatalf("publish of deleted name: %d %s", st, body)
+	}
+	if st, _ := do(t, "GET", base+proto.PathHead+"?share=proj", a.Bearer, nil); st != 404 && st != 403 {
+		t.Fatalf("head of deleted share: %d", st)
+	}
+	if names, _ := db.ShareNames(); len(names) != 0 {
+		t.Fatalf("share recreated: %v", names)
+	}
+	if err := db.CreateManagedShare("proj", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if names, _ := db.ShareNames(); len(names) != 1 {
+		t.Fatalf("not re-created: %v", names)
+	}
+}
