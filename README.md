@@ -4,6 +4,16 @@
 
 ### Your working tree, everywhere. Built-in Tailscale. Built-in MCP. 🔒
 
+| | |
+|---|---|
+| 😖 **Pain** | You edit on one computer and the other three are stale. Setting up sync means config files, SSH keys and port forwarding, per machine. |
+| ✨ **Potential** | What if you pasted one line per computer, then chose from your phone which computer gets which folder, and watched every file move? |
+| ✅ **Proof** | The recording below is a real hub with four real boxes. A file from one box reached a second box in **0.055 s** on loopback in our recorded two-box proof ([measured](docs/managed-shares.md)). `curl -fsSL https://git.shoemoney.ai/shoemoney/devbox-dist/releases/download/latest/install.sh \| sh` |
+
+<img src="docs/media/hero-live.gif" alt="Phone-sized live dashboard: four boxes around a hub with file transfers flying between them" width="360">
+
+<sub>The live page on a phone. Recorded from the shipped dashboard against a real local hub; the browser used WebGL2 (the hero tries WebGPU first and falls back to WebGL2, then to a 2D canvas).</sub>
+
 Continuous file sync for developers: private networking, selective mounts,
 conflict copies, snapshot history, and structured tools for your AI coding agent.
 
@@ -133,6 +143,36 @@ working files you are editing across your machines, including uncommitted work.
 
 Start a hub, paste one line on each computer, then share folders from your phone.
 The whole walkthrough, plus a filming script, is in **[docs/demo.md](docs/demo.md)**.
+
+| Step | What you do | Recording |
+|---|---|---|
+| 1️⃣ **Start the hub** | One command on any always-on machine ([how](docs/demo.md)). Open the printed address on your phone. | <img src="docs/media/hero-live.gif" alt="Live dashboard on a phone" width="220"> |
+| 2️⃣ **Add a box** | Tap **＋ Add a box**, copy the one line (it holds a one-time join key, blurred in this recording), paste it on the computer. It joins and installs the background service. | <img src="docs/media/add-a-box.gif" alt="Adding a box: tap Add a box, copy the line with the join key blurred, the new box appears live" width="220"> |
+| 3️⃣ **Share a folder** | **Shares → ＋ New share**, pick the box and folder, **Give to boxes**. The files land in `~/devbox/<share>` with no command on the other box. | <img src="docs/media/new-share.gif" alt="Creating a share from a folder on a box, giving it to another box, and watching it sync" width="220"> |
+
+## 🗂️ Managed shares (manage everything from the dashboard)
+
+Paste once, then manage shares in the GUI, like joining nodes to a swarm. A share is a
+folder; each box can get it **read & write** or **read only**, and you can change or
+remove that at any time.
+
+<img src="docs/media/read-only-remove.gif" alt="Switching a box to read only, then removing the share from it; the box keeps its files" width="300">
+
+- **Create** a share from a folder on a box (type-ahead for the box and folder) or empty.
+- **Give to boxes** with a checklist and a read & write or read only switch per box. Nothing is preselected unless exactly one other box exists.
+- **Live state** per box: pending, then syncing, or an error with the message and a recommended fix.
+- **Remove** says plainly that the box stops syncing and **keeps every file**; *Keep it* is preselected.
+- Assigned folders live in `~/devbox/<share>` by default. Details, rules and the API are in [docs/managed-shares.md](docs/managed-shares.md).
+
+### 🙈 Nested `.devignore`
+
+Every folder can have its own `.devignore`. This is a real recording of the `devbox`
+binary: `*.log` and `cache/` are ignored at the root, and `src/.devignore` re-includes
+`keep.log`. Only the wanted files reach the second box.
+
+<img src="docs/media/devignore.gif" alt="Terminal recording: publish a folder with nested .devignore files, mount it on another box, and list the files that arrived" width="760">
+
+The tape is [docs/media/devignore.tape](docs/media/devignore.tape) (re-record with VHS).
 
 ## ⚡ Install
 
@@ -310,10 +350,17 @@ keep the earlier write-only enforcement, so use a hub for a trusted group.
 
 ## 📊 Built-in dashboard
 
-<p align="center"><img src="docs/images/dashboard.png" alt="Live devbox dashboard showing three devices and three demo shares" width="1000"></p>
+<p align="center"><img src="docs/images/dashboard-live-1440.png" alt="Live devbox dashboard at desktop size: four boxes around a hub, latest files, connected boxes" width="1000"></p>
 
-*Live hub dashboard with isolated demo data. The capture uses a local hub; it is
-not evidence of production Tailscale enrollment.*
+<p align="center"><img src="docs/images/dashboard-shares-1440.png" alt="Shares page: New share, and the myapp share syncing on four boxes" width="1000"></p>
+
+<p align="center"><img src="docs/media/log-search.gif" alt="Log page: type-ahead search for a file name, then open a matching transfer" width="300"></p>
+
+*Live hub dashboard recorded against a local hub with four real boxes; home folders
+are shown as `~`. The renderer in these captures was WebGL2 (WebGPU is tried first,
+then WebGL2, then a 2D canvas). The captures are not evidence of production Tailscale
+enrollment.* Pages: **Live**, **Boxes**, **Shares**, **Log**; tap **Show me how** for
+guided walkthroughs. LAN sync between boxes is opt-in (`[lan] enabled = true`).
 
 ```bash
 devbox-hub serve --data ./hub-data --tailscale --dashboard --dashboard-tailscale

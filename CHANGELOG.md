@@ -18,6 +18,7 @@ All notable changes to devbox. Newest first. Dates are release dates.
 - 📖 [tsnet walkthrough](docs/tsnet-walkthrough.md) with two-client setup and a recorded local sync and MCP demo.
 - 🏷️ `devbox join --name` and `DEVBOX_DEVICE_NAME` set a box's display name.
 - 🎬 `scripts/dashboard-demo.sh`: a throwaway hub plus three busy clients for demos.
+- 🎞️ **Docs with real recordings:** animated GIFs in `docs/media/` (live dashboard, add a box, share a folder, read-only and remove, log search, nested `.devignore` as a re-recordable VHS tape), recorded from a real hub with real boxes (join key blurred, home folders shown as `~`, WebGL2 renderer), used in the README and `docs/demo.md`; the README now uses fresh `docs/images/dashboard-*-1440.png` captures.
 
 ### Changed
 - 🪶 **Much lighter on big trees:** push reads only the chunks the hub is missing, unchanged files are not re-read on rescans (cached hashes with racy-timestamp protection), and pulls write up to 8 files at a time with durable fsyncs. Measured on one machine with 50,000 files (3 GiB): sender peak memory 174 MiB (was 5.3 GiB) and a full first sync in 227 s (the previous build had about 750 files across after 17 minutes).
