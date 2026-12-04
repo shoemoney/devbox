@@ -143,9 +143,11 @@ type Dashboard struct {
 // New builds a dashboard over the hub's metadata DB.
 func New(db *meta.DB, version string) *Dashboard {
 	d := &Dashboard{db: db, version: version, started: time.Now(), broker: newBroker(), lastSeen: map[string]int64{}}
-	d.logDB, d.logDBOwned, _ = db.ActivityReader()
+	if db != nil { // nil db is a handler-only dashboard (tests, auth checks)
+		d.logDB, d.logDBOwned, _ = db.ActivityReader()
+	}
 	d.initLive()
-	if d.logDB == nil {
+	if db != nil && d.logDB == nil {
 		d.live.errors.Add(1)
 	}
 	return d
