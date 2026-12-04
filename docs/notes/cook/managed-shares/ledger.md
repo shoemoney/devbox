@@ -61,3 +61,7 @@ Status: done
 - **Real cloud 1·2·3 on v2.4.1** (`e2e-cloud/transcript.txt`): two fresh Ubuntu containers each pasted the dashboard's line: install + join 0.4 s, version v2.4.1; New share from box A `~/projects/myapp`, Give to B: files on B in 0.9 s, `build/` ignored, edit on B back on A in 1.1 s; remove and delete-share clean up with files kept.
 - Best scores (Kimi round 3, blind): C1 10 · C2 9 · C3 6 · C4 10 · C5 8 · C6 10; all round-3 findings fixed afterwards (not re-scored: cap reached).
 - Residual (low, from Opus round 3): chunks only in old snapshots readable by hash; mass-delete guard only above 50 files/50%; blob_uploaders never pruned; revoked test boxes count on the demo hub.
+
+## Verification after the cap (2026-12-04 ~09:30 CST)
+- **Re-score** of the final build 0ce585e by a fresh blind Kimi (real Chrome, 390×844 + 1920×1080, drove every flow incl. delete share): **C1 10 · C2 9 · C3 10 · C4 10 · C5 9 · C6 10** (`round-4/kimi-scores.json`). Low leftovers: folder picker suggests only known roots, not the box's real subfolders (needs a box-side folder listing; future); a very long invalid share name wraps through the Recommended badge on the Create button. XSS attempt in a name rendered as text and was rejected.
+- **WebGPU on real hardware:** Chrome on hueb (Apple Metal-3 adapter) loaded the AWS hub's HTTPS dashboard at phone size: secure context, clipboard available, renderer WebGPU (`final-check/hueb-webgpu-phone.png`).

@@ -1,0 +1,24 @@
+{
+  "C1": 10,
+  "C2": 9,
+  "C3": 10,
+  "C4": 10,
+  "C5": 9,
+  "C6": 10,
+  "findings": [
+    {
+      "criterion": "C2",
+      "severity": "low",
+      "where": "#/shares at 390x844: New share → From a folder on a box → laptop → Folder on that box",
+      "saw": "Box type-ahead worked ('lap' left only laptop), but folder completion did not list existing matching subfolders. With '~/projects/' the only option was the projects root itself; typing '~/projects/review' showed 'No suggestion' even though '~/projects/review-kimi-r4' existed. The freeform path still worked.",
+      "fix": "Offer existing folder-prefix matches from the selected box, with touch and keyboard selection, while preserving freeform entry. See 28-mobile-folder-suggestions.png."
+    },
+    {
+      "criterion": "C5",
+      "severity": "low",
+      "where": "#/shares at 390x844: New share → Empty share → enter a long invalid name",
+      "saw": "The long name '<img src=x onerror=window.__xss=1>' was safely rendered as text and rejected, but the Create button's wrapped name ran through the RECOMMENDED badge, making both hard to read.",
+      "fix": "Lay out the CTA label and recommended badge in separate non-overlapping rows/grid areas, with long-name wrapping or ellipsis. See 36-mobile-injection-name.png and 37-mobile-injection-result.png."
+    }
+  ]
+}

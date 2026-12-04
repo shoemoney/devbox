@@ -1,0 +1,17 @@
+08:53:42.893 commit 0ce585e
+08:53:48.140 clients: 07f1be0a9c2d1f8a c360c1ea4b53761e 17df0186a085e374
+08:53:48.164 POST /api/shares myapp from box A ~/projects/myapp: {"name":"myapp","ok":true}  [200]
+08:53:48.191 PUT box B rw: {"adopted":0,"ok":true}  [200]
+08:53:48.211 PUT box C ro: {"adopted":0,"ok":true}  [200]
+08:53:48.335 box B got src/app.py after: 0.19s
+08:53:48.354 box C got src/app.py after: 0.2s
+08:53:51.371 box 1 app.py: /var/tmp/cook-shares.ca3i/home1/devbox/myapp/src/app.py; build/out.bin present: no-good
+08:53:51.384 box 2 app.py: /var/tmp/cook-shares.ca3i/home2/devbox/myapp/src/app.py; build/out.bin present: no-good
+08:53:51.829 edit on B seen on A: 0.43s
+08:53:57.840 read-only C edit reached A: no-good
+08:53:57.861 DELETE box B: {"message":"Assignment removed. Every file stays on the box and hub.","ok":true}  [200]
+08:54:01.869 box B files kept after removal: yes-good
+08:54:01.889 PUT box B rw again after wiping its folder: {"adopted":0,"ok":true}  [200]
+08:54:01.911 box B got files back after: 0.01s
+08:54:05.919 box A still has README.md and src/app.py: yes-good
+08:54:05.939 Dashboard for review: http://127.0.0.1:18799  (loopback = admin). Ctrl-C to stop and clean up.
