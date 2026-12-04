@@ -2520,7 +2520,7 @@ function wizCelebrate(b){
     h("div",{class:"big",role:"status",text:j.syncing?nm+" is syncing":nm+" joined"}),
     h("p",{style:"color:var(--ink2)",text:j.syncing?"Files are moving between it and the hub. You can watch them on the live map.":hasShares?"It joined the hub and has a share. This screen turns green the moment its first file moves.":"It joined the hub and the background service is installed. It has no share yet, so nothing syncs until you give it one here. This screen turns green when its first file moves."})),
     optionsList([
-      {label:"Give it a share",hint:hasShares?"It has one already. Add more, change read-write or read-only, or take one away.":"Pick from your shares, or make a new one. Paste once, then manage everything here.",,icon:"share",rec:!j.syncing,tour:"w-share-next",run:addShare},
+      {label:"Give it a share",hint:hasShares?"It has one already. Add more, change read-write or read-only, or take one away.":"Pick from your shares, or make a new one. Paste once, then manage everything here.",icon:"share",rec:!j.syncing,tour:"w-share-next",run:addShare},
       {label:"Watch it on the live map",hint:"Jumps to the dashboard, where it just arrived.",icon:"live",rec:!!j.syncing,run:()=>{ wiz.w.close(true); wizardOpen=null; wiz.w=null; S.pushed=0; go("#/",true); }},
       {label:"Add another box",icon:"plus",run:()=>{ wiz.joined=null; wiz.res=null; wiz.step=0; wiz._exp=false; wizRender(); }},
       {label:"Done",hint:"Stay on the Boxes page.",icon:"check",run:()=>wiz.w.close()}]));
