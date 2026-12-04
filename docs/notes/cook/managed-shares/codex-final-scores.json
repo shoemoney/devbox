@@ -1,0 +1,46 @@
+{
+  "C1": 10,
+  "C2": 9,
+  "C3": 10,
+  "C4": 10,
+  "C5": 7,
+  "C6": 9,
+  "C7": 9,
+  "findings": [
+    {
+      "criterion": "C2",
+      "severity": "medium",
+      "where": "#/setup/add, 390x844, step 1; shots/13-add-address-phone.png",
+      "saw": "On this loopback-only hub, the page correctly explains localhost, but tells the first-timer to type a LAN IP or Tailscale name without explaining that the hub must first listen on a reachable interface. Merely substituting an address cannot make this harness reachable from another machine. Selecting This machine only also continues to a command that later says to paste it on the new machine.",
+      "fix": "Give loopback-only setup an explicit recommended path to configure reachable listening/public address, or clearly restrict this path to another client on the same computer. Carry the same-machine warning through the command step."
+    },
+    {
+      "criterion": "C5",
+      "severity": "high",
+      "where": "#/, 390x844; open at phone size and also turn Present on at 1920x1080 then shrink to 390x844; shots/00-live-phone.png and shots/18-present-shrunk-phone.png",
+      "saw": "The map canvas fits the page, but most box/share nodes are outside its visible bounds. Only build-box and a partial share node remain visible after shrinking; laptop and desktop are available in the separate controls but absent from the map. Present itself correctly becomes inactive, and the document has no horizontal overflow (scrollWidth 390).",
+      "fix": "Recompute the scene framing/node positions to fit the canvas at every resize, reserve space for the rate and footer overlays, and keep all nodes and labels within that visible frame."
+    },
+    {
+      "criterion": "C5",
+      "severity": "medium",
+      "where": "#/shares/new, 390x844; create review-missing from ~/projects/does-not-exist-review on laptop; shots/10-missing-phone.png",
+      "saw": "The failure toast overlays the lower recovery options, including Try again and Open the share to fix the folder. The sheet scrolls and Change folder works, but the initial error state has overlapping controls.",
+      "fix": "Keep toasts outside the active sheet or reserve space for them; prefer the already-visible inline error when a modal owns the failure."
+    },
+    {
+      "criterion": "C6",
+      "severity": "low",
+      "where": "#/setup/add, 390x844, step 3 after generating Linux command; shots/14-command-phone.png",
+      "saw": "Copy the command, copy by hand, wait, back, and cancel are available, but no next action is labelled Recommended. This misses the explicit never-guess requirement even though cancellation is clearly offered and worked.",
+      "fix": "Mark Copy the command as the recommended action, then promote waiting only after copying, preserving the cancel-token exit."
+    },
+    {
+      "criterion": "C7",
+      "severity": "low",
+      "where": "#/, 1920x1080 with Present enabled after transfers settle; shots/17-present-projector.png",
+      "saw": "The neon topology, typography, and direction colors look polished, but the public-demo idle screen leads with two zero rates and Quiet. The next file appears here. Latest files also contains management/error events after successful recovery, so the audience needs narration to understand the current success.",
+      "fix": "Add a compact, truthful idle narrative such as three boxes connected and five folders syncing, distinguish recent management events from file transfers, and provide a clear presenter action to trigger a real transfer without fabricating traffic."
+    }
+  ]
+}

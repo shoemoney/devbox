@@ -2,6 +2,8 @@
 
 <p align="center"><img src="media/hero-live.gif" alt="Live dashboard on a phone" width="300"></p>
 
+🎥 **Watch it:** [a 96-second real run](media/demo-123-cloud.mp4) against a cloud hub, recorded at phone size: two fresh machines paste the line, a share is made and given from the dashboard, files land and an edit flows back. The join key is blurred.
+
 Paste one line per computer, then do everything else from the dashboard on your phone.
 No config files, no SSH, no port forwarding.
 

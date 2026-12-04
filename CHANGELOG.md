@@ -2,6 +2,12 @@
 
 All notable changes to devbox. Newest first. Dates are release dates.
 
+## [2.4.4] — 2026-12-04
+### Fixed
+- The Live map keeps every box and share inside the frame on phones, tablets and projectors, including after leaving Present mode by resizing.
+- The New share failure sheet is no longer covered by a duplicate toast; Add a box marks **Copy the command** as recommended and explains how to make a loopback-only hub reachable.
+- The quiet Live screen says what is connected and syncing; admin events in Latest files carry an "admin" tag.
+
 ## [2.4.3] — 2026-12-04
 ### Fixed
 - A new share whose source folder fails shows "couldn't start", keeps files, and recommends **Change folder** (editable, type-ahead) instead of offering to give a broken share away.
