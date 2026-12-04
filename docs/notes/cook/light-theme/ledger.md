@@ -1,4 +1,4 @@
-Status: reviewing
+Status: validating
 
 # Light-theme run
 
@@ -57,3 +57,10 @@ Pending implementation and harness.
 - Jeremy selected the fresh Sonnet reviewer alongside Codex. Independent Sonnet5.5/high review launched against unchanged3aeb297 production binaries with a fresh isolated3client fixture; no prior jury findings supplied.
 - Source/main baseline still3f74423; live hub healthv2.4.6. AWS SSM reports Online. Exact source/binary release worktree remains3aeb297.
 - Post-deploy Chrome tools/source staged on hueb in /tmp/devbox-light-deployed-src and /tmp/devbox-light-deployed-tools, bundle /tmp/devbox-light-deployed.bundle. No existing services/models/Chrome sessions stopped. Remove only these owned paths after deployed capture.
+
+## Independent second provider and final caption correction
+- Independent Sonnet review completed at9.0/10, with no blocker/major and one minor Live caption clipping finding at820/1920. Nits and honest coverage limits remain in sonnet-final.json; no new full jury round is needed for this local CSS correction.
+- Code3e0b10a gives the status its own grid row and allows wrapping; existing56 dashboard tests pass and all18 v2.5.0 targets built/checksummed. Original Codex9.57 and Sonnet9.0 scores apply to reviewed3aeb297, not a fabricated re-score of this fix.
+- Actual rebuilt-hub caption proof at390/820/1920: all idle-t scrollWidth==clientWidth, full summary visible, no page overflow; screenshots and geometry in caption-proof. Served UI SHA256c0c43f8488568822f5ede65d6408881bd31dc7b0788d258dc615fce6166aedf3.
+- Server restart killed fixture processes; same data/client IDs restored and reviewer resumed. Final fixture then upgraded to matching3e0b10a binaries. Failed first hardware retry used a mismatched forwarded port and was correctly refused by Host checks; corrected same-port18399 capture runs against real clients, not demo.
+- Deployment script now requires exact dashboard-body hash during readiness; original binary-pair rollback remains in place. Source/main, publication and deployment await final hardware production gate.

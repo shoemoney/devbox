@@ -1,0 +1,122 @@
+[
+  {
+    "width": 820,
+    "geometry": {
+      "toolIcon": {
+        "_tag": "website",
+        "pageUrl": "http://127.0.0.1:18399/?review=3e0b10a#/"
+      },
+      "value": {
+        "width": 820,
+        "clientWidth": 557,
+        "scrollWidth": 557,
+        "text": "3 boxes connected \u00b7 1 share syncing",
+        "rect": {
+          "x": 27.5,
+          "y": 438.4765625,
+          "width": 557,
+          "height": 23.0390625,
+          "top": 438.4765625,
+          "right": 584.5,
+          "bottom": 461.515625,
+          "left": 27.5
+        },
+        "footer": {
+          "x": 15.5,
+          "y": 417.5,
+          "width": 789,
+          "height": 128,
+          "top": 417.5,
+          "right": 804.5,
+          "bottom": 545.5,
+          "left": 15.5
+        },
+        "pageOverflow": false
+      }
+    },
+    "shot": {
+      "url": "http://127.0.0.1:18399/?review=3e0b10a#/",
+      "screenshotPath": "/home/shoemoney/.t3/userdata/browser-artifacts/browser-screenshot-127-0-0-1-mx9iq9jk-1525030c.png"
+    }
+  },
+  {
+    "width": 1920,
+    "geometry": {
+      "toolIcon": {
+        "_tag": "website",
+        "pageUrl": "http://127.0.0.1:18399/?review=3e0b10a#/"
+      },
+      "value": {
+        "width": 1920,
+        "clientWidth": 898,
+        "scrollWidth": 898,
+        "text": "3 boxes connected \u00b7 1 share syncing",
+        "rect": {
+          "x": 35.5,
+          "y": 937.6015625,
+          "width": 897.6015625,
+          "height": 28.796875,
+          "top": 937.6015625,
+          "right": 933.1015625,
+          "bottom": 966.3984375,
+          "left": 35.5
+        },
+        "footer": {
+          "x": 23.5,
+          "y": 919.5,
+          "width": 1166.8515625,
+          "height": 128,
+          "top": 919.5,
+          "right": 1190.3515625,
+          "bottom": 1047.5,
+          "left": 23.5
+        },
+        "pageOverflow": false
+      }
+    },
+    "shot": {
+      "url": "http://127.0.0.1:18399/?review=3e0b10a#/",
+      "screenshotPath": "/home/shoemoney/.t3/userdata/browser-artifacts/browser-screenshot-127-0-0-1-mx9iqbc7-9f3a90c2.png"
+    }
+  },
+  {
+    "width": 390,
+    "geometry": {
+      "toolIcon": {
+        "_tag": "website",
+        "pageUrl": "http://127.0.0.1:18399/?review=3e0b10a#/"
+      },
+      "value": {
+        "width": 390,
+        "clientWidth": 335,
+        "scrollWidth": 335,
+        "text": "3 boxes connected \u00b7 1 share syncing",
+        "rect": {
+          "x": 27.5,
+          "y": 476.8984375,
+          "width": 335,
+          "height": 46.078125,
+          "top": 476.8984375,
+          "right": 362.5,
+          "bottom": 522.9765625,
+          "left": 27.5
+        },
+        "footer": {
+          "x": 15.5,
+          "y": 466.8984375,
+          "width": 359,
+          "height": 174.078125,
+          "top": 466.8984375,
+          "right": 374.5,
+          "bottom": 640.9765625,
+          "left": 15.5
+        },
+        "pageOverflow": false
+      }
+    },
+    "shot": {
+      "url": "http://127.0.0.1:18399/?review=3e0b10a#/",
+      "screenshotPath": "/home/shoemoney/.t3/userdata/browser-artifacts/browser-screenshot-127-0-0-1-mx9iqbm1-b7285538.png"
+    }
+  }
+]
