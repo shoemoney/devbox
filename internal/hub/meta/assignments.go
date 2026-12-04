@@ -250,6 +250,16 @@ func (d *DB) Assignments(device string) ([]proto.Assignment, error) {
 	return out, rows.Err()
 }
 
+// AssignmentActualPath is the folder the box reported for an assignment, if any.
+func (d *DB) AssignmentActualPath(device, share string) (string, error) {
+	var p string
+	e := d.sql.QueryRow(`SELECT actual_path FROM assignments WHERE device=? AND share=?`, device, share).Scan(&p)
+	if e == sql.ErrNoRows {
+		return "", nil
+	}
+	return p, e
+}
+
 // AssignmentWritable is an extra per-device clamp, independent of principal roles.
 func (d *DB) AssignmentWritable(device, share string) (bool, error) {
 	// Until the selected source publishes its first head, other boxes must not

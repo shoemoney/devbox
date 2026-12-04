@@ -11,6 +11,7 @@ import (
 
 	"github.com/shoemoney/devbox/internal/hub/meta"
 	"github.com/shoemoney/devbox/internal/manifest"
+	"github.com/shoemoney/devbox/pkg/proto"
 )
 
 // SetAssignmentNotifier wires desired-state changes to the hub event broker.
@@ -161,20 +162,30 @@ func (d *Dashboard) handleAssignShare(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id, share := r.PathValue("id"), r.PathValue("share")
-	path := ""
-	if q.Path != nil {
+	assignments, e := d.db.Assignments(id)
+	if e != nil {
+		adminError(w, 500, "Could not read assignments.")
+		return
+	}
+	var cur *proto.Assignment
+	for i := range assignments {
+		if assignments[i].Share == share && assignments[i].Desired == "present" {
+			cur = &assignments[i]
+		}
+	}
+	path, publish := "", ""
+	if cur != nil {
+		// Changing only the mode keeps the folder and source the box already has.
+		// The dashboard shows the box's resolved folder, so treat that as "unchanged" too.
+		publish = cur.PublishFrom
+		actual, _ := d.db.AssignmentActualPath(id, share)
+		if q.Path == nil || *q.Path == cur.Path || (actual != "" && *q.Path == actual) {
+			path = cur.Path
+			q.AllowOutside = true // already accepted when it was assigned
+		}
+	}
+	if q.Path != nil && (cur == nil || path != cur.Path) {
 		path = *q.Path
-	} else {
-		assignments, e := d.db.Assignments(id)
-		if e != nil {
-			adminError(w, 500, "Could not read assignments.")
-			return
-		}
-		for _, a := range assignments {
-			if a.Share == share {
-				path = a.Path
-			}
-		}
 	}
 	if len(path) > 4096 {
 		adminError(w, 400, "Path is too long.")
@@ -186,7 +197,7 @@ func (d *Dashboard) handleAssignShare(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	adopted, e := d.db.AssignShareAdopt(id, share, path, q.Mode, "")
+	adopted, e := d.db.AssignShareAdopt(id, share, path, q.Mode, publish)
 	if e != nil {
 		shareFailure(w, e, "Could not assign the share. Try again; if it keeps failing check the hub log.")
 		return
