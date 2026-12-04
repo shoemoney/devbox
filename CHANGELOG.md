@@ -2,8 +2,13 @@
 
 All notable changes to devbox. Newest first. Dates are release dates.
 
-## [Unreleased]
+## [2.4.3] — 2026-12-04
 ### Fixed
+- A new share whose source folder fails shows "couldn't start", keeps files, and recommends **Change folder** (editable, type-ahead) instead of offering to give a broken share away.
+- Present mode no longer traps phones: it only applies on wide screens and always shows **Exit presentation**.
+- The Live share count follows the Shares page; "last activity" times keep ticking; the map caption has its own band; repeated feed events collapse; raw daemon errors show as one short line with Details.
+- Add a box never recommends a loopback hub address for another machine.
+- Share names wrap on phones instead of being cut off.
 - A deleted share's publish folder can be reused for a new share; stale ownership markers are retired while every local file is kept. Active assignments still prevent conflicting reuse.
 - Repeated identical assignment status reports no longer emit duplicate dashboard activity events.
 

@@ -1,0 +1,39 @@
+{
+  "C1": 10,
+  "C2": 8,
+  "C3": 10,
+  "C4": 10,
+  "C5": 9,
+  "C6": 8,
+  "C7": 9,
+  "findings": [
+    {
+      "criterion": "C2",
+      "severity": "medium",
+      "where": "#/setup/add, 390x844; Add a box \u2192 accept recommended address \u2192 Linux \u2192 Make my one-time command. shots/17-add-box-address.png and 18-add-box-command-token-cancelled.png",
+      "saw": "The recommended address is This machine only, http://127.0.0.1:18888. The generated command tells the user to paste it on the new machine but joins this loopback URL, which points at that new machine rather than this hub. The command was inspected and its token cancelled; it was not run.",
+      "fix": "Recommend a reachable LAN/tailnet hub URL for another machine. When only loopback is available, explain that the user must supply a reachable address and keep Continue unavailable until then."
+    },
+    {
+      "criterion": "C5",
+      "severity": "low",
+      "where": "#/shares, 390x844; create regrade-demo-new and return to Shares. shots/15-shares-phone-truncation.png",
+      "saw": "The ordinary 16-character share name regrade-demo-new is clipped to regrade-d\u2026 beside the Syncing on 1 pill. Similar prefixes cannot be distinguished from the card title without opening Details. Other tested controls remained reachable by scrolling; document scrollWidth was 390.",
+      "fix": "Let share titles wrap or put the status pill on a separate line at phone widths so the full name is visible."
+    },
+    {
+      "criterion": "C6",
+      "severity": "medium",
+      "where": "#/shares/new failure and #/s/regrade-missing, 390x844; create from ~/projects/regrade-does-not-exist. shots/13-missing-folder-failure.png and 14-folder-recovery.png",
+      "saw": "The known nonexistent-folder failure recommends Try again with the same folder. Open the share to fix the folder promises Switch the folder, but the next screen only offers a hardcoded ~/devbox/regrade-missing replacement, removal, unchanged retry, or waiting. There is no input for a corrected existing project path. Files remain safe, and exits are labelled.",
+      "fix": "Recommend Change folder, prefill an editable path picker with the failed path, and resubmit the corrected source path. Keep unchanged retry secondary and explain when it helps."
+    },
+    {
+      "criterion": "C7",
+      "severity": "low",
+      "where": "#/, 1920x1080 with Present enabled, after the missing-folder attempt. shots/23-projector-present.png",
+      "saw": "The visual map and large colored counters are appealing and readable. However, a raw publish_from/stat error with a long /var/tmp path consumes about one third of the Latest files panel, making an internal filesystem diagnostic the dominant stage activity.",
+      "fix": "Show a short plain-language error row such as laptop: folder not found, with the share name and a Details action for the full daemon diagnostic."
+    }
+  ]
+}

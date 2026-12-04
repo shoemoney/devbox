@@ -1,0 +1,74 @@
+{
+  "C1": 8,
+  "C2": 9,
+  "C3": 9,
+  "C4": 10,
+  "C5": 7,
+  "C6": 8,
+  "C7": 8,
+  "findings": [
+    {
+      "criterion": "C1",
+      "severity": "high",
+      "where": "#/shares/new, 1920x1080; create codex-review from ~/projects/codex-review, delete it, then create codex-projector from that retained folder. shots/24-projector-source-error.png",
+      "saw": "The second source assignment failed: cannot record managed folder ownership .../.devbox/managed.json: file exists. The retained folder could not be reused under a new share name through the normal create flow.",
+      "fix": "Detect a retired ownership marker and offer a safe, explicit reassignment path that preserves files; validate the source before reporting creation success."
+    },
+    {
+      "criterion": "C1",
+      "severity": "medium",
+      "where": "#/ after deleting codex-review, 1920x1080; compare Live footer with #/shares. shots/17-projector-present.png and shots/18-projector-shares.png",
+      "saw": "Live text/footer still reported 2 shares while Shares reported 1. No reload was used during the lifecycle.",
+      "fix": "Refresh the Live share total on create/delete events, or derive the total from the same active-share collection as Shares."
+    },
+    {
+      "criterion": "C2",
+      "severity": "medium",
+      "where": "#/shares/new, 390x844; select laptop, enter /var/tmp/cook-shares.zBtD/home0/projects/codex-review and create. shots/03-phone-path-refused.png",
+      "saw": "The real project folder was rejected as a system folder. The offered ~/projects/codex-review shortcut succeeded for the identical folder. Type-ahead found laptop but offered no suggestion for this new source directory. Entry point and the nine-step walkthrough were present and usable.",
+      "fix": "Normalize known home-relative absolute paths before system-folder checks, or provide a folder browser that emits an accepted path."
+    },
+    {
+      "criterion": "C3",
+      "severity": "medium",
+      "where": "#/shares at 390x844 then 1920x1080, several minutes apart. shots/02-phone-create.png and shots/18-projector-shares.png",
+      "saw": "myapp last activity remained 35s across the review while Live correctly aged its file events to minutes. Who, path, mode and sync state were otherwise visible on both Shares and Boxes.",
+      "fix": "Update relative last-activity labels on a clock, independently of SSE mutations."
+    },
+    {
+      "criterion": "C5",
+      "severity": "high",
+      "where": "#/; enable Present at 1920x1080, then resize to 390x844. shots/30-phone-present-trap.png",
+      "saw": "Present persisted on the phone: DOWNLOADING clipped at the right edge and the activity caption overflowed the hero. The Present toggle was hidden at phone width, so the user could not turn it off there.",
+      "fix": "Expose an Exit presentation control at every width, and disable or adapt presentation typography below the phone breakpoint."
+    },
+    {
+      "criterion": "C5",
+      "severity": "medium",
+      "where": "#/ at settled 390x844, normal mode after disabling Present. shots/31-phone-live-settled.png",
+      "saw": "The quiet-state caption covered the lower map; the myapp share node/label was below the usable map area behind the caption. The page had no horizontal document overflow and ordinary controls were reachable by scrolling.",
+      "fix": "Reserve a separate caption band and fit all box/share nodes inside the remaining canvas area at each viewport."
+    },
+    {
+      "criterion": "C6",
+      "severity": "high",
+      "where": "#/shares/new, 1920x1080; recreate a retained source folder under another share name. shots/24-projector-source-error.png",
+      "saw": "The success sheet said codex-projector is ready while laptop showed ERROR with a raw ownership-marker failure. Its recommended action was Give it to other boxes, which proceeds without the source working. Useful recovery actions existed later in share details but were absent from this immediate error state.",
+      "fix": "Render a source-failed state in the completion sheet, recommend opening/fixing the source assignment, and explain file-preserving recovery before offering distribution."
+    },
+    {
+      "criterion": "C6",
+      "severity": "medium",
+      "where": "#/ at 390x844 after enabling Present at 1920x1080. shots/30-phone-present-trap.png",
+      "saw": "The user had no visible way to exit presentation mode after changing to phone width; the only toggle was hidden.",
+      "fix": "Keep a labelled Exit presentation option visible and keyboard reachable, including on phones."
+    },
+    {
+      "criterion": "C7",
+      "severity": "medium",
+      "where": "#/ after normal share deletion, 1920x1080 and 390x844. shots/16-projector-live.png and shots/31-phone-live-settled.png",
+      "saw": "The neon map and color-coded boxes are attractive, but the stage feed showed duplicate identical laptop stopped syncing events for one deletion. In quiet state the moving-file area becomes a large wrapped explanation and the phone map loses the share node, reducing the polished live-demo effect.",
+      "fix": "Deduplicate assignment status events, preserve distinct administrative and daemon events with clear labels, and keep the quiet-state caption compact outside the topology."
+    }
+  ]
+}
