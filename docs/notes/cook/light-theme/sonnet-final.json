@@ -1,0 +1,100 @@
+{
+  "reviewer": "second-provider design jury seat (Sonnet 5.5), independent assessment",
+  "commit": "served build = v2.5.0 from 3aeb297 (served HTML SHA-256 matched 5cd88a95f51d924e8d7146bc3d768757294dde7aa0308acdb8f0dcd5186e05b0 at review start); repo HEAD at review time 80cbcd1, no product edits made",
+  "method": {
+    "target": "http://127.0.0.1:18399/?review=sonnet-final, isolated real3client fixture (build-box ro on myapp, desktop, laptop), own preview tab opened with reuseExistingTab:false",
+    "pages": [
+      "Live",
+      "Boxes",
+      "Shares (+ New share wizard, Give drawer, share detail drawer, remove/delete confirmations, bad-folder recovery)",
+      "Log (+ search typeahead, filter chip, empty state)",
+      "Show me how walkthrough",
+      "Add a box (steps 1-2, back, close)",
+      "tier/renderer chip"
+    ],
+    "widths": "390x844 (Live, Log, share detail sheet screenshots; Boxes/Shares/Log geometry audit), 820x1180 (Live, Boxes screenshots; all four routes geometry audit; delete-confirm), 1920x1080 (Live top/scrolled, Boxes, Shares wizard, drawers, Log, enrollment, tour)",
+    "interactions": [
+      "created share jury-sonnet from ~/projects/jury-sonnet on laptop (type-ahead box picker, auto-filled name, Create); share synced (2 files)",
+      "Give drawer: cancel (no change), then give to desktop only; desktop received README.md on disk; success sheet with Done/Watch-on-live-map",
+      "access toggle desktop to Read only: API mode ro; verified on disk that a laptop edit reached desktop and a desktop edit did NOT reach laptop",
+      "Remove desktop from share: confirmation with 'Keep it' (default, focused), cancel verified unchanged and focus returned to trigger, then confirmed; desktop state removed, files kept on disk",
+      "bad-folder recovery: gave to build-box with /etc/jury-bad, hub returned 400 with a clear 'couldn't start' sheet and three options; chose recommended default folder; build-box synced at ~/devbox/jury-sonnet",
+      "Log: typeahead suggestions, file filter (from-laptop => 3 rows), no-match state with 3 recovery actions (zzznomatch), clear filters",
+      "Add a box: step 1 address (typed LAN address), step 2 system, Back (address preserved, focus on step status at visible top), Close (focus back on trigger). 'Make my one-time command' was never pressed; no token generated or captured",
+      "Delete box confirmation opened for build-box, cancelled with Escape (clients unchanged: all 3 connected, none revoked); Revoke never pressed",
+      "Delete share: Keep (cancel) path seen, type-to-confirm with partial name left the destructive option aria-disabled, full name enabled it; deleted jury-sonnet only; toast 'Deleted jury-sonnet. 2 box(es) stopped syncing it and kept every file'",
+      "keyboard: Tab reached skip link and bottom nav with 3px solid blue focus outline in view; Escape closes drawers/dialogs",
+      "Show me how walkthrough opened, started 'Create a share' tour, step 1 spotlight on New share verified, Skip tour works"
+    ],
+    "graphics_backends_observed": "Shared preview exposes no WebGPU adapter: hero and atmosphere both fell back to WebGL2 on ANGLE/SwiftShader (software Vulkan); window.__dbxAtmos reported tier webgl2, running true, fps cap 40 and frames advancing (9,321 at ~5 min); the renderer chip honestly says 'Drawn with WebGL2 ... Fallback: webgpu: no WebGPU adapter'. Console warnings are only these expected adapter fallback messages.",
+    "hardware_evidence_reviewed": "docs/notes/cook/light-theme/production-proof-focus: summary.json (desktop, phone, reduced, canvas all passed, page_errors empty, injected white/black 1-3 frame flashes, frozen animation and white flash on light structure rejected), manifests (WebGPU provenance: vendor apple, architecture metal-3; atmosInfo tier webgpu; gpuFrames counted via queue.onSubmittedWorkDone sampled every 12th submission, which matches ~1/12 of rAF frames; canvas run tier canvas gpuFrames 0), desktop contact sheet (viewed: map active across samples, scroll, tour modal all light), ambient atmos-before/atmos-after PNGs (viewed: contour terrain and translucent cubes visibly moved/rotated between captures). Captured on ?demo=1 against a standalone production hub on hueb, so it is supplied hardware proof for the WebGPU path, not something observable in the shared preview, and not the real3client fixture. Backend identity is taken from the manifest's recorded adapter info and counters, not from navigator.gpu or stills.",
+    "tests": "go test ./internal/hub/dashboard/... -count=1 with the supplied toolchain: 56 passed in 1 package",
+    "static_checks": "served/ source has no external script/style/image URL or @import; no pink primary (only pale warm danger tints); 2 prefers-reduced-motion blocks plus JS handling (not exercised live by me)",
+    "limits_of_method": "After the preview server dropped, the parent restarted the same fixture (same HTML hash, same clients, my share already deleted); I reopened my own tab and retook motion evidence. Clip 24 (stationary 5s, 820x1180 @2x, WebGL2/SwiftShader fallback, correct source-pixel ROIs): motion_check gate PASSED with self-test (injected 1-3 frame white/black flashes rejected, frozen animation rejected). Clip 23 (3s still + smooth scroll + two route changes, run first with mis-scaled ROIs) FAILED the gate: animation-ROI was wrong, and its contact sheet shows two brief dark/grey-band episodes (~5.1s during a smooth scroll, ~10.9s during a hash route change to Boxes). I could not attribute these to the product versus the preview recorder (the repo's own graphics review documents recorder artifacts with scroll), so I do not claim a defect; the route-only re-run (clip 25) did not finish decoding and I stopped it. The supplied production hardware proof includes scroll, modal and menu interaction and passed its temporal gate. Screenshots/clips are in sonnet-final-shots/ (22 PNG, clips 23-25, motion-check-24-stationary)."
+  },
+  "scores": {
+    "Readability": 9,
+    "Visual impact": 9,
+    "Buttons and controls": 9,
+    "Icons and hierarchy": 10,
+    "Responsive usability": 8,
+    "End-to-end clarity": 9,
+    "Motion and quality": 9
+  },
+  "reasons": {
+    "Readability": "Dark navy text on white/light panels at all three widths; contrast holds on the Live hero, tables, drawers and the busy Log; small metadata (times, sizes, 'inferred') stays legible. Background never competed in my screenshots. Not 10 because the Live idle status line '3 boxes connected . N shares syncing' is truncated to a few characters at 820 and 1920 (finding 1).",
+    "Visual impact": "The supplied Metal WebGPU ambient frames show a clear, subtle 3D signature (contour terrain with translucent blue cubes) that changes visibly between captures, and the same light, blue/cyan identity carries across Live, Boxes, Shares, Log, drawers and tour. In the shared preview the WebGL2/SwiftShader fallback is fainter but still reads as depth. Not 10: in the preview the cube shards get hard-clipped at the lower edge of the hero card near the legend (visible at 390 and 820), a small compositional rough edge.",
+    "Buttons and controls": "Primary (blue gradient), secondary, danger (red outline), icon (close X, ? help), segmented Read&write/Read only (aria-pressed), type-ahead comboboxes, checkboxes, search chip and per-page select all share one light treatment; hover/focus verified (3px blue focus ring, inset ring), destructive confirm is aria-disabled with cursor not-allowed until the name is typed, safe option is always the focused 'Recommended' default. All audited controls at 390 and 820 were >=40px except the share-name heading links (30px tall, finding 2, nit). Disabled styling is subtle: the typed-confirm Delete option keeps full red text and relies on a dashed border and a 'Type the name above to enable this' line.",
+    "Icons and hierarchy": "Cloud-up (upload), cloud-down (download), share and lock/shield glyphs are consistent and always paired with words; direction is also carried by arrows (share -> hub -> box) and a 'inferred' badge with an explanatory tooltip, so it does not rely on colour; status pills (Connected, Syncing, Not sent) combine dot, colour and text. Surface hierarchy (hero, stat cards, article cards, drawers) is restrained and consistent. I found no decorative or unexplained glyph.",
+    "Responsive usability": "No horizontal overflow at 390, 820 or 1920 (scrollWidth equals clientWidth on every route; only the off-screen skip link is outside the viewport). Bottom tab bar at 390/820, top nav at 1920, share/give/enroll sheets become bottom sheets on phone with drag handle and 52px close, and keyboard focus stays in view. Deducted for finding 1 (important status text clipped to ~3 characters at 820 and 1920) and the 30px share-name links.",
+    "End-to-end clarity": "Every requested flow worked against the real clients with clear, human feedback: create from a real folder, give, Pending/Syncing status, read-only enforced on disk, remove and delete each with 'what happens' text, a safe default and a working cancel, a bad folder producing a three-option recovery sheet, Log search with typeahead and a useful empty state, enrollment address/system/back/close with focus returning to the trigger, and a guided walkthrough. Minor copy/clarity nits (finding 3 and 4) keep it from 10. Not performed: wiping a box folder to watch recovery (my delete was blocked by the tool safety check); the parent's fixture transcript already records a wipe-and-recover run.",
+    "Motion and quality": "Fallback is deliberate and honest (chip text, WebGL2 frames advancing with fps cap, no page errors; the one console error was the expected 400 from my deliberate bad-folder test). Supplied hardware proof (Metal WebGPU, frames advancing, submissions completing, temporal flicker detector passing with injected flashes rejected, reduced motion static, canvas fallback separately passing) is strong and I viewed the contact sheet and before/after frames. Not 10 because I could not observe WebGPU myself, the supplied proof was captured on ?demo=1 rather than the real client fixture, and my own fallback clips are mixed: the stationary WebGL2 clip passes the temporal gate with self-test, but a scroll/route-change clip showed two unexplained brief dark-band frames I could not attribute (see not_assessed)."
+  },
+  "overall": 9.0,
+  "findings": [
+    {
+      "criterion": "Responsive usability",
+      "severity": "minor",
+      "where": "Live hero caption (.idle-t, text '3 boxes connected . N shares syncing') beside the 'Open Shares' button, at 820x1180 and 1920x1080 (not at 390, where it wraps)",
+      "problem": "The status summary is white-space:nowrap with text-overflow:ellipsis in a flex row shared with the Open Shares button, the upload/download/share legend and the WebGL2 chip, so it is clipped to about 84px of 380px (reads '3 box...') at 820, and to 332px of 461px at 1920. There is no title or tooltip carrying the full text.",
+      "fix": "Let the caption wrap or take its own row at tablet and projector widths (as it already does at 390), or shorten it; at minimum expose the full text via title/aria so the truncation is not the only copy.",
+      "verify": "Load with 3 clients and an active share at 820x1180 and 1920x1080; in the console, the .idle-t element must have scrollWidth <= clientWidth (no ellipsis), and the full sentence must be visible in a screenshot."
+    },
+    {
+      "criterion": "Buttons and controls",
+      "severity": "nit",
+      "where": "Shares page share-name heading links (jury-sonnet, myapp) at 390 and 820",
+      "problem": "Measured 168x30 and 99x30; the card also has a 52px 'Details' button for the same destination, so this is only a duplicate small target.",
+      "fix": "Optionally pad the link vertically to >=40px.",
+      "verify": "Audit interactive elements at 390x844 on #/shares; no element under 40px."
+    },
+    {
+      "criterion": "End-to-end clarity",
+      "severity": "nit",
+      "where": "New share step 2 (#/shares/new) before the form is valid",
+      "problem": "The primary 'Create the share / Fix the note above first.' carries a 'Recommended' badge while it cannot succeed (clicking it moves focus to the first empty field, which is a good recovery). The preview line also reads 'Creates ... from a folder on the box. the box uploads it first' with a literal ellipsis and a lowercase sentence start while empty.",
+      "fix": "Optionally drop the badge until valid and capitalise/neutralise the empty-state sentence.",
+      "verify": "Open step 2 with empty fields and read the preview line and button."
+    },
+    {
+      "criterion": "End-to-end clarity",
+      "severity": "nit",
+      "where": "Give drawer error sheet after a refused outside-~/devbox folder",
+      "problem": "The same long server message is shown twice (summary banner and per-box row) and includes the raw JSON key '\"allow_outside\": true', which is developer vocabulary in a sheet aimed at non-experts. The recommended recovery action itself is clear and worked.",
+      "fix": "Show the long text once and keep the raw key out of the primary copy.",
+      "verify": "Give a share to a box with /etc/x as the folder and read the sheet at 390 wide."
+    }
+  ],
+  "not_assessed": [
+    "Live WebGPU in the shared preview: it has no adapter; fallback (WebGL2 on SwiftShader) assessed instead and kept separate from the supplied Metal hardware proof.",
+    "Reduced-motion live toggling and a Canvas-forced run by me: relied on the supplied reduced/canvas manifests and summary.json (not re-run).",
+    "Missing-folder recovery by wiping a box folder: my rm was denied by the tool safety check; only the bad-folder (outside ~/devbox) refusal path was exercised.",
+    "Add a box steps 3-4 (one-time command and finish): deliberately not pressed to avoid generating a token.",
+    "390px visual screenshots of Boxes and Shares pages and 820px of Shares/Log: covered by geometry audit and by the 1920/820 and drawer screenshots instead.",
+    "Hover on every control and the pressed state: sampled, not exhaustive.",
+    "Safari/WebKit and physical iPhone.",
+    "Whether the brief dark/grey frames in my scroll/route-change clip 23 (at ~5.1s and ~10.9s) are product flashes or preview-recorder artifacts: unresolved. Suggested verification: record only route changes (no scroll) with correct source-pixel ROIs on the production binary on hueb/Chrome and run motion_check with --self-test; the existing hardware gates did not flag it."
+  ],
+  "cleanup": "Deleted only my share jury-sonnet from the hub (UI delete with typed confirmation); removed its box-side copies under home1/devbox and home2/devbox and the extra from-laptop.txt I wrote into the source folder. The dedicated source ~/projects/jury-sonnet, the preexisting myapp fixture and all client processes were left alone. The preview server dropped once (parent restarted the same fixture; not a UI defect); my second tab was closed with t3_preview_close and status shows no tab of mine. I did not start or stop the hub.",
+  "wiki_note": "I read the wiki index and the devbox-light-theme page, which summarises earlier jury scores, before my own scoring; my scores were formed from my own observations only."
+}
