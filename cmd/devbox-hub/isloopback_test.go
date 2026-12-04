@@ -9,9 +9,9 @@ func TestIsLoopback(t *testing.T) {
 	}{
 		{"127.0.0.1:8080", true},
 		{"localhost:8080", true},
-		{":8080", true},           // empty host = all interfaces, but treated as loopback-safe by default bind
-		{"[::1]:8080", true},      // IPv6 loopback
-		{"0.0.0.0:8080", false},   // all-interfaces = non-loopback
+		{":8080", false},        // empty host binds all interfaces
+		{"[::1]:8080", true},    // IPv6 loopback
+		{"0.0.0.0:8080", false}, // all-interfaces = non-loopback
 		{"192.168.1.1:8080", false},
 		{"10.0.0.1:8080", false},
 	}

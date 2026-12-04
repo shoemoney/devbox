@@ -102,7 +102,11 @@ func TestDashboardAuth(t *testing.T) {
 
 	d := New(db, "t")
 	d.SetToken("s3cret")
-	srv := httptest.NewServer(d.Handler())
+	// Exercise the non-loopback listener policy while using an isolated local server.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.RemoteAddr = "192.0.2.1:1000"
+		d.Handler().ServeHTTP(w, r)
+	}))
 	defer srv.Close()
 	c := srv.Client()
 
