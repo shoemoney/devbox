@@ -191,6 +191,12 @@ func publishCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			g := &daemon.Guard{Dir: dir, Secret: guard, Logf: func(f string, a ...any) { fmt.Fprintf(cmd.ErrOrStderr(), f+"\n", a...) }}
+			if reason, e := g.Check(c, config.Mount{Share: share, Local: root, Hub: d.Hub}, head, ig, nil); e != nil {
+				return e
+			} else if reason != "" {
+				return fmt.Errorf("push blocked: %s", reason)
+			}
 			res, err := syncer.Push(c, root, share, "", ig, guard, head, nil)
 			if err != nil {
 				return err
@@ -267,7 +273,8 @@ func mountCmd() *cobra.Command {
 				pr, err = syncer.Pull(c, local, share, subpath, st[key], host, time.Now().UnixNano(), ig, guard, nil)
 				newBase = pr.Base
 			} else {
-				newBase, pr, err = syncer.Sync(c, local, share, subpath, st[key], host, time.Now().UnixNano(), ig, guard, nil)
+				g := &daemon.Guard{Dir: dir, Host: host, Secret: guard, Logf: func(f string, a ...any) { fmt.Fprintf(cmd.ErrOrStderr(), f+"\n", a...) }}
+				newBase, pr, err = g.Sync(c, config.Mount{Share: share, Subpath: subpath, Local: local, Hub: d.Hub}, st[key], time.Now().UnixNano(), exclude, nil)
 			}
 			if err != nil {
 				return err

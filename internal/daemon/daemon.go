@@ -40,7 +40,7 @@ type Daemon struct {
 	reported   map[string]proto.AssignmentStatus
 	// removedAcked: share -> revision of a removal the hub has acknowledged.
 	removedAcked      map[string]int64
-	statusUnsupported atomic.Bool // hub answered 404 to a status report
+	statusUnsupported atomic.Int64 // unix nanos until which status reports are skipped (hub 404)
 
 	lanEnabled     bool
 	peer           *peer.Manager
@@ -423,7 +423,7 @@ func (d *Daemon) syncMount(c *transport.Client, m config.Mount) {
 		return
 	}
 
-	newBase, pr, err := d.guardedSync(c, m, base, now, ig, hk)
+	newBase, pr, err := d.pushGuard().Sync(c, m, base, now, excludes, hk)
 	if err != nil {
 		d.logf("sync %s: %v", m.Share, err)
 		d.recordErr(m, err)

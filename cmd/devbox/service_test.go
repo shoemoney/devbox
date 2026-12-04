@@ -156,3 +156,15 @@ func TestLegacyServiceRetirePlanAndNoManager(t *testing.T) {
 		t.Fatal("bus failure not recognised")
 	}
 }
+
+func TestLegacyOnlyForDefaultConfigDir(t *testing.T) {
+	if !legacyApplies("linux", "/h", "/h/.config/devbox") || legacyApplies("linux", "/h", "/tmp/iso/devbox") {
+		t.Fatal("legacy service must only be retired for the default config dir")
+	}
+	if p, _ := planService("darwin", "/Users/u", "/Users/u/.config/devbox", "/bin/devbox", "u", "501", true); !strings.Contains(p.content, "SuccessfulExit") {
+		t.Fatal("launchd would restart a clean already-running exit")
+	}
+	if k := planKick("linux", "/h/.config/devbox", "1"); len(k) != 1 || k[0][2] != "restart" {
+		t.Fatalf("%v", k)
+	}
+}

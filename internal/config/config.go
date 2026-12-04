@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"time"
 
 	"github.com/BurntSushi/toml"
 )
@@ -173,33 +172,23 @@ func SaveState(dir string, m map[string]string) error {
 	return os.Rename(tmp, statePath(dir))
 }
 
-// lockDaemon takes a cross-process lock next to daemon.toml (O_EXCL lock file,
-// portable to Windows). A lock older than 30s belongs to a crashed process and
-// is broken. The returned func releases it.
+// lockDaemon takes an exclusive OS file lock (flock on Unix, LockFileEx on
+// Windows) on a lock file next to daemon.toml. The kernel drops it when the
+// process dies, so there is no stale-lock breaking and no way to release
+// another process's lock. The lock file itself is never removed.
 func lockDaemon(dir string) (func(), error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	lock := filepath.Join(dir, ".daemon.lock")
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		f, err := os.OpenFile(lock, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-		if err == nil {
-			f.Close()
-			return func() { os.Remove(lock) }, nil
-		}
-		if !os.IsExist(err) {
-			return nil, err
-		}
-		if st, e := os.Stat(lock); e == nil && time.Since(st.ModTime()) > 30*time.Second {
-			os.Remove(lock)
-			continue
-		}
-		if time.Now().After(deadline) {
-			return nil, err
-		}
-		time.Sleep(20 * time.Millisecond)
+	f, err := os.OpenFile(filepath.Join(dir, ".daemon.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
 	}
+	if err := lockFile(f); err != nil {
+		f.Close()
+		return nil, err
+	}
+	return func() { unlockFile(f); f.Close() }, nil
 }
 
 // UpdateDaemon re-reads daemon.toml under a file lock, applies fn to the fresh

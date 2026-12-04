@@ -10,27 +10,41 @@ import (
 	"github.com/shoemoney/devbox/internal/hooks"
 	"github.com/shoemoney/devbox/internal/ignore"
 	"github.com/shoemoney/devbox/internal/manifest"
+	"github.com/shoemoney/devbox/internal/secret"
 	"github.com/shoemoney/devbox/internal/syncer"
 	"github.com/shoemoney/devbox/internal/transport"
 )
 
-// Mass-delete guard thresholds: a push that would delete more than massDeleteMin
-// files AND more than a quarter of the share is refused until confirmed.
+// Mass-loss guard: refuse a push that deletes more than massDeleteMin files AND
+// more than half of the share, after counting moved content as present. It exists
+// for real mass loss (an emptied or wrong folder), not for branch switches or
+// clean builds.
 const (
-	massDeleteMin     = 20
-	massDeleteNum     = 1
-	massDeleteDen     = 4
+	massDeleteMin     = 50
 	allowMassDeleteFn = "allow-mass-delete"
 )
 
-// massDeleteAllowed reports whether the user explicitly confirmed a large
-// delete: DEVBOX_ALLOW_MASS_DELETE=1, or a one-shot file in the config dir
-// (touch ~/.config/devbox/allow-mass-delete).
-func (d *Daemon) massDeleteAllowed() bool {
+// Guard syncs and pushes with delete protection. The daemon and the CLI share it.
+type Guard struct {
+	Dir    string // config dir (holds the one-shot allow-mass-delete file)
+	Host   string
+	Secret *secret.Guard
+	Logf   func(string, ...any)
+}
+
+func (g *Guard) logf(f string, a ...any) {
+	if g.Logf != nil {
+		g.Logf(f, a...)
+	}
+}
+
+// massDeleteAllowed reports an explicit confirmation: DEVBOX_ALLOW_MASS_DELETE=1,
+// or a one-shot file in the config dir.
+func (g *Guard) massDeleteAllowed() bool {
 	if os.Getenv("DEVBOX_ALLOW_MASS_DELETE") == "1" {
 		return true
 	}
-	f := filepath.Join(d.dir, allowMassDeleteFn)
+	f := filepath.Join(g.Dir, allowMassDeleteFn)
 	if _, err := os.Stat(f); err == nil {
 		os.Remove(f)
 		return true
@@ -38,34 +52,40 @@ func (d *Daemon) massDeleteAllowed() bool {
 	return false
 }
 
-// deleteGuard returns a non-empty reason when pushing the local tree on top of
-// parent would delete too much. fresh means this mount had no sync base when the
-// cycle started: then no delete at all is pushed, because a missing local file
-// there says nothing about intent.
-func (d *Daemon) deleteGuard(c *transport.Client, m config.Mount, parent string, fresh bool, ig *ignore.Matcher) (string, error) {
+func contentKey(e manifest.Entry) string { return fmt.Sprint(e.Size, ":", strings.Join(e.Chunks, ",")) }
+
+// Scan compares the hub manifest at parent with the local tree. missing lists
+// every hub path (local-relative) with no file at that path; lost is the subset
+// whose content also exists nowhere locally (a move is not a loss). Skipped and
+// secret-blocked paths, and paths the ignore rules hide, count as present.
+func (g *Guard) Scan(c *transport.Client, m config.Mount, parent string, ig *ignore.Matcher, skipped []string) (missing, lost []string, total int, err error) {
 	if parent == "" {
-		return "", nil
+		return nil, nil, 0, nil
 	}
 	b, err := c.GetBlob(parent)
 	if err != nil {
-		return "", err
+		return nil, nil, 0, err
 	}
 	head, err := manifest.Unmarshal(b)
 	if err != nil {
-		return "", err
+		return nil, nil, 0, err
 	}
-	local, blocked, _, err := manifest.BuildWithSources(m.Local, ig, d.guard)
+	local, blocked, _, err := manifest.BuildWithSources(m.Local, ig, g.Secret)
 	if err != nil {
-		return "", err
+		return nil, nil, 0, err
 	}
-	have := make(map[string]bool, len(local.Entries)+len(blocked))
+	have := make(map[string]bool, len(local.Entries)+len(blocked)+len(skipped))
+	content := make(map[string]bool, len(local.Entries))
 	for _, e := range local.Entries {
 		have[e.Path] = true
+		content[contentKey(e)] = true
 	}
 	for _, p := range blocked {
 		have[p] = true
 	}
-	total, deleted := 0, 0
+	for _, p := range skipped {
+		have[p] = true
+	}
 	for _, e := range head.Entries {
 		p := e.Path
 		if m.Subpath != "" {
@@ -75,32 +95,53 @@ func (d *Daemon) deleteGuard(c *transport.Client, m config.Mount, parent string,
 			p = strings.TrimPrefix(p, m.Subpath+"/")
 		}
 		total++
-		if !have[p] && !ig.Match(p, false) {
-			deleted++
+		if have[p] || ig.Match(p, false) {
+			continue
+		}
+		missing = append(missing, p)
+		if !content[contentKey(e)] {
+			lost = append(lost, p)
 		}
 	}
-	switch {
-	case deleted == 0:
-		return "", nil
-	case fresh:
-		return fmt.Sprintf("%d of %d files from the hub are missing locally on a mount with no sync base; refusing to push deletes", deleted, total), nil
-	case deleted > massDeleteMin && deleted*massDeleteDen > total*massDeleteNum:
-		if d.massDeleteAllowed() {
-			d.logf("⚠️  %s: mass delete of %d/%d files confirmed", m.Share, deleted, total)
-			return "", nil
-		}
-		return fmt.Sprintf("push would delete %d of %d files; refusing. If intended, run with DEVBOX_ALLOW_MASS_DELETE=1 or create %s", deleted, total, filepath.Join(d.dir, allowMassDeleteFn)), nil
-	}
-	return "", nil
+	return missing, lost, total, nil
 }
 
-// guardedSync is syncer.Sync with a delete guard between the pull and the push,
-// enforced here so no hub (old or new) can be sent a destructive snapshot.
-func (d *Daemon) guardedSync(c *transport.Client, m config.Mount, base string, now int64, ig *ignore.Matcher, hk *hooks.Runner) (string, syncer.PullResult, error) {
+// Check returns a non-empty reason when pushing would be a mass loss.
+func (g *Guard) Check(c *transport.Client, m config.Mount, parent string, ig *ignore.Matcher, skipped []string) (string, error) {
+	_, lost, total, err := g.Scan(c, m, parent, ig, skipped)
+	if err != nil || !(len(lost) > massDeleteMin && len(lost)*2 > total) {
+		return "", err
+	}
+	if g.massDeleteAllowed() {
+		g.logf("⚠️  %s: mass delete of %d/%d files confirmed", m.Share, len(lost), total)
+		return "", nil
+	}
+	return fmt.Sprintf("push would delete %d of %d files; refusing. If intended, run with DEVBOX_ALLOW_MASS_DELETE=1 or create %s", len(lost), total, filepath.Join(g.Dir, allowMassDeleteFn)), nil
+}
+
+// protectPatterns turns paths into anchored ignore patterns. A path the matcher
+// ignores is carried forward from the parent snapshot instead of being deleted.
+func protectPatterns(paths []string) []string {
+	r := strings.NewReplacer(`\`, `\\`, "*", `\*`, "?", `\?`, "[", `\[`, "]", `\]`, "!", `\!`, "#", `\#`, " ", `\ `)
+	out := make([]string, len(paths))
+	for i, p := range paths {
+		out[i] = "/" + r.Replace(p)
+	}
+	return out
+}
+
+// Sync is syncer.Sync with delete protection between the pull and the push.
+// With no base (fresh mount, restored state) the push adds and changes files but
+// never deletes: whatever the pull could not place locally is carried forward.
+// Otherwise only real mass loss is refused.
+func (g *Guard) Sync(c *transport.Client, m config.Mount, base string, now int64, excludes []string, hk *hooks.Runner) (string, syncer.PullResult, error) {
+	ig, err := syncer.LoadIgnoreWith(m.Local, excludes)
+	if err != nil {
+		return base, syncer.PullResult{}, err
+	}
 	fresh := base == ""
-	start := base
 	for attempt := 0; attempt < 5; attempt++ {
-		pr, err := syncer.Pull(c, m.Local, m.Share, m.Subpath, base, d.host, now, ig, d.guard, hk)
+		pr, err := syncer.Pull(c, m.Local, m.Share, m.Subpath, base, g.Host, now, ig, g.Secret, hk)
 		if err != nil {
 			return base, pr, err
 		}
@@ -108,18 +149,33 @@ func (d *Daemon) guardedSync(c *transport.Client, m config.Mount, base string, n
 			return base, pr, nil
 		}
 		base = pr.Base
-		reason, err := d.deleteGuard(c, m, base, fresh, ig)
-		if err != nil {
-			return base, pr, err
-		}
-		if reason != "" {
-			d.logf("🛑 %s: %s", m.Share, reason)
-			if fresh {
-				base = start // keep "no base" so the next cycle is a pull again
+		pushIg := ig
+		protect := append([]string{}, pr.Skipped...) // never delete what this box could not place
+		if fresh {
+			missing, _, _, err := g.Scan(c, m, base, ig, pr.Skipped)
+			if err != nil {
+				return base, pr, err
 			}
-			return base, pr, fmt.Errorf("push blocked: %s", reason)
+			if len(missing) > 0 {
+				g.logf("%s: %d hub files are not present locally; pushing without deleting them", m.Share, len(missing))
+				protect = append(protect, missing...)
+			}
+		} else {
+			reason, err := g.Check(c, m, base, ig, pr.Skipped)
+			if err != nil {
+				return base, pr, err
+			}
+			if reason != "" {
+				g.logf("🛑 %s: %s", m.Share, reason)
+				return base, pr, fmt.Errorf("push blocked: %s", reason)
+			}
 		}
-		push, err := syncer.Push(c, m.Local, m.Share, m.Subpath, ig, d.guard, base, hk)
+		if len(protect) > 0 {
+			if pushIg, err = syncer.LoadIgnoreWith(m.Local, append(append([]string{}, excludes...), protectPatterns(protect)...)); err != nil {
+				return base, pr, err
+			}
+		}
+		push, err := syncer.Push(c, m.Local, m.Share, m.Subpath, pushIg, g.Secret, base, hk)
 		if err != nil {
 			return base, pr, err
 		}
@@ -132,4 +188,8 @@ func (d *Daemon) guardedSync(c *transport.Client, m config.Mount, base string, n
 		return push.Snapshot, pr, nil
 	}
 	return base, syncer.PullResult{}, fmt.Errorf("sync: too many conflict retries")
+}
+
+func (d *Daemon) pushGuard() *Guard {
+	return &Guard{Dir: d.dir, Host: d.host, Secret: d.guard, Logf: d.logf}
 }

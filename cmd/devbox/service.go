@@ -87,7 +87,7 @@ func planService(platform, home, dir, exe, username, uid string, install bool) (
 	case "darwin":
 		label := "ai.shoemoney." + name
 		p.path = filepath.Join(home, "Library", "LaunchAgents", label+".plist")
-		p.content = `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>Label</key><string>` + label + `</string><key>ProgramArguments</key><array><string>` + serviceXML(exe) + `</string><string>service</string><string>run</string><string>` + serviceXML(xdg) + `</string></array><key>RunAtLoad</key><true/><key>KeepAlive</key><true/><key>ThrottleInterval</key><integer>5</integer></dict></plist>`
+		p.content = `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>Label</key><string>` + label + `</string><key>ProgramArguments</key><array><string>` + serviceXML(exe) + `</string><string>service</string><string>run</string><string>` + serviceXML(xdg) + `</string></array><key>RunAtLoad</key><true/><key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict><key>ThrottleInterval</key><integer>5</integer></dict></plist>`
 		domain := "gui/" + uid
 		if install {
 			p.commands = [][]string{{"launchctl", "bootstrap", domain, p.path}}
@@ -124,17 +124,43 @@ func planLegacyService(platform, home, dir, uid string) servicePlan {
 		p.path = filepath.Join(home, "Library", "LaunchAgents", label+".plist")
 		p.commands = [][]string{{"launchctl", "bootout", "gui/" + uid + "/" + label}}
 	case "windows":
-		p.commands = [][]string{{"powershell.exe", "-NoProfile", "-NonInteractive", "-Command", `Stop-ScheduledTask -TaskName 'devbox' -ErrorAction SilentlyContinue; Unregister-ScheduledTask -TaskName 'devbox' -Confirm:$false -ErrorAction SilentlyContinue`}}
+		p.commands = [][]string{{"powershell.exe", "-NoProfile", "-NonInteractive", "-Command", `if (Get-ScheduledTask -TaskName 'devbox' -ErrorAction SilentlyContinue) { Stop-ScheduledTask -TaskName 'devbox' -ErrorAction SilentlyContinue; Unregister-ScheduledTask -TaskName 'devbox' -Confirm:$false -ErrorAction SilentlyContinue }`}}
 	}
 	return p
 }
 
+// planKick restarts the per-config service after the legacy one released the pidfile.
+func planKick(platform, dir, uid string) [][]string {
+	name := serviceName(dir)
+	switch platform {
+	case "linux":
+		return [][]string{{"systemctl", "--user", "restart", name + ".service"}}
+	case "darwin":
+		return [][]string{{"launchctl", "kickstart", "-k", "gui/" + uid + "/ai.shoemoney." + name}}
+	case "windows":
+		return [][]string{{"powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "Start-ScheduledTask -TaskName " + servicePS(name)}}
+	}
+	return nil
+}
+
 // retireLegacyService removes the old single-name service, best effort: it is
 // only acted on when its file exists (linux/macOS) and failures never block install.
-func retireLegacyService(p servicePlan) {
+// The legacy services ran `devbox start` on the default config dir, so they only
+// conflict with a service for that same dir.
+func legacyApplies(platform, home, dir string) bool {
+	def := filepath.Join(home, ".config", "devbox")
+	if platform == "windows" {
+		if b, err := os.UserConfigDir(); err == nil {
+			def = filepath.Join(b, "devbox")
+		}
+	}
+	return filepath.Clean(dir) == filepath.Clean(def)
+}
+
+func retireLegacyService(p servicePlan) bool {
 	if p.path != "" {
 		if _, err := os.Stat(p.path); err != nil {
-			return
+			return false
 		}
 	}
 	for _, args := range p.commands {
@@ -143,6 +169,7 @@ func retireLegacyService(p servicePlan) {
 	if p.path != "" {
 		_ = os.Remove(p.path)
 	}
+	return true
 }
 
 var noManagerPattern = regexp.MustCompile(`(?i)failed to connect to bus|not been booted with systemd|system has not been booted|XDG_RUNTIME_DIR|no medium found|executable file not found|no such file or directory|connection refused|could not find domain|bootstrap failed.*(input/output|domain does not support)`)
@@ -214,9 +241,6 @@ func serviceCmd() *cobra.Command {
 			if install && noUserManager(runtime.GOOS, exec.LookPath, os.Getenv) {
 				return noUserManagerError("systemctl or XDG_RUNTIME_DIR missing")
 			}
-			if install {
-				retireLegacyService(planLegacyService(runtime.GOOS, home, dir, u.Uid))
-			}
 			if install && p.path != "" {
 				if err = os.MkdirAll(filepath.Dir(p.path), 0700); err != nil {
 					return err
@@ -241,6 +265,15 @@ func serviceCmd() *cobra.Command {
 						return noUserManagerError(strings.TrimSpace(string(b)))
 					}
 					return fmt.Errorf("%s: %w: %s\nOptions: [1 recommended] fix the user service/session and retry devbox service %s; [2] run devbox start in the foreground; [3] exit and inspect with devbox doctor", args[0], e, b, cmd.Name())
+				}
+			}
+			if install && legacyApplies(runtime.GOOS, home, dir) {
+				// Only now that the new service is up: never leave a box with none.
+				if retireLegacyService(planLegacyService(runtime.GOOS, home, dir, u.Uid)) {
+					// The new service may have bounced off the old one's pidfile.
+					for _, args := range planKick(runtime.GOOS, dir, u.Uid) {
+						_ = exec.Command(args[0], args[1:]...).Run()
+					}
 				}
 			}
 			if !install && p.path != "" {
@@ -276,6 +309,9 @@ func serviceCmd() *cobra.Command {
 			// Another daemon owns this config. Exit 75 so the unit (which lists it in
 			// RestartPreventExitStatus) stays down instead of crash-looping.
 			fmt.Fprintln(cmd.ErrOrStderr(), "devbox is already running for this config; not starting a second copy")
+			if runtime.GOOS == "darwin" {
+				os.Exit(0) // launchd KeepAlive/SuccessfulExit=false: a clean exit stays down
+			}
 			os.Exit(75)
 		}
 		return startCmd().RunE(cmd, nil)

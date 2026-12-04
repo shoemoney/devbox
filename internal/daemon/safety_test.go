@@ -133,8 +133,7 @@ func seedShare(t *testing.T, n int) (*Daemon, config.Mount, *transport.Client, s
 	m := config.Mount{Share: "s", Local: local, Hub: srv.URL}
 	c := transport.New(srv.URL)
 	c.SetBearer(bearer)
-	ig, _ := ignoreFor(m)
-	if _, _, e := d.guardedSync(c, m, "", 1, ig, nil); e != nil {
+	if _, _, e := d.pushGuard().Sync(c, m, "", 1, nil, nil); e != nil {
 		t.Fatal(e)
 	}
 	return d, m, c, local
@@ -142,23 +141,30 @@ func seedShare(t *testing.T, n int) (*Daemon, config.Mount, *transport.Client, s
 
 func ignoreFor(m config.Mount) (*ignore.Matcher, error) { return ignore.Load(m.Local, nil) }
 
-func TestDeleteGuardBlocksMassDeleteAndAllowsConfirmed(t *testing.T) {
-	d, m, c, local := seedShare(t, 40)
+func TestMassDeleteGuard(t *testing.T) {
+	d, m, c, local := seedShare(t, 120)
 	head, _ := c.Head("s")
-	for i := 0; i < 30; i++ {
-		os.Remove(filepath.Join(local, fmt.Sprintf("f%03d.txt", i)))
+	g := d.pushGuard()
+	// Moving most files into a subfolder is a move, not a loss.
+	for i := 0; i < 100; i++ {
+		os.MkdirAll(filepath.Join(local, "moved"), 0o755)
+		os.Rename(filepath.Join(local, fmt.Sprintf("f%03d.txt", i)), filepath.Join(local, "moved", fmt.Sprintf("f%03d.txt", i)))
 	}
-	ig, _ := ignoreFor(m)
-	_, _, err := d.guardedSync(c, m, head, 2, ig, nil)
+	if _, _, err := g.Sync(c, m, head, 2, nil, nil); err != nil {
+		t.Fatalf("mass move blocked: %v", err)
+	}
+	head, _ = c.Head("s")
+	// Real loss: 100 of 120 contents gone.
+	os.RemoveAll(filepath.Join(local, "moved"))
+	_, _, err := g.Sync(c, m, head, 3, nil, nil)
 	if err == nil || !strings.Contains(err.Error(), "push blocked") {
 		t.Fatalf("mass delete not blocked: %v", err)
 	}
 	if h, _ := c.Head("s"); h != head {
 		t.Fatal("hub head advanced despite the guard")
 	}
-	// Confirmation file is one-shot and lets the delete through.
 	os.WriteFile(filepath.Join(d.dir, allowMassDeleteFn), nil, 0600)
-	if _, _, err = d.guardedSync(c, m, head, 3, ig, nil); err != nil {
+	if _, _, err = g.Sync(c, m, head, 4, nil, nil); err != nil {
 		t.Fatalf("confirmed delete refused: %v", err)
 	}
 	if _, e := os.Stat(filepath.Join(d.dir, allowMassDeleteFn)); !os.IsNotExist(e) {
@@ -166,34 +172,43 @@ func TestDeleteGuardBlocksMassDeleteAndAllowsConfirmed(t *testing.T) {
 	}
 }
 
-func TestDeleteGuardSmallDeletesPassAndFreshNeverDeletes(t *testing.T) {
+func TestSmallAndMediumDeletesPass(t *testing.T) {
 	d, m, c, local := seedShare(t, 40)
 	head, _ := c.Head("s")
-	ig, _ := ignoreFor(m)
-	os.Remove(filepath.Join(local, "f000.txt")) // ordinary delete: 1 of 40
-	if _, _, err := d.guardedSync(c, m, head, 2, ig, nil); err != nil {
-		t.Fatalf("small delete blocked: %v", err)
+	for i := 0; i < 30; i++ { // 75% of a small share, but under 50 files
+		os.Remove(filepath.Join(local, fmt.Sprintf("f%03d.txt", i)))
 	}
-	// No base: a missing file must be restored by the pull, never pushed as a delete.
-	head, _ = c.Head("s")
+	if _, _, err := d.pushGuard().Sync(c, m, head, 2, nil, nil); err != nil {
+		t.Fatalf("delete under the file floor blocked: %v", err)
+	}
+}
+
+// With no base the push adds and changes but never deletes, and never stalls,
+// even when a hub file cannot be placed locally.
+func TestFreshBaseNeverDeletesAndNeverStalls(t *testing.T) {
+	d, m, c, local := seedShare(t, 10)
+	head, _ := c.Head("s")
+	// An unwritable hub path: a directory squats where the file belongs.
 	os.Remove(filepath.Join(local, "f001.txt"))
-	if _, _, err := d.guardedSync(c, m, "", 3, ig, nil); err != nil {
-		t.Fatal(err)
-	}
-	if h, _ := c.Head("s"); h != head {
-		t.Fatal("no-base sync changed the hub head")
-	}
-	if _, e := os.Stat(filepath.Join(local, "f001.txt")); e != nil {
-		t.Fatal("pull did not restore the missing file")
-	}
-	// Direct check of the fresh rule when pull cannot restore (file withheld locally).
-	reason, err := d.deleteGuard(c, m, head, true, ig)
-	if err != nil || reason != "" {
-		t.Fatalf("restored tree should pass: %q %v", reason, err)
-	}
+	os.Mkdir(filepath.Join(local, "f001.txt"), 0o755)
 	os.Remove(filepath.Join(local, "f002.txt"))
-	if reason, _ = d.deleteGuard(c, m, head, true, ig); reason == "" {
-		t.Fatal("fresh mount allowed a delete")
+	writeF(t, local, "new.txt", "added offline")
+	nb, _, err := d.pushGuard().Sync(c, m, "", 5, nil, nil)
+	if err != nil {
+		t.Fatalf("fresh sync stalled: %v", err)
+	}
+	if nb == "" || nb == head {
+		t.Fatalf("fresh sync pushed nothing (base %q head %q)", nb, head)
+	}
+	blob, _ := c.GetBlob(nb)
+	man := string(blob)
+	for _, want := range []string{"f001.txt", "f002.txt", "new.txt"} {
+		if !strings.Contains(man, want) {
+			t.Fatalf("%s missing from pushed manifest (deleted or not added)", want)
+		}
+	}
+	if _, e := os.Stat(filepath.Join(local, "f002.txt")); e != nil {
+		t.Fatal("pull did not restore the missing file")
 	}
 }
 
@@ -232,6 +247,10 @@ func TestPathPolicy(t *testing.T) {
 		{Share: "s", Mode: "rw", Path: filepath.Join(home, "elsewhere")},            // outside root
 		{Share: "s", Mode: "rw", PublishFrom: mk(filepath.Join(home, ".ssh"))},      // dot-folder
 		{Share: "s", Mode: "rw", PublishFrom: "/etc"},                               // system dir
+		{Share: "s", Mode: "rw", PublishFrom: filepath.Dir(home)},                   // contains home
+		{Share: "s", Mode: "rw", PublishFrom: "/home"},
+		{Share: "s", Mode: "rw", PublishFrom: mk(filepath.Join(home, "Library", "LaunchAgents"))},
+		{Share: "s", Mode: "rw", PublishFrom: mk(filepath.Join(home, "bin"))},
 	} {
 		if _, e := d.prepareManaged(a); e == nil {
 			t.Errorf("accepted %+v", a)
@@ -239,6 +258,17 @@ func TestPathPolicy(t *testing.T) {
 	}
 	if _, e := d.prepareManaged(proto.Assignment{Share: "ok", Mode: "rw", Path: filepath.Join(home, "devbox", "ok")}); e != nil {
 		t.Fatalf("managed root path refused: %v", e)
+	}
+	// A publish source outside ~/devbox is fine, and hub files never land in its dot-dirs.
+	empty := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`{"head":""}`)) }))
+	defer empty.Close()
+	d2, _ := New(t.TempDir(), config.Daemon{Hub: empty.URL, Bearer: "b"}, "t", t.Logf)
+	pm, e := d2.prepareManaged(proto.Assignment{Share: "pub", Mode: "rw", PublishFrom: mk(filepath.Join(home, "projects", "x"))})
+	if e != nil {
+		t.Fatalf("publish source outside ~/devbox refused: %v", e)
+	}
+	if len(pm.Exclude) != 1 || pm.Exclude[0] != ".*/" {
+		t.Fatalf("publish mount may write into dot-folders: %+v", pm.Exclude)
 	}
 	// Local opt-in lifts containment but not the dot-folder rule.
 	d.cfg.AllowAnyPath = true
@@ -266,5 +296,104 @@ func TestStatusUnsupportedCachedAndRemovalNotRepeated(t *testing.T) {
 	d.recordSync(m)
 	if n := posts.Load(); n != 1 {
 		t.Fatalf("posted %d times after a 404, want 1", n)
+	}
+	// A proxy 404 with another body does not switch reports off.
+	d2, _ := New(t.TempDir(), config.Daemon{Hub: srv.URL, Bearer: "b"}, "t", t.Logf)
+	if d2.noteStatusErr(fmt.Errorf("devbox: <html>bad gateway page</html> (status 404)")) {
+		t.Fatal("foreign 404 treated as unsupported")
+	}
+	// The verdict expires.
+	d.statusUnsupported.Store(time.Now().Add(-time.Second).UnixNano())
+	if d.statusUnsupportedNow() {
+		t.Fatal("unsupported verdict never expires")
+	}
+}
+
+// A restart must keep every sync base: an offline delete stays deleted and an
+// offline edit is pushed, with no resurrected file and no conflict copy.
+func TestRestartKeepsBasesOfflineDeleteAndEdit(t *testing.T) {
+	db, _ := meta.Open(":memory:")
+	defer db.Close()
+	store, _ := blobstore.NewDisk(t.TempDir())
+	dash := dashboard.New(db, "test")
+	defer dash.Close()
+	srv := httptest.NewServer(hub.NewServer(db, store).WithDashboard(dash).Handler())
+	defer srv.Close()
+	api := httptest.NewServer(dash.Handler())
+	defer api.Close()
+	bearerA := join(t, db, srv.URL, "A")
+	bearerB := join(t, db, srv.URL, "B")
+	devs, _ := db.Devices()
+	ids := map[string]string{}
+	for _, v := range devs {
+		ids[v.Name] = v.ID
+	}
+	base := t.TempDir()
+	source := filepath.Join(base, "source")
+	os.Mkdir(source, 0700)
+	writeF(t, source, "keep.txt", "keep")
+	writeF(t, source, "gone.txt", "gone")
+	writeF(t, source, "edit.txt", "v1")
+	da, _ := New(t.TempDir(), config.Daemon{Hub: srv.URL, Bearer: bearerA, ManagedRoot: filepath.Join(base, "a")}, "A", t.Logf)
+	bdir := t.TempDir()
+	cfgB := config.Daemon{Hub: srv.URL, Bearer: bearerB, ManagedRoot: filepath.Join(base, "b")}
+	config.SaveDaemon(bdir, cfgB)
+	startB := func() (*Daemon, func()) {
+		cfg, _ := config.LoadDaemon(bdir)
+		d, e := New(bdir, cfg, "B", t.Logf)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return d, startDaemons(t, d)
+	}
+	stopA := startDaemons(t, da)
+	defer stopA()
+	_, stopB := startB()
+	call := func(method, path, body string) {
+		req, _ := http.NewRequest(method, api.URL+path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		resp, e := http.DefaultClient.Do(req)
+		if e != nil || resp.StatusCode != 200 {
+			t.Fatalf("%s %s: %v %v", method, path, e, resp)
+		}
+		resp.Body.Close()
+	}
+	b, _ := json.Marshal(map[string]string{"name": "project", "from_device": ids["A"], "from_path": source})
+	call("POST", "/api/shares", string(b))
+	call("PUT", "/api/clients/"+ids["B"]+"/shares/project", `{"mode":"rw"}`)
+	dest := filepath.Join(base, "b", "project")
+	if !waitFor(filepath.Join(dest, "edit.txt"), "v1", 5*time.Second) || !waitFor(filepath.Join(dest, "gone.txt"), "gone", 5*time.Second) {
+		t.Fatal("initial download failed")
+	}
+	time.Sleep(600 * time.Millisecond)
+	stopB()
+	// Offline changes on B.
+	os.Remove(filepath.Join(dest, "gone.txt"))
+	writeF(t, dest, "edit.txt", "v2 offline")
+	_, stopB2 := startB()
+	defer stopB2()
+	if !waitFor(filepath.Join(source, "edit.txt"), "v2 offline", 6*time.Second) {
+		t.Fatal("offline edit did not reach the source")
+	}
+	deadline := time.Now().Add(6 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, e := os.Stat(filepath.Join(source, "gone.txt")); os.IsNotExist(e) {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if _, e := os.Stat(filepath.Join(source, "gone.txt")); !os.IsNotExist(e) {
+		t.Fatal("offline delete was not propagated")
+	}
+	if _, e := os.Stat(filepath.Join(dest, "gone.txt")); !os.IsNotExist(e) {
+		t.Fatal("deleted file was resurrected on restart")
+	}
+	for _, root := range []string{dest, source} {
+		ents, _ := os.ReadDir(root)
+		for _, e := range ents {
+			if strings.Contains(e.Name(), "conflict") {
+				t.Fatalf("conflict copy %s in %s", e.Name(), root)
+			}
+		}
 	}
 }

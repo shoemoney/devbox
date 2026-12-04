@@ -47,7 +47,7 @@ func (d *Daemon) runManaged(ctx context.Context) {
 	}
 	c := d.management
 	report := func(s proto.AssignmentStatus) bool {
-		if d.statusUnsupported.Load() {
+		if d.statusUnsupportedNow() {
 			return true // older hub without the status endpoint; nothing to retry
 		}
 		rctx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -192,6 +192,15 @@ func (d *Daemon) runManaged(ctx context.Context) {
 					}
 					continue
 				}
+				// A restart starts with no workers, so a known mount arrives here too.
+				// Its base must survive when the same folder (still carrying our
+				// ownership marker) is being resumed; anything else is a new mount.
+				resumed := false
+				if current != nil {
+					if _, e := os.Stat(filepath.Join(current.Local, ".devbox", "managed.json")); e == nil {
+						resumed = true
+					}
+				}
 				m, e := d.prepareManaged(a)
 				if e != nil {
 					status.State = "error"
@@ -205,7 +214,12 @@ func (d *Daemon) runManaged(ctx context.Context) {
 				// A new mount never inherits a base left by an earlier mount of the
 				// same path (older versions kept it forever): an empty base makes the
 				// first sync a pull, and missing local files can never read as deletes.
-				d.clearBase(m)
+				if !(resumed && current.Local == m.Local) {
+					d.clearBase(m)
+					if current != nil {
+						d.clearBase(*current)
+					}
+				}
 				d.cfg.Mounts = append(d.cfg.Mounts, m)
 				if e = d.saveManaged(); e != nil {
 					status.State = "error"
@@ -256,12 +270,28 @@ func (d *Daemon) clearBase(m config.Mount) {
 	}
 }
 
+const statusUnsupportedFor = 10 * time.Minute
+
+func (d *Daemon) statusUnsupportedNow() bool {
+	until := d.statusUnsupported.Load()
+	if until == 0 {
+		return false
+	}
+	if time.Now().UnixNano() > until {
+		d.statusUnsupported.Store(0)
+		return false
+	}
+	return true
+}
+
 // noteStatusErr remembers that the hub has no status endpoint (404), so the
 // daemon stops posting a doomed request after every sync.
 func (d *Daemon) noteStatusErr(e error) bool {
-	if e != nil && strings.Contains(e.Error(), "(status 404)") {
-		if !d.statusUnsupported.Swap(true) {
-			d.logf("hub does not support assignment status reports; not reporting again")
+	// Only the router's own "404 page not found" counts; a proxy hiccup with some
+	// other 404 body must not switch reports off, and the verdict expires.
+	if e != nil && strings.Contains(e.Error(), "404 page not found (status 404)") {
+		if d.statusUnsupported.Swap(time.Now().Add(statusUnsupportedFor).UnixNano()) == 0 {
+			d.logf("hub does not support assignment status reports; pausing them for %s", statusUnsupportedFor)
 		}
 		return true
 	}
@@ -338,10 +368,26 @@ func (d *Daemon) checkPathPolicy(root, home string, publish bool) error {
 	if inside && !publish {
 		return nil
 	}
+	// Never a folder that contains the home directory (/, /home, /Users,
+	// C:\Users, the parent of home), whatever the mode.
+	if overlaps(root, home) {
+		return fmt.Errorf("refusing %s: it contains the home directory; choose a project folder", root)
+	}
+	for _, u := range userRoots {
+		if strings.EqualFold(root, u) {
+			return fmt.Errorf("refusing %s: it holds every user's home", root)
+		}
+	}
 	if r, e := filepath.Rel(home, root); e == nil && r != "." && !strings.HasPrefix(r, "..") {
-		for _, part := range strings.Split(filepath.ToSlash(r), "/") {
+		parts := strings.Split(filepath.ToSlash(r), "/")
+		for _, part := range parts {
 			if strings.HasPrefix(part, ".") {
 				return fmt.Errorf("refusing %s: dot-folders under the home directory hold credentials and startup files", root)
+			}
+		}
+		for _, danger := range []string{"Library", "bin", "AppData"} {
+			if strings.EqualFold(parts[0], danger) {
+				return fmt.Errorf("refusing %s: ~/%s holds startup items and executables", root, danger)
 			}
 		}
 	}
@@ -350,6 +396,8 @@ func (d *Daemon) checkPathPolicy(root, home string, publish bool) error {
 	}
 	return nil
 }
+
+var userRoots = []string{"/home", "/Users", "/root", `C:\Users`}
 
 var systemDirs = []string{"/etc", "/usr", "/bin", "/sbin", "/lib", "/lib64", "/boot", "/dev", "/proc", "/sys", "/root", "/var/lib", "/var/log", "/var/spool",
 	"/System", "/Library", "/private/etc", "/private/var/db", "/Applications", `C:\Windows`, `C:\Program Files`, `C:\Program Files (x86)`, `C:\ProgramData`}
@@ -479,11 +527,17 @@ func (d *Daemon) prepareManaged(a proto.Assignment) (config.Mount, error) {
 	if e != nil {
 		return m, fmt.Errorf("cannot record managed folder ownership: %w", e)
 	}
-	return config.Mount{Share: a.Share, Local: root, Hub: d.cfg.Hub, ReadOnly: a.Mode == "ro", Managed: true, Revision: a.Revision}, nil
+	mount := config.Mount{Share: a.Share, Local: root, Hub: d.cfg.Hub, ReadOnly: a.Mode == "ro", Managed: true, Revision: a.Revision}
+	if a.PublishFrom != "" {
+		// The source is an existing project folder: hub content must never be
+		// written into its dot-directories (.git/hooks, .ssh, .vscode tasks).
+		mount.Exclude = []string{".*/"}
+	}
+	return mount, nil
 }
 
 func (d *Daemon) reportMount(m config.Mount, state, message string) {
-	if d.cfg.Hub == "" || m.Hub != d.cfg.Hub || d.statusUnsupported.Load() {
+	if d.cfg.Hub == "" || m.Hub != d.cfg.Hub || d.statusUnsupportedNow() {
 		return
 	}
 	if !m.Managed {
