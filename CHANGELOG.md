@@ -2,6 +2,12 @@
 
 All notable changes to devbox. Newest first. Dates are release dates.
 
+## [2.5.1] — 2026-12-04
+### Fixed
+- Empty mobile dashboard onboarding now flows between the transfer header and renderer footer, preventing overlap with Show me how.
+### Added
+- A compact accessible GitHub star link beside Live.
+
 ## [2.5.0] — 2026-12-04
 ### Added
 - A white dashboard theme with crisp dark typography and a faint, dimensional WebGPU landscape: lit contour terrain, drifting translucent boxes, and gentle pointer/scroll response. WebGL2 and Canvas fallbacks keep the same visual identity.

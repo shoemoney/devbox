@@ -117,6 +117,9 @@ svg.i{width:1.1em;height:1.1em;flex:none;fill:currentColor;stroke:none;vertical-
 .hbtn:hover{border-color:var(--accent);transform:translateY(-1px);box-shadow:var(--lift2)}
 .hbtn:active{transform:translateY(1px) scale(.97)}
 .hbtn span{display:none}
+.hbtn.github-star{flex:none;width:48px;padding:0}
+.hbtn.github-star svg.i{color:#9c6100}
+@media(max-width:379px){.top .brand b{display:none}}
 .hbtn.pr{display:none}
 html.present .hbtn.pr{display:inline-flex}
 html.present .hbtn.pr span{display:inline}
@@ -203,6 +206,14 @@ html.present .hbtn.pr span{display:inline}
 .hero-empty .box{pointer-events:auto;width:min(520px,100%);padding:16px;border-radius:var(--r2);background:#fff;border:1.5px solid var(--edge2);box-shadow:0 20px 44px -22px rgba(14,40,100,.6)}
 .hero-empty h3{font-size:var(--t-h3);margin-bottom:6px}
 .hero-empty p{color:var(--ink2);font-size:var(--t-body);margin-bottom:10px}
+
+/* Empty onboarding grows with its controls rather than sharing fixed overlays. */
+.hero:has(>.hero-empty:not([hidden])){display:flex;flex-direction:column;height:auto!important}
+.hero:has(>.hero-empty:not([hidden]))>.hero-top{position:relative;flex:none}
+.hero-empty:not([hidden]){position:relative;inset:auto;align-items:center;padding:20px 14px;flex:1 0 auto}
+.hero:has(>.hero-empty:not([hidden]))>.hero-foot{position:relative;flex:none;min-height:68px}
+.hero:has(>.hero-empty:not([hidden])) .hero-foot .now{display:none}
+
 .hero-tip{position:absolute;left:12px;right:12px;top:50%;transform:translateY(-50%);pointer-events:none}
 
 .strip{display:flex;flex-wrap:wrap;gap:8px;padding:2px;margin:0 -2px}
@@ -672,6 +683,7 @@ html.present #v-front .hero{height:calc(100dvh - 120px)}
   </a>
   <div class="sp"></div>
   <div class="conn" id="conn" role="status" aria-live="polite"><i class="dot"></i><span id="connTxt">connecting</span></div>
+  <a class="hbtn github-star" id="githubStar" href="https://github.com/shoemoney/devbox" target="_blank" rel="noopener noreferrer" aria-label="Star devbox on GitHub (opens in a new tab)" title="Star on GitHub"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2.5 2.94 5.96 6.58.96-4.76 4.64 1.12 6.55L12 17.52l-5.88 3.09 1.12-6.55L2.48 9.42l6.58-.96z"/></svg></a>
   <button class="hbtn" id="tourBtn" data-tour="help" aria-haspopup="dialog"><svg class="i"><use href="#i-help"/></svg><span>Show me how</span><b class="sr">Show me how</b></button>
   <button class="hbtn pr" id="presentBtn" type="button" aria-pressed="false" title="Bigger text for a projector"><svg class="i"><use href="#i-monitor"/></svg><span>Present</span></button>
   <nav class="tabs" aria-label="Pages">
