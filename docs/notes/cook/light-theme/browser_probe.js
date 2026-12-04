@@ -1,0 +1,8 @@
+// Run with T3 preview_evaluate on each route/viewport, saving its JSON result.
+(()=>{
+ const visible=e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);return r.width>2&&r.height>2&&s.display!=='none'&&s.visibility!=='hidden'&&+s.opacity>.05&&s.clip!=='rect(0px, 0px, 0px, 0px)'};
+ const text=e=>(e.innerText||e.textContent||'').trim().replace(/\s+/g,' ').slice(0,100);
+ const controls=[...document.querySelectorAll('button,a,input,select,textarea,[role=button]')].filter(visible).map(e=>{const s=getComputedStyle(e),r=e.getBoundingClientRect();return {tag:e.tagName,label:e.getAttribute('aria-label')||text(e),class:e.className,font:parseFloat(s.fontSize),color:s.color,bg:s.backgroundColor,border:s.borderColor,outline:s.outline,width:Math.round(r.width),height:Math.round(r.height),disabled:e.disabled||e.getAttribute('aria-disabled')==='true',x:Math.round(r.x),y:Math.round(r.y)}});
+ const small=[...document.querySelectorAll('body *')].filter(e=>e.namespaceURI==='http://www.w3.org/1999/xhtml'&&visible(e)&&[...e.childNodes].some(n=>n.nodeType===3&&n.textContent.trim())).map(e=>({label:text(e),font:parseFloat(getComputedStyle(e).fontSize),tag:e.tagName,class:e.className})).filter(e=>e.label&&e.font<18);
+ return {url:location.href,viewport:{width:innerWidth,height:innerHeight},scrollWidth:document.documentElement.scrollWidth,renderer:document.documentElement.dataset.renderer,ambient:document.documentElement.dataset.ambient||null,bodyBackground:getComputedStyle(document.body).backgroundColor,colorScheme:getComputedStyle(document.documentElement).colorScheme,controls,smallText:small,canvases:[...document.querySelectorAll('canvas')].map(e=>({id:e.id,width:e.width,height:e.height,visible:visible(e),label:e.getAttribute('aria-label')}))};
+})()
