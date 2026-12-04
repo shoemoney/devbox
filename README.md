@@ -245,8 +245,9 @@ port 8080. A Tailscale login does not replace a devbox join token.
 
 Tailscale mode accepts a wildcard listen address and serves that port on its own
 node only. An explicit host such as `127.0.0.1:8080` is rejected instead of being
-silently overridden. The optional dashboard remains a separate host listener
-(default `127.0.0.1:8099`); `--tailscale` does not publish it to the tailnet.
+silently overridden. The optional dashboard has a separate host listener
+(default `127.0.0.1:8099`); add `--dashboard --dashboard-tailscale` to publish it
+inside the embedded node too.
 
 ## 🌐 Regular networking
 
@@ -306,14 +307,48 @@ planned, so use a hub for a trusted group rather than mutually untrusted tenants
 not evidence of production Tailscale enrollment.*
 
 ```bash
-devbox-hub serve --data ./hub-data --tailscale --dashboard
-# Dashboard: http://127.0.0.1:8099 on the hub host
+devbox-hub serve --data ./hub-data --tailscale --dashboard --dashboard-tailscale
+# Open the printed https://<hub-tailnet-name> URL from any tailnet device.
+# Local dashboard also remains at http://127.0.0.1:8099
 ```
 
 The dashboard shows devices, shares, transfers, and conflicts. It is optional,
-separate from the API, and local by default. Use `--dashboard-token` when exposing
-it beyond loopback. `/healthz`, `/readyz`, and Prometheus `/metrics` are available
-on the API listener; `--metrics-token` can restrict metrics access.
+separate from the API, and local by default. `--dashboard-tailscale` requires both
+`--tailscale` and `--dashboard`. Enable MagicDNS and HTTPS in your
+[Tailscale DNS settings](https://tailscale.com/admin/dns) for a real certificate.
+If certificate issuance fails, only the dashboard falls back to tailnet HTTP on
+port 8099; startup prints the final URL and recovery options. WebGPU and browser
+clipboard access may be unavailable over that HTTP URL. Hub startup continues.
+
+| Dashboard connection | View | Add / delete clients |
+|---|---|---|
+| Loopback | Allowed | Allowed |
+| Tailnet listener, identified user | Allowed without token | Allowed; WhoIs user recorded in activity log |
+| Tailnet listener, tagged or unidentified node | Allowed without token | Refused unless `--dashboard-allow-tagged` |
+| Other host connection | Requires `--dashboard-token` | Requires the same token |
+| Any connection with `--dashboard-admin=false` | As above | Disabled |
+
+Use **Add client** to choose a hub URL and copy a Linux, macOS, or Windows command.
+The command installs the client if missing, then runs `devbox join`. Enrollment
+tokens expire after ten minutes, work once, and can be cancelled while pending.
+Only the mint response contains the token; viewers, logs and events never receive
+it. Tailnet hub addresses are recommended first. `--dashboard-public-url` adds a
+public **hub API** URL for reverse-proxy deployments. Loopback hub URLs are labelled
+“This machine only”; they cannot enroll a different machine.
+
+Use a client's **Delete** action to revoke its bearer immediately and close all of
+its live event streams. This keeps its history and share configuration for audit;
+it does not delete files on the client. Administration is on by default; pass
+`--dashboard-admin=false` for a view-only dashboard. Every mutation requires
+`Content-Type: application/json`, even DELETE; browser requests must have the same
+Origin as the dashboard. Host authorities are allowlisted against the listener;
+`--dashboard-host=name:port` adds an explicit dashboard authority when needed.
+Do not expose a loopback listener through an unauthenticated proxy: the proxy is
+itself a loopback caller. Authenticate at that proxy or use the tailnet listener.
+Plain host HTTP transmits dashboard tokens without TLS; prefer tailnet HTTPS.
+
+`/healthz`, `/readyz`, and Prometheus `/metrics` remain on the API listener;
+`--metrics-token` can restrict metrics access.
 
 The dashboard APIs expose live wire bytes and rates (including gzip), connected
 client streams, per-client transfer history and a persistent activity log.
@@ -327,7 +362,7 @@ File paths are visible by default. Pass `--dashboard-record-files=false` to omit
 names from new records while retaining counts and sizes. Existing log rows keep
 their names until pruned. Retention defaults to seven days and 10,000 rows; change
 it with `--dashboard-log-retention=168h` and `--dashboard-log-max-rows=10000`.
-All dashboard APIs and the SSE feed use the existing dashboard token gate.
+All dashboard APIs and the SSE feed enforce the connection access rules above.
 
 Run `scripts/dashboard-demo.sh` for a disposable local hub and three syncing
 clients generating mixed-size file edits and deletions. It prints its dashboard
