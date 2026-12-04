@@ -1,11 +1,13 @@
 package ignore
 
 import (
+	"errors"
 	"os"
 	"path"
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 )
 
 // A tree loads only the ancestor directories of queried paths. It never opens
@@ -86,7 +88,7 @@ func (t *tree) load(dir string) *Matcher {
 	defer func() { t.scopes[dir] = m }()
 	name := filepath.Join(t.root, filepath.FromSlash(dir), ".devignore")
 	info, err := os.Lstat(name)
-	if os.IsNotExist(err) {
+	if os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR) {
 		t.cache.Lock()
 		delete(t.cache.entries, name)
 		t.cache.Unlock()
@@ -107,6 +109,10 @@ func (t *tree) load(dir string) *Matcher {
 		return m
 	}
 	b, err := os.ReadFile(name)
+	if os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR) {
+		delete(t.cache.entries, name)
+		return m
+	}
 	if err != nil {
 		t.err = err
 		return m

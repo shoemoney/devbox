@@ -50,6 +50,13 @@ func Build(root string, ig *ignore.Matcher, guard *secret.Guard) (Manifest, []st
 			return nil
 		}
 		rel = filepath.ToSlash(rel)
+		// Mount bookkeeping is private even when filtering is disabled.
+		if rel == ".devbox" {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
 
 		if d.IsDir() {
 			if ig != nil && ig.Match(rel, true) {

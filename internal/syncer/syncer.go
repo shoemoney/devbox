@@ -72,8 +72,15 @@ func Push(c *transport.Client, root, share, subpath string, ig *ignore.Matcher, 
 	// Splice the local subtree into the full share manifest, carrying forward any
 	// parent-head entry this device can't see because of its own ignore rules (a
 	// device-local exclude must never delete a path from the shared head).
-	fullM, err := splice(c, localM, subpath, parent, ig, blocked)
+	w, err := loadWithheld(root, share, subpath)
 	if err != nil {
+		return Result{}, err
+	}
+	fullM, err := splice(c, localM, subpath, parent, ig, blocked, w)
+	if err != nil {
+		return Result{}, err
+	}
+	if err := w.save(root, share, subpath); err != nil {
 		return Result{}, err
 	}
 	manBytes, err := fullM.Marshal()
@@ -145,15 +152,16 @@ func Push(c *transport.Client, root, share, subpath string, ig *ignore.Matcher, 
 // splice builds the full share manifest from a mount's local manifest: it
 // re-prefixes local entries with subpath, keeps the parent snapshot's entries
 // outside subpath untouched, and — within subpath — carries forward any parent
-// entry the local device didn't produce because ig excludes it (a path
-// "excluded from view" is not a "path deleted by me"). An entry the guard
-// blocks, or one that's genuinely gone from disk (no ignore rule hides it), is
+// entry hidden by ig or not yet reconciled after a previous ignored pull.
+// Withheld hub bytes also take precedence over a stale local copy until Pull
+// has reconciled it. A path excluded from view is not a local deletion.
+// An entry the guard blocks, or one that's genuinely gone from disk (no ignore rule hides it), is
 // NOT carried forward: the guard's whole job is to keep that content out of the
 // head, and a real local delete must still delete. For a whole-share mount
 // (subpath == "") this same pass runs over the full path space: under and
 // strip both treat "" as "everything", so it's the same logic, not a special
 // case.
-func splice(c *transport.Client, localM manifest.Manifest, subpath, parent string, ig *ignore.Matcher, blocked []string) (manifest.Manifest, error) {
+func splice(c *transport.Client, localM manifest.Manifest, subpath, parent string, ig *ignore.Matcher, blocked []string, w withheld) (manifest.Manifest, error) {
 	if parent == "" {
 		entries := make([]manifest.Entry, 0, len(localM.Entries))
 		for _, e := range localM.Entries {
@@ -172,11 +180,6 @@ func splice(c *transport.Client, localM manifest.Manifest, subpath, parent strin
 	for _, p := range blocked {
 		blockedSet[p] = true
 	}
-	localSet := make(map[string]bool, len(localM.Entries))
-	for _, e := range localM.Entries {
-		localSet[e.Path] = true
-	}
-
 	entries := make([]manifest.Entry, 0, len(base.Entries)+len(localM.Entries))
 	for _, e := range base.Entries {
 		if !under(e.Path, subpath) {
@@ -184,16 +187,21 @@ func splice(c *transport.Client, localM manifest.Manifest, subpath, parent strin
 			continue
 		}
 		local := strip(e.Path, subpath)
-		if localSet[local] {
-			continue // present locally; localM's copy (appended below) wins
-		}
-		if !blockedSet[local] && ig != nil && ig.Match(local, false) {
-			entries = append(entries, e) // excluded from view, not deleted: preserve
+		if !blockedSet[local] && (w[local] || (ig != nil && ig.Match(local, false))) {
+			w[local] = true
+			entries = append(entries, e)
+			continue
 		}
 	}
 	for _, e := range localM.Entries {
+		if w[e.Path] && !blockedSet[e.Path] {
+			continue
+		}
 		e.Path = prefixPath(e.Path, subpath)
 		entries = append(entries, e)
+	}
+	if err := ig.Err(); err != nil {
+		return manifest.Manifest{}, err
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Path < entries[j].Path })
 	return manifest.Manifest{Entries: entries}, nil

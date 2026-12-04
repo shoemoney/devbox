@@ -35,14 +35,24 @@ type PullResult struct {
 //   - delete-vs-edit never loses the edit (the edit always survives).
 //
 // Never destroys a byte: every losing local edit becomes a conflict copy.
-func Pull(c *transport.Client, root, share, subpath, base, host string, now int64, ig *ignore.Matcher, guard *secret.Guard, hk *hooks.Runner) (PullResult, error) {
+func Pull(c *transport.Client, root, share, subpath, base, host string, now int64, ig *ignore.Matcher, guard *secret.Guard, hk *hooks.Runner) (result PullResult, retErr error) {
+	w, err := loadWithheld(root, share, subpath)
+	if err != nil {
+		return PullResult{}, err
+	}
+	defer func() {
+		if err := w.save(root, share, subpath); err != nil && retErr == nil {
+			result.Base = base
+			retErr = err
+		}
+	}()
 	defer c.FlushPeerBytes(share)
 	head, err := c.Head(share)
 	if err != nil {
 		return PullResult{}, err
 	}
 	res := PullResult{Base: base}
-	if head == "" || head == base {
+	if head == "" || (head == base && len(w) == 0) {
 		return res, nil // nothing on the hub, or already up to date
 	}
 
@@ -73,7 +83,11 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 
 	bi, oi, ti := indexEntries(baseM), indexEntries(ours), indexEntries(theirs)
 	paths := make([]string, 0)
-	for p := range unionKeys(bi, oi, ti) {
+	all := unionKeys(bi, oi, ti)
+	for p := range w {
+		all[p] = struct{}{}
+	}
+	for p := range all {
 		paths = append(paths, p)
 	}
 	// Apply rule files before data, parents before children. Rules arriving from
@@ -90,6 +104,11 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 	})
 	for _, p := range paths {
 		if ig != nil && ig.Match(p, false) {
+			if _, ok := ti[p]; ok {
+				w[p] = true
+			} else if _, ok := bi[p]; ok {
+				w[p] = true
+			}
 			continue
 		}
 		if err := ig.Err(); err != nil {
@@ -99,6 +118,19 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 		oe, oOK := oi[p]
 		te, tOK := ti[p]
 
+		if w[p] {
+			if !tOK {
+				// A deletion while invisible is not permission to remove local bytes.
+				delete(w, p)
+				continue
+			}
+			// The base includes hub content this mount never applied. Rebase
+			// this path as an addition; stale local bytes must not win a push.
+			bOK = false
+			if cur, ok, err := manifest.BuildFile(root, p); err == nil && ok {
+				oe, oOK = cur, true
+			}
+		}
 		oursCh := oOK != bOK || (oOK && bOK && !manifest.SameContent(oe, be))
 		theirsCh := tOK != bOK || (tOK && bOK && !manifest.SameContent(te, be))
 		if !theirsCh {
@@ -190,6 +222,11 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 		default:
 			// Hub deleted, ours edited (!tOK && oOK): the edit wins — keep ours,
 			// it will be re-pushed. Or both deleted — nothing to do.
+		}
+		if w[p] && tOK {
+			if cur, ok, err := manifest.BuildFile(root, p); err == nil && ok && manifest.SameContent(cur, te) {
+				delete(w, p)
+			}
 		}
 		if ignore.IsFile(p) {
 			ig.Refresh()
