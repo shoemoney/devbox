@@ -362,6 +362,44 @@ On macOS, grant the `devbox` binary Full Disk Access when syncing protected
 folders such as Desktop, Documents, Downloads, or iCloud. `devbox doctor` checks
 mount access and reports failures.
 
+## 🤝 LAN sync
+
+On trusted LANs, enable encrypted chunk exchange on each client by adding this
+block to its `config.toml`, then restart `devbox start`:
+
+```toml
+[lan]
+enabled = true
+```
+
+LAN sync is off by default. Enabled clients discover one another with a 38-byte
+IPv4 multicast announcement every 20 seconds (UDP `239.255.42.99:21037`) and serve
+chunks on an ephemeral TCP port. Allow those through your LAN firewall. Use the
+same hub URL on both clients. Initial `devbox mount` downloads also use peers;
+keep `devbox start` running on the source machine to serve its chunks.
+
+The hub still controls snapshots and access. Peers fetch a membership roster
+through your configured hub connection and pin HTTPS device keys against it;
+keep that hub connection trusted (TLS or Tailscale). Each chunk request checks
+read access to its share, including on reused TLS connections. Rosters expire
+within 30 seconds; expired authorization fails closed if the hub cannot refresh
+it. An already-started transfer has a two-second write deadline. Discovery
+exposes opaque device/hub identifiers and a port, never share or file names.
+
+Only chunks from successful, secret-filtered pushes enter a private, temporary
+256 MiB / 32,768-chunk cache. Peers serve only chunks indexed by the snapshot
+confirmed in their current hub roster; manifests always come from the hub. Downloads verify BLAKE3 and
+fall back to the hub after corruption, refusal, or a 400 ms peer deadline.
+Parallel transfers and connections are bounded. A failed peer is skipped for
+one minute. Read-only sources do not seed the cache, and caches refill after a
+daemon restart. Missing/unsupported peers or older hubs use ordinary hub sync.
+
+Clients report batched peer byte counts to the hub for dashboard peer links.
+These are self-reported telemetry, not security or billing records. LAN sync
+protects against LAN snooping and unauthorized peers; it cannot erase bytes a
+revoked member already downloaded, hide traffic timing, or protect a compromised
+authorized device. Set `enabled = false` and restart to return to hub-only sync.
+
 ## 🛡️ Data and upgrades
 
 Devices have Ed25519 identities and prove possession during enrollment. The hub
