@@ -2,7 +2,15 @@
 
 All notable changes to devbox. Newest first. Dates are release dates.
 
-## Unreleased
+## [Unreleased]
+### Changed
+- Cyberpunk theme: the dashboard is now pure black with neon green phosphor ink, 1px glowing borders, corner brackets, JetBrains Mono (subset and inlined, so the page stays self-contained) for numbers and labels, and a low-opacity CRT scanline skin that sits behind all text. Cyan marks the download lane and magenta marks alarms; nothing else is coloured. theme-color, color-scheme and the favicon match.
+- The page background is a new WebGPU scene (WebGL2 and Canvas 2D mirror it): a neon wireframe grid horizon with digital rain, a hub-sun on the horizon and drifting wireframe boxes. It reacts to live traffic: upload pulses run along the grid toward the hub, download pulses run back, the rain speeds up and the sun swells. Reduced motion draws one static frame; hidden tabs pause; DPR is capped.
+- The hero map, labels, rate charts and box colours are re-inked for black (box dots are distinguishable neon greens).
+- A brief glitch on the DEVBOX wordmark and a view-switch flicker; both are disabled under reduced motion and never touch body text.
+### Fixed
+- Long share paths in the delete confirmation wrap instead of running off the sheet.
+- Compact phone header: the Live pill no longer overlaps the wordmark at 390px.
 ### Documentation
 - Reconcile useful reference tables and diagrams across the source mirrors while retaining current dashboard and managed-share instructions.
 
