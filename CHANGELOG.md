@@ -3,6 +3,8 @@
 All notable changes to devbox. Newest first. Dates are release dates.
 
 ## [Unreleased]
+### Documentation
+- Blog post on how the v2.6.0 neon-sun dashboard was chosen and fixed (blog/2026-12-05-cyberpunk-hub-sun.md).
 
 ## [2.6.0] — 2026-12-05
 ### Changed
