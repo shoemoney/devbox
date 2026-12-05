@@ -3,6 +3,8 @@
 All notable changes to devbox. Newest first. Dates are release dates.
 
 ## [Unreleased]
+
+## [2.6.3] — 2026-12-05
 ### Fixed
 - The dashboard no longer shows the same notice twice when a new box joins and then its background service reconnects ("dev4 is syncing" appeared twice in Add a box).
 
