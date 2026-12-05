@@ -3,6 +3,11 @@
 All notable changes to devbox. Newest first. Dates are release dates.
 
 ## [Unreleased]
+### Fixed
+- The dashboard no longer shows the same notice twice when a new box joins and then its background service reconnects ("dev4 is syncing" appeared twice in Add a box).
+
+### Documentation
+- Tailscale showcase: a split-screen recording of copying the one-time line on a phone and pasting it on another machine (installs, joins over Tailscale and syncs in under 2 s), six real machines syncing on the Live map, and measured hub and client resource use (hub about 61 MiB RAM on an AWS t4g.small while six machines sync).
 
 ## [2.6.2] — 2026-12-05
 ### Fixed

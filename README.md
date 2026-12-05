@@ -8,11 +8,11 @@
 |---|---|
 | 😖 **Pain** | You edit on one computer and the other three are stale. Setting up sync means config files, SSH keys and port forwarding, per machine. |
 | ✨ **Potential** | What if you pasted one line per computer, then chose from your phone which computer gets which folder, and watched every file move? |
-| ✅ **Proof** | The Live dashboard shows boxes and transfers as they happen. A file reached a second box in **0.055 s** on loopback in our recorded two-box proof ([measured](docs/managed-shares.md)). `curl -fsSL https://git.shoemoney.ai/shoemoney/devbox-dist/releases/download/latest/install.sh \| sh` |
+| ✅ **Proof** | Copy one line on your phone and paste it on another machine. In the recording, devbox installs, joins over Tailscale and starts its background service: **0.43 s** from Enter to joined, **1.59 s** to the first synced file. The Live map shows the new box and real transfers between six machines. `curl -fsSL https://git.shoemoney.ai/shoemoney/devbox-dist/releases/download/latest/install.sh \| sh` |
 
-<img src="docs/media/hero-live.gif" alt="Green-on-black Live dashboard on a phone with a neon sun, transfer map and connected boxes" width="360">
+<img src="docs/media/tailscale-add-a-box.gif" alt="Split-screen recording of the one-time command copied on a phone, pasted in a terminal, and the new box appearing on the Live map" width="480">
 
-<sub>The v2.6.0 Live dashboard on a phone. Connected boxes sit in a two-column grid above the bottom navigation.</sub>
+<sub>Timing starts at Enter and ends when the terminal reports the join. Slower download links take longer.</sub>
 
 Continuous file sync for developers: private networking, selective mounts,
 conflict copies, snapshot history, and structured tools for your AI coding agent.
@@ -59,6 +59,32 @@ Tailscale app, connected to a tailnet that can reach the hub. The `devbox` clien
 uses the private URL through that connection. Embedded client networking is not
 included in this release. The embedded hub is a separate Tailscale device, even
 if its host machine already runs Tailscale.
+
+![Terminal recording: the measured hub memory, a live health check over Tailscale, a ps snapshot of a client, binary sizes and every box’s measured resource use](docs/media/tailscale-stats.gif)
+
+## 🪶 How little it uses
+
+The whole hub, including its own Tailscale node, used about **61 MiB RAM** on an AWS t4g.small while six machines synced. Client processes used about **16 to 28 MiB**.
+
+![Measured hub and client resource use](docs/images/tailscale-resource-card.png)
+
+| Measured on v2.6.2 | Result |
+|---|---|
+| Hub RSS | 60.6 MiB median · 62.7 MiB max · 62.4 MiB idle |
+| Hub CPU | 26.6% average · 38.3% p95 · 0.38% idle |
+| Instance available memory | At least 1363 MiB |
+| Client RSS | 15.6–28.3 MiB median |
+| Client CPU | 1.3–5.0% average · ≤0.05% idle |
+| Sync traffic | 235 transfers · 110.2 MB moved |
+| Release binaries | Hub Linux arm64 26.0 MB · Client Linux amd64 11.4 MB · Client macOS arm64 10.8 MB |
+
+Sampled every 2 s: a 60 s idle window, then a 120 s busy window from 19:26 UTC on December 5, 2026. The hub had been restarted for the v2.6.2 deploy shortly before, which is why idle memory sits slightly above the busy median. CPU percentages are of one core. [Raw samples and measurement method](docs/media/tailscale-resource-samples.json).
+
+## ⚡ Watch six machines sync
+
+<img src="docs/media/tailscale-live-phone.gif" alt="Phone dashboard showing real transfers between six machines" width="360">
+
+[Watch the desktop recording (MP4)](docs/media/tailscale-live-desktop-1440.mp4).
 
 ## 🤖 Built-in MCP for agents
 

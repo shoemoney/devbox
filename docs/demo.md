@@ -22,7 +22,9 @@ sh install.sh --hub --no-service --bin-dir "$HOME/.local/bin"
 
 ## 2️⃣ Add your computers (one pasted line each)
 
-<p align="center"><img src="media/add-a-box.gif" alt="Adding a box: tap Add a box, copy the line (join key blurred), the demo box joins from the recording host and the wizard shows Syncing" width="300"></p>
+<p align="center"><img src="media/tailscale-add-a-box.gif" alt="Split screen showing the dashboard's one-time command copied on a phone and pasted in a terminal, followed by the new box appearing on the Live map" width="480"></p>
+
+The recording uses a brand-new user account on a Linux PC on the tailnet. The pasted line installs devbox, joins, and starts the background service; the first file arrives 1.59 s after Enter. The setup clicks before Copy play at 5× speed.
 
 1. On the **Boxes** page, tap the glowing **Add a box** (the big ＋).
 2. Pick the hub address. If the hub offers shares, leave **Share this box gets when it joins (optional)** on **Decide later in the dashboard**. Tap **Continue**, choose the new computer’s operating system, and tap **Make my one-time command**.

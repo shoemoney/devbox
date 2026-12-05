@@ -1027,6 +1027,8 @@ function flush(){
 function toast(msg,kind,opts){
   opts=opts||{};
   const host=overlays.at(-1)?.toasts||$("#toasts");
+  // a box that reconnects (join, then its service starts) must not stack the same message twice
+  if(!opts.action&&[...host.children].some(c=>c.querySelector(".tx")?.textContent===msg)) return;
   while(host.children.length>=3) host.firstChild.remove();
   const t=h("div",{class:"toast "+(kind||""),role:"status"},icon(kind==="bad"?"warn":kind==="ok"?"check":"bolt"),h("span",{class:"tx",text:msg}));
   if(opts.action){ t.append(h("button",{class:"btn sm",on:{click:()=>{t.remove();opts.action.run();}},text:opts.action.label})); }

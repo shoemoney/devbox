@@ -21,3 +21,28 @@ Honest notes:
 - Frames are captured by Playwright video at 25 fps and reduced to 7 to 8 fps with a limited palette to keep each file near 2 MB, so motion is choppier than the live page.
 - The "Pending" to "Syncing" step in `new-share.gif` is the real state: it is shown while `laptop` uploads, then the dashboard flips to "ready". The `devignore` files are untouched.
 - Captions and the phone bezel are added in post; the dashboard frames are untouched.
+
+### Tailscale recordings (v2.6.2, 2026-12-05)
+
+| File | Shows |
+|---|---|
+| `tailscale-add-a-box.gif` / `.mp4` | Split screen: copy the one-time line on the phone, paste it on another machine, it installs, joins over Tailscale, starts its background service and syncs |
+| `tailscale-live-phone.gif` | Live page on a phone: real transfers between 6 boxes |
+| `tailscale-live-desktop-1440.mp4` | The same at 1440×940 |
+| `tailscale-stats.gif` / `.mp4` / `.tape` | Measured hub and client resource use, hub health over the tailnet, binary sizes |
+| `../images/tailscale-resource-card.png` | Measured resource use (raw samples and method: `tailscale-resource-samples.json`) |
+
+Honest notes:
+- Real hub: devbox-hub v2.6.2 on an AWS t4g.small (2 vCPU Graviton2, 1.8 GiB) with embedded Tailscale (`serve --tailscale`). Every box runs the v2.6.2 release binaries (SHA256SUMS checked). No `?demo=1`.
+- Boxes: `dev1`, `dev2`, `dev3` (home LAN Linux PCs), `mac` (Apple Silicon Mac Studio), `container` (Ubuntu 24.04 Docker container, host networking) and `dev4` (the box added in the hero). Each ran under a temporary home folder or account that was removed afterwards.
+- Hero: the "different machine" is a brand-new user account on a Linux PC with a real systemd user session (ssh login, linger on), so the copied line's `devbox service install` works and sync starts with no extra command. The installer half really runs (the `latest` release, v2.6.2).
+- The terminal runs a small recording shim that shows a normal prompt and reads the pasted line with echo off, because it holds a one-time token. It prints "pasted the copied line (hidden…)" and runs the line exactly as pasted. The `device:` ID line is masked in post.
+- The copied line comes from the dashboard's own Copy button. It is read from the browser clipboard, pasted into the terminal with tmux, and Enter is pressed.
+- The setup clicks before the Copy step play at 5× speed, as the caption says. From Copy onward everything is real time. Measured on the new machine's clock: Enter to "joined" 0.43 s; Enter to the first synced file 1.59 s. The installer download comes from a fast server.
+- Capture overlays: the phone tap marker, the "hub · AWS" label pointing at the centre node (the page does not label it), the desktop opening band, captions and the phone bezel. The dashboard frames are otherwise untouched.
+- Text substitutions at capture time: the tailnet name in the hub address is shown as `tailnet` (page text and terminal output), and temporary home paths as `~`. The join command is masked until copied, and any element showing it is blurred.
+- Traffic is real: one box at a time writes one random-byte file (96 to 795 KiB) about every 3 s, which uploads once and downloads to every other box. Several boxes writing to one share at the same moment produced "too many conflict retries" in an earlier test.
+- Renderer: WebGL2. The recording box has no GPU, so headless Chrome has no WebGPU adapter.
+- Resource numbers: `tailscale-resource-samples.json` holds the method and raw samples (2 s interval; CPU = process CPU time / wall time, percent of one core; hub sampled through AWS SSM). The hub had been restarted for the v2.6.2 deploy shortly before these windows. The first v2.6.1 run is kept under `history`.
+- In `tailscale-stats`, the health check and the `ps` line are live; `ps` is a single snapshot. `measured` prints the saved samples.
+- OCR: all 2,698 final frames checked for the tailnet name, `set -e`, `devbox join`, token-like strings and the hero box's device ID; nothing matched.

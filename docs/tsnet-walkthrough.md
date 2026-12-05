@@ -31,6 +31,18 @@ name replaced.
 | ✅ MCP tool discovery | ✅ `/healthz` returned 200 from another tailnet machine |
 | ⬜ tailnet enrollment (not recorded on purpose) | ✅ `127.0.0.1:8080` refused on the hub's own host |
 
+## 📊 A live hub with six machines
+
+A separate v2.6.2 recording shows a real hub on an AWS t4g.small with its own embedded Tailscale node. Six machines synced through it, including Linux boxes on the home LAN, a Mac Studio, and an Ubuntu container using its host's Tailscale connection.
+
+![Terminal recording: the measured hub memory, a live health check of the AWS hub over Tailscale, a ps snapshot of a client, binary sizes and every box’s measured resource use](media/tailscale-stats.gif)
+
+The health check over Tailscale and the `ps` snapshot are live. The other numbers are the saved measurements from the busy sync window.
+
+![Measured resource use for the embedded Tailscale hub and six clients](images/tailscale-resource-card.png)
+
+[Raw samples and measurement method](media/tailscale-resource-samples.json).
+
 ## 📦 What I built
 
 I built devbox as a self-hosted, Go implementation of "Dropbox for devs" that
