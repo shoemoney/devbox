@@ -694,6 +694,13 @@ combinations and generates checksums. Public binaries are available through
 [`devbox-dist`](https://git.shoemoney.ai/shoemoney/devbox-dist) mirror. The default
 installer uses Forgejo; `--release-url` can select either host.
 
+Maintainers publish the versioned and moving releases with `scripts/release.sh`,
+then run `python3 scripts/sync-github-releases.py` with authenticated `gh`.
+Push `main` and version tags to both source hosts first. The sync command verifies
+payload hashes, fills missing GitHub releases and atomically replaces moving
+`latest`; versioned tags and published version payloads stay unchanged. Confirm
+`git remote get-url --push --all origin` lists both source hosts before publishing.
+
 Design documents: [original sync design](docs/superpowers/specs/2026-06-22-devbox-design.md)
 and [v2 roadmap](docs/V2-SPEC.md). Future work includes embedded client networking,
 client-side encryption and extending read-side enforcement for legacy shares.
