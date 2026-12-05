@@ -1,0 +1,152 @@
+[
+  {
+    "width": 280,
+    "contained": true,
+    "tag": {
+      "x": 62.5,
+      "y": 466.0234375,
+      "width": 155,
+      "height": 50,
+      "top": 466.0234375,
+      "right": 217.5,
+      "bottom": 516.0234375,
+      "left": 62.5
+    },
+    "button": {
+      "x": 47,
+      "y": 415.5234375,
+      "width": 186,
+      "height": 110,
+      "top": 415.5234375,
+      "right": 233,
+      "bottom": 525.5234375,
+      "left": 47
+    },
+    "overflow": false
+  },
+  {
+    "width": 308,
+    "contained": true,
+    "tag": {
+      "x": 62.5,
+      "y": 434.7890625,
+      "width": 173.6171875,
+      "height": 32,
+      "top": 434.7890625,
+      "right": 236.1171875,
+      "bottom": 466.7890625,
+      "left": 62.5
+    },
+    "button": {
+      "x": 47,
+      "y": 384.2890625,
+      "width": 214,
+      "height": 92,
+      "top": 384.2890625,
+      "right": 261,
+      "bottom": 476.2890625,
+      "left": 47
+    },
+    "overflow": false
+  },
+  {
+    "width": 320,
+    "contained": true,
+    "tag": {
+      "x": 62.5,
+      "y": 361.9453125,
+      "width": 173.6171875,
+      "height": 32,
+      "top": 361.9453125,
+      "right": 236.1171875,
+      "bottom": 393.9453125,
+      "left": 62.5
+    },
+    "button": {
+      "x": 47,
+      "y": 311.4453125,
+      "width": 226,
+      "height": 92,
+      "top": 311.4453125,
+      "right": 273,
+      "bottom": 403.4453125,
+      "left": 47
+    },
+    "overflow": false
+  },
+  {
+    "width": 375,
+    "contained": true,
+    "tag": {
+      "x": 62.5,
+      "y": 370.484375,
+      "width": 173.6171875,
+      "height": 32,
+      "top": 370.484375,
+      "right": 236.1171875,
+      "bottom": 402.484375,
+      "left": 62.5
+    },
+    "button": {
+      "x": 47,
+      "y": 319.984375,
+      "width": 281,
+      "height": 92,
+      "top": 319.984375,
+      "right": 328,
+      "bottom": 411.984375,
+      "left": 47
+    },
+    "overflow": false
+  },
+  {
+    "width": 390,
+    "contained": true,
+    "tag": {
+      "x": 62.5,
+      "y": 361.8203125,
+      "width": 173.6171875,
+      "height": 32,
+      "top": 361.8203125,
+      "right": 236.1171875,
+      "bottom": 393.8203125,
+      "left": 62.5
+    },
+    "button": {
+      "x": 47,
+      "y": 311.3203125,
+      "width": 296,
+      "height": 92,
+      "top": 311.3203125,
+      "right": 343,
+      "bottom": 403.3203125,
+      "left": 47
+    },
+    "overflow": false
+  },
+  {
+    "width": 430,
+    "contained": true,
+    "tag": {
+      "x": 62.5,
+      "y": 363.78125,
+      "width": 173.6171875,
+      "height": 32,
+      "top": 363.78125,
+      "right": 236.1171875,
+      "bottom": 395.78125,
+      "left": 62.5
+    },
+    "button": {
+      "x": 47,
+      "y": 313.28125,
+      "width": 336,
+      "height": 92,
+      "top": 313.28125,
+      "right": 383,
+      "bottom": 405.28125,
+      "left": 47
+    },
+    "overflow": false
+  }
+]

@@ -1,0 +1,6 @@
+{
+  "Status": "Success",
+  "ResponseCode": 0,
+  "StandardOutputContent": "devbox_linux_arm64: OK\ndevbox-hub_linux_arm64: OK\nVerified deployment: v2.5.3; previous pair: /opt/devbox/releases/deploy-ClQGobqn\nNext: keep this build (default), inspect journalctl -u devbox-hub, or redeploy another matching pair.\n",
+  "StandardErrorContent": ""
+}

@@ -1,0 +1,9 @@
+# v2.5.3 badge and source mirror verification
+
+Badge code/tag source cf38617. Deployed exact UI hash cfd04e6e4d7c7a104d6dc327b7222df2fcf85156830b772947e8dd1cb23d756c; health ok v2.5.3. Badge bounding rectangles are fully inside their Add-a-box button at280/308/320/375/390/430px, with no horizontal page overflow. Fixed the mobile left offset and bounded badge width. Existing dashboard tests and all18 release checksums passed. No backend or shader changes.
+
+GitHub had one unique documentation commit and lagged in release history. The merge preserves both histories and modern dashboard instructions, restores useful diagrams/tables, and removes obsolete unreleased/v2.3 claims. Published branch union was copied without force or deletion. Both source hosts have34 branches and15 identical source tags, including moving latest. Origin has both SSH push URLs for future pushes. Snapshot predates this evidence-only commit; equality is rechecked after its push.
+
+All15 releases have identical payload sets across Forgejo distribution and GitHub:303 assets total. Mirror helper verified source downloads and GitHub server digests before publishing drafts. An independent audit downloaded every GitHub SHA256SUMS and compared raw bytes to Forgejo, then checked every GitHub payload digest/size. Checksums are retained here. Actual GitHub client/installer downloads passed checksum validation; the downloaded client reports devbox v2.5.3. GitHub stable latest is v2.5.3; moving latest remains a prerelease there so the stable version stays primary. Both have matching moving payloads.
+
+Versioned tags/payloads were preserved. Only moving latest was updated after replacement assets were verified. Maintainers run scripts/sync-github-releases.py after Forgejo publication; instructions are in README. Own browser tab closed; no test service or Mac changes. Transfer caches can be removed after verification; release/evidence artifacts retained. No physical Safari test claim.

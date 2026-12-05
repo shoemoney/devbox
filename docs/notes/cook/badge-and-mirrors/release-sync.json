@@ -1,0 +1,77 @@
+[
+  {
+    "tag": "v2.5.3",
+    "assets": 21,
+    "verified": true
+  },
+  {
+    "tag": "latest",
+    "assets": 21,
+    "verified": true
+  },
+  {
+    "tag": "v2.5.2",
+    "assets": 21,
+    "verified": true
+  },
+  {
+    "tag": "v2.5.1",
+    "assets": 21,
+    "verified": true
+  },
+  {
+    "tag": "v2.5.0",
+    "assets": 21,
+    "verified": true
+  },
+  {
+    "tag": "v2.4.6",
+    "assets": 21,
+    "verified": true
+  },
+  {
+    "tag": "v2.4.5",
+    "assets": 21,
+    "verified": true
+  },
+  {
+    "tag": "v2.4.4",
+    "assets": 21,
+    "verified": true
+  },
+  {
+    "tag": "v2.4.3",
+    "assets": 21,
+    "verified": true
+  },
+  {
+    "tag": "v2.4.2",
+    "assets": 21,
+    "verified": true
+  },
+  {
+    "tag": "v2.4.1",
+    "assets": 21,
+    "verified": true
+  },
+  {
+    "tag": "v2.4.0",
+    "assets": 21,
+    "verified": true
+  },
+  {
+    "tag": "v2.3.0",
+    "assets": 21,
+    "verified": true
+  },
+  {
+    "tag": "v2.2.0",
+    "assets": 15,
+    "verified": true
+  },
+  {
+    "tag": "v2.1.0",
+    "assets": 15,
+    "verified": true
+  }
+]
