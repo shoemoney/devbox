@@ -3,10 +3,13 @@
 All notable changes to devbox. Newest first. Dates are release dates.
 
 ## [Unreleased]
+
+## [2.6.1] — 2026-12-05
 ### Fixed
 - Keep dashboard type-ahead names readable on narrow screens by wrapping status text and Recommended badges when space runs out.
 ### Documentation
 - Blog post on how the v2.6.0 neon-sun dashboard was chosen and fixed (blog/2026-12-05-cyberpunk-hub-sun.md).
+- README, demo, managed-shares, Tailscale walkthrough and MCP guides refreshed for v2.6, with every recording and screenshot re-captured in the green-on-black dashboard from a real hub.
 
 ## [2.6.0] — 2026-12-05
 ### Changed
