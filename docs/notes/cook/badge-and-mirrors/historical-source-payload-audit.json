@@ -1,0 +1,290 @@
+[
+  {
+    "tag": "v2.1.0",
+    "name": "devbox_darwin_amd64",
+    "sha256": "24527738edbbb7b86316bfc028ee600b0bdf77a3507bdcde74f4d8bb43640c45",
+    "verified": true
+  },
+  {
+    "tag": "v2.1.0",
+    "name": "devbox_darwin_arm64",
+    "sha256": "72e5b570861834f39eb819b3bbe39930e8b8c5ee8798750c4cf50e7b176bdb7f",
+    "verified": true
+  },
+  {
+    "tag": "v2.1.0",
+    "name": "devbox_linux_amd64",
+    "sha256": "8e07b2534ca6f498b8b7be37aa33ac0152273c24887fde86781d02ac1a217b9c",
+    "verified": true
+  },
+  {
+    "tag": "v2.1.0",
+    "name": "devbox_linux_arm",
+    "sha256": "fffbd3cfee6fb00b64d6f97ace2ab87bf67d7b9cabc18545c372004963f04a6e",
+    "verified": true
+  },
+  {
+    "tag": "v2.1.0",
+    "name": "devbox_linux_arm64",
+    "sha256": "01c2a7c947f5108710c7530dbbe95b7e2553c73ee0096a4e2a9e75f0128690f5",
+    "verified": true
+  },
+  {
+    "tag": "v2.1.0",
+    "name": "devbox_windows_amd64.exe",
+    "sha256": "2acd52f6288a0a561c74f0491c7fdd2d13ff2444b7d1c8036a66be0c74647922",
+    "verified": true
+  },
+  {
+    "tag": "v2.1.0",
+    "name": "devbox-hub_darwin_amd64",
+    "sha256": "e8ab04422a53aa2ac85901c560e5b0d25556f50d812d886d64e590bdf5554d44",
+    "verified": true
+  },
+  {
+    "tag": "v2.1.0",
+    "name": "devbox-hub_darwin_arm64",
+    "sha256": "797fb9135f597193008042c72250e6d0f6dab677464ab2f4d50de791363a9452",
+    "verified": true
+  },
+  {
+    "tag": "v2.1.0",
+    "name": "devbox-hub_linux_amd64",
+    "sha256": "f755551f2d29352a7ff6239d7191f2a059dc42c7f80ddf3cf22f035743593f55",
+    "verified": true
+  },
+  {
+    "tag": "v2.1.0",
+    "name": "devbox-hub_linux_arm",
+    "sha256": "417511f0c4baf046b2f9bdcc1b618661b0d616c1d499331740e7091fa20eb94b",
+    "verified": true
+  },
+  {
+    "tag": "v2.1.0",
+    "name": "devbox-hub_linux_arm64",
+    "sha256": "0c63eb184ec120f2a283a13fbeb7f27407120e03c6f40f4c431a19bae27c54ce",
+    "verified": true
+  },
+  {
+    "tag": "v2.1.0",
+    "name": "devbox-hub_windows_amd64.exe",
+    "sha256": "4e078b8e00466655150de58f9377bfdafbd3eee30bca5dcd4e648d0405c12240",
+    "verified": true
+  },
+  {
+    "tag": "v2.1.0",
+    "name": "install.sh",
+    "sha256": "b18a5192c7aa75acb1b94fbcaf4990d9732f8b0e16f73062135d69acf719c364",
+    "verified": true
+  },
+  {
+    "tag": "v2.1.0",
+    "name": "install.ps1",
+    "sha256": "693a5c61135376dab2f968aad99d5cab29b8655304a6c16e48af6a9baee0a15b",
+    "verified": true
+  },
+  {
+    "tag": "v2.2.0",
+    "name": "devbox_darwin_amd64",
+    "sha256": "c51da28a778836802c0cf495f79045d071c279c043838b6df832fe6667fad2f2",
+    "verified": true
+  },
+  {
+    "tag": "v2.2.0",
+    "name": "devbox_darwin_arm64",
+    "sha256": "44f26b9003bac01bf73eda08439de3faba821d25092892599451300d9f70c73a",
+    "verified": true
+  },
+  {
+    "tag": "v2.2.0",
+    "name": "devbox_linux_amd64",
+    "sha256": "5f197ab0ce75928a1ab4903d97793b1a6b4c8d8c377bda93c221e6ba094410c6",
+    "verified": true
+  },
+  {
+    "tag": "v2.2.0",
+    "name": "devbox_linux_arm",
+    "sha256": "26c11666761648c9835cc78f263b37c1d31c885910ad6e23724f9f80c0b3a685",
+    "verified": true
+  },
+  {
+    "tag": "v2.2.0",
+    "name": "devbox_linux_arm64",
+    "sha256": "493b3a78dc8ac2aaf58e2b91175041a9beae4d445e23cb32348493d112b4caf7",
+    "verified": true
+  },
+  {
+    "tag": "v2.2.0",
+    "name": "devbox_windows_amd64.exe",
+    "sha256": "dcc708cbfc4c9258d8d2d05487720eb536b7447fe265a95c7836e912fae87d00",
+    "verified": true
+  },
+  {
+    "tag": "v2.2.0",
+    "name": "devbox-hub_darwin_amd64",
+    "sha256": "4f2964231b4d83ac68bfa17bd387e46049a643792aa83edf187c18e6dd4a829c",
+    "verified": true
+  },
+  {
+    "tag": "v2.2.0",
+    "name": "devbox-hub_darwin_arm64",
+    "sha256": "b88da59c871d3cd3e3d6897af90599c0dab2f266819bf22fa985fe6063ba8f87",
+    "verified": true
+  },
+  {
+    "tag": "v2.2.0",
+    "name": "devbox-hub_linux_amd64",
+    "sha256": "0251c9f73160893e7b3cbe364879b4a66e8bf5ebcb57f73f13e981a46c256271",
+    "verified": true
+  },
+  {
+    "tag": "v2.2.0",
+    "name": "devbox-hub_linux_arm",
+    "sha256": "fa279d57ff36c21b5ac0a098735b1b552bfb04a925934fc3e09b4fce8423c3a0",
+    "verified": true
+  },
+  {
+    "tag": "v2.2.0",
+    "name": "devbox-hub_linux_arm64",
+    "sha256": "068bc06410ec537a3da37198ef67f9fd21ecb2475f2478d974dfbf84086acc6f",
+    "verified": true
+  },
+  {
+    "tag": "v2.2.0",
+    "name": "devbox-hub_windows_amd64.exe",
+    "sha256": "8e67e897f9979af122ff2c3866fe12944c561f6270b1a0560a87a02ac1260ad9",
+    "verified": true
+  },
+  {
+    "tag": "v2.2.0",
+    "name": "install.sh",
+    "sha256": "b18a5192c7aa75acb1b94fbcaf4990d9732f8b0e16f73062135d69acf719c364",
+    "verified": true
+  },
+  {
+    "tag": "v2.2.0",
+    "name": "install.ps1",
+    "sha256": "693a5c61135376dab2f968aad99d5cab29b8655304a6c16e48af6a9baee0a15b",
+    "verified": true
+  },
+  {
+    "tag": "v2.3.0",
+    "name": "devbox_darwin_amd64",
+    "sha256": "81f3f701e1eb51834b713ee7db58960c1e093fdfaa1cf248f380724e5ce5fd1e",
+    "verified": true
+  },
+  {
+    "tag": "v2.3.0",
+    "name": "devbox_darwin_arm64",
+    "sha256": "4261f2727f4a821935896c295b789474fdd1a56132a53cf5e5192aa402f44c1d",
+    "verified": true
+  },
+  {
+    "tag": "v2.3.0",
+    "name": "devbox_linux_amd64",
+    "sha256": "c9dbf180687f712fd4ff40abc7fcf6a73083ba616ad920336cf825387bcef4d8",
+    "verified": true
+  },
+  {
+    "tag": "v2.3.0",
+    "name": "devbox_linux_arm",
+    "sha256": "7e1356b03a29a7cf742b85433612f3875721d6a04ca471f0710b673a2d08401d",
+    "verified": true
+  },
+  {
+    "tag": "v2.3.0",
+    "name": "devbox_linux_arm64",
+    "sha256": "9aa583f6b3606c8b9c2a8e970a8370d14a9b3741bc8a1429e70c2e76f11e8df3",
+    "verified": true
+  },
+  {
+    "tag": "v2.3.0",
+    "name": "devbox_windows_amd64.exe",
+    "sha256": "2be7fa36793159ddafe1220fdf86d36bd3366421076f07e0affa0b8e9bc4a26b",
+    "verified": true
+  },
+  {
+    "tag": "v2.3.0",
+    "name": "devbox-hub_darwin_amd64",
+    "sha256": "1b01a08de41e3ab5d15cb4cf5e69dfadccb5aaad85192c4254a7aef36ed93994",
+    "verified": true
+  },
+  {
+    "tag": "v2.3.0",
+    "name": "devbox-hub_darwin_arm64",
+    "sha256": "9e06d4bb0f1fbe5a036040c65f6efd2ac3df189052b06d910296f325a1f97e07",
+    "verified": true
+  },
+  {
+    "tag": "v2.3.0",
+    "name": "devbox-hub_linux_amd64",
+    "sha256": "deba3b9ba816c14840f793110875f7d96ec85ed8774078a55b38244eff3d87c3",
+    "verified": true
+  },
+  {
+    "tag": "v2.3.0",
+    "name": "devbox-hub_linux_arm",
+    "sha256": "64bdeffb042a085b179f68742cd06798120afcc19aaa5e96a93b6ca678536d5c",
+    "verified": true
+  },
+  {
+    "tag": "v2.3.0",
+    "name": "devbox-hub_linux_arm64",
+    "sha256": "d0a27ebb331a62c6c60b27c84beab28154e292f14328566275332d44a3300486",
+    "verified": true
+  },
+  {
+    "tag": "v2.3.0",
+    "name": "devbox-hub_windows_amd64.exe",
+    "sha256": "266a1d5871ac7d1588a412d5106e6d9214f75d83002c91666315b5df32c8e72d",
+    "verified": true
+  },
+  {
+    "tag": "v2.3.0",
+    "name": "devbox-mcpd-plugin_darwin_amd64",
+    "sha256": "30fff02ff37a5db40afe913d2e57ba0ade94f1b54a08d720ce732698cf1a3ff5",
+    "verified": true
+  },
+  {
+    "tag": "v2.3.0",
+    "name": "devbox-mcpd-plugin_darwin_arm64",
+    "sha256": "5d934f09f4dff903fac8d00cc923513d76ec146b7397a94f357b3e4c6c5e760e",
+    "verified": true
+  },
+  {
+    "tag": "v2.3.0",
+    "name": "devbox-mcpd-plugin_linux_amd64",
+    "sha256": "3ccae3a4acc4df6df5949e00afc5a68ef2439d7e37660d7c1149135be6591f7e",
+    "verified": true
+  },
+  {
+    "tag": "v2.3.0",
+    "name": "devbox-mcpd-plugin_linux_arm",
+    "sha256": "13b0925baf3884de0040eabf80389db30fdb026343feb8f40a97eee65eb819fd",
+    "verified": true
+  },
+  {
+    "tag": "v2.3.0",
+    "name": "devbox-mcpd-plugin_linux_arm64",
+    "sha256": "8f47170831c8b0684b5fdc439e0cfc32e5dedb137bc735be49aa642723a56c8b",
+    "verified": true
+  },
+  {
+    "tag": "v2.3.0",
+    "name": "devbox-mcpd-plugin_windows_amd64.exe",
+    "sha256": "2aeff5aba4550b3ddbd8128ca43450056c3c3f25eeb69b3646654687278cf6c4",
+    "verified": true
+  },
+  {
+    "tag": "v2.3.0",
+    "name": "install.sh",
+    "sha256": "7a4eda28da828311da3be6293a2f25217aee61f4a70797f5f51c8802c03d50fd",
+    "verified": true
+  },
+  {
+    "tag": "v2.3.0",
+    "name": "install.ps1",
+    "sha256": "2129451bc324eacd0da2fe1d37e3650341bcbdfc8d4d78c41f08034fb507d7d3",
+    "verified": true
+  }
+]
