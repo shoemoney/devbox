@@ -93,8 +93,8 @@ body::after{content:"";position:fixed;left:0;right:0;top:-30vh;height:30vh;z-ind
 #app{position:relative;z-index:1;min-height:100dvh;padding-bottom:calc(var(--nav) + env(safe-area-inset-bottom) + 12px)}
 .top{position:sticky;top:0;z-index:40;display:flex;align-items:center;gap:10px;padding:max(8px,env(safe-area-inset-top)) var(--gut) 8px;background:#000;border-bottom:1px solid var(--edge2);box-shadow:0 1px 0 rgba(0,255,156,.1),0 10px 28px -14px rgba(0,255,156,.5)}
 .brand{display:flex;align-items:center;gap:9px;min-width:0;border-radius:var(--r1);min-height:44px}
-.brand svg{width:32px;height:32px;flex:none;filter:drop-shadow(0 0 6px rgba(0,255,156,.7))}
-.brand b{position:relative;white-space:nowrap;font:800 var(--t-label)/1 var(--mono);letter-spacing:.18em;color:var(--up);text-shadow:0 0 10px rgba(0,255,156,.8),0 0 28px rgba(0,255,156,.35)}
+.brand svg{width:32px;height:32px;flex:none;filter:drop-shadow(0 0 2px rgba(0,255,156,.42))}
+.brand b{position:relative;white-space:nowrap;font:800 var(--t-label)/1 var(--mono);letter-spacing:.18em;color:var(--up);text-shadow:0 0 2px rgba(0,255,156,.35)}
 /* brief glitch on the wordmark only: two offset green slices that fire on load, every so often, and on hover. Not under reduced motion */
 .brand b::before,.brand b::after{content:attr(data-g);position:absolute;left:0;top:0;pointer-events:none;opacity:0;text-shadow:none}
 .brand b::before{color:#b9ffdc;clip-path:inset(0 0 55% 0)}
@@ -196,13 +196,16 @@ html.present .hbtn.pr span{display:inline}
 /* ===== front page ===== */
 .hero{position:relative;border-radius:var(--r2);overflow:hidden;border:1px solid var(--edge2);
   background:rgba(0,5,2,.87);
-  min-height:max(380px,var(--map-min,0px));height:clamp(380px,50dvh,470px);box-shadow:0 0 0 1px rgba(0,255,156,.08) inset,0 0 44px -12px rgba(0,255,156,.5);touch-action:manipulation}
+  min-height:max(380px,var(--map-min,0px));height:clamp(380px,50dvh,470px);box-shadow:0 0 0 1px rgba(0,255,156,.08) inset,0 0 18px -8px rgba(0,255,156,.32);touch-action:manipulation}
 .hero::before,.panel::before,.card::before,.addhero::before,.dz::before{content:"";position:absolute;inset:0;pointer-events:none;z-index:3;background:var(--brk);opacity:.95}
 .hero::after{content:"";position:absolute;inset:0;pointer-events:none;z-index:3;background:linear-gradient(90deg,transparent,var(--up),transparent) 0 0/100% 1px no-repeat;opacity:.6}
 .hero.traffic{background-color:rgba(0,5,2,.96)}
 .hero canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
 #lbl{pointer-events:none}
-.hero-top{position:absolute;left:0;right:0;top:0;display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:12px 14px;pointer-events:none;background:#030b07;border-bottom:1px solid var(--edge)}
+.hero-top{position:relative;display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:12px 14px;pointer-events:none;background:#030b07;border-bottom:1px solid var(--edge)}
+/* Crop the live atmosphere around its sun and horizon, above the map labels. */
+.horizon{position:relative;height:clamp(112px,16vh,174px);overflow:hidden;background:#000;border-bottom:1px solid var(--edge)}
+.horizon #atmos{position:absolute;inset:-8% 0 auto;width:100%;height:210%}
 .rate{min-width:0}
 .rate .rl{display:flex;align-items:center;gap:7px;font:800 var(--t-label)/1.2 var(--mono);letter-spacing:.06em;text-transform:uppercase}
 .rate .rl{color:var(--ink2)} .rate.up .rl svg{color:var(--up)} .rate.down .rl svg{color:var(--down)}
@@ -330,7 +333,7 @@ html.present .hbtn.pr span{display:inline}
 .addhero{position:relative;display:grid;grid-template-columns:auto 1fr;gap:18px;align-items:center;width:100%;text-align:left;padding:20px;border-radius:var(--r2);border:1px solid var(--up);background:radial-gradient(130% 170% at 0% 0%,rgba(0,255,156,.22),rgba(0,255,156,.05) 40%,rgba(0,3,1,.97) 100%),#010a06;min-height:124px;isolation:isolate;box-shadow:0 0 30px -8px rgba(0,255,156,.6)}
 .addhero:hover{transform:translateY(-2px);box-shadow:0 0 44px -4px rgba(0,255,156,.8)}
 .addhero:active{transform:scale(.985)}
-.addhero .plus{position:relative;width:84px;height:84px;border-radius:50%;display:grid;place-items:center;background:var(--up);color:var(--onneon);box-shadow:0 0 0 0 rgba(0,255,156,.55),0 0 30px rgba(0,255,156,.7);animation:plusPulse 2.4s ease-out infinite}
+.addhero .plus{position:relative;width:84px;height:84px;border-radius:50%;display:grid;place-items:center;background:var(--up);color:var(--onneon);box-shadow:0 0 0 0 rgba(0,255,156,.55),0 0 8px rgba(0,255,156,.36);animation:plusPulse 2.4s ease-out infinite}
 .addhero .plus svg{width:42px;height:42px}
 @keyframes plusPulse{0%{box-shadow:0 0 0 0 rgba(0,255,156,.5),0 0 30px rgba(0,255,156,.7)}80%,100%{box-shadow:0 0 0 30px rgba(0,255,156,0),0 0 30px rgba(0,255,156,.7)}}
 .addhero h2{font:800 clamp(1.625rem,6.5vw,2.25rem)/1.05 var(--mono);letter-spacing:-.02em;text-transform:uppercase;text-shadow:0 0 16px rgba(0,255,156,.45)}
@@ -481,7 +484,9 @@ html.present .hbtn.pr span{display:inline}
 .fld input:focus,.tpick input:focus,.chk .more input:focus,.sbsearch:focus{border-color:var(--up);outline:3px solid var(--focus);outline-offset:2px}
 
 /* toasts */
-#toasts{position:fixed;left:12px;right:12px;bottom:calc(var(--nav) + env(safe-area-inset-bottom) + 14px);z-index:90;display:flex;flex-direction:column;gap:8px;align-items:center;pointer-events:none}
+.toasts{display:flex;flex-direction:column;gap:8px;align-items:center;padding:8px var(--gut)}
+.toasts:empty{display:none}
+.sheet .toasts{flex:none}
 .toast{pointer-events:auto;max-width:560px;width:100%;display:flex;gap:12px;align-items:center;padding:14px 16px;border-radius:var(--r1);background:#010a06;border:1px solid var(--edge2);border-left:5px solid var(--up);box-shadow:0 0 34px -8px rgba(0,255,156,.6);font-size:var(--t-body);animation:rowIn .4s var(--ease)}
 .toast svg.i{color:var(--up)}
 .toast.ok{border-left-color:var(--okv)} .toast.ok svg.i{color:var(--ok)}
@@ -577,8 +582,8 @@ html.present .hbtn.pr span{display:inline}
   .chk .top .pill{grid-column:2;justify-self:start}
   .chk .top .nb b{white-space:normal;overflow-wrap:anywhere}
 
-  .hero{min-height:max(520px,var(--map-min,0px));height:clamp(520px,67dvh,640px)}
-  .hero-foot{height:auto;min-height:138px;display:grid;grid-template-columns:1fr auto;gap:8px;padding:10px 12px}
+  .hero{min-height:max(500px,var(--map-min,0px));height:clamp(500px,65dvh,610px)}
+  .hero-foot{height:116px;min-height:116px;display:grid;grid-template-columns:1fr auto;gap:8px;padding:10px 12px}
   .hero-foot .now{grid-column:1/-1;overflow:visible;max-height:none;align-self:start}
   .hero-foot .now.idle .idle-t{white-space:normal;overflow:visible}
   .hero-foot .tier{grid-column:2;justify-self:end}
@@ -587,7 +592,9 @@ html.present .hbtn.pr span{display:inline}
   .rate .rs{line-height:1.25}
   .rate .rn b{font-size:clamp(2rem,9.6vw,3rem)}
   .hero-top{padding:10px 14px 8px}
-  .strip{margin-top:-4px}
+  .strip{margin-top:8px;flex-wrap:nowrap;overflow-x:auto;scroll-snap-type:x proximity}
+  .strip .chipb{flex:0 0 auto;min-width:45%;scroll-snap-align:start}
+  .strip .chipb:focus-visible{outline-offset:-3px}
   .frow{grid-template-columns:minmax(0,1fr) auto;padding:10px 14px;min-height:64px;gap:2px 10px}
   .frow .fic{display:none}
   .frow .inf{display:none}
@@ -634,7 +641,6 @@ html.present .hbtn.pr span{display:inline}
   .tabs a{flex-direction:row;gap:10px;min-height:52px;padding:0 20px;font-size:var(--t-label)}
   .tabs a[aria-current=page]::after{top:auto;bottom:-13px;left:18%;right:18%}
   .tabs a svg{width:22px;height:22px}
-  #toasts{bottom:24px}
   #v-front{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(400px,1fr);gap:18px;align-items:start}
   #v-front>*{margin:0!important}
   #v-front .hero{grid-column:1;grid-row:1/4;height:calc(100dvh - 130px);min-height:max(560px,var(--map-min,0px))}
@@ -674,12 +680,18 @@ html.present .rate .rn b{font-size:clamp(4rem,6vw,8rem)}
 html.present .now{font-size:1.5rem}
 html.present .hero-foot{height:auto;min-height:128px}
 html.present .now .nf{font-size:1.25rem}
-html.present #v-front .hero{height:calc(100dvh - 120px);background-color:rgba(0,5,2,.97)}
+html.present #v-front{grid-template-rows:auto auto;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr)}
+html.present #app:has(#v-front:not([hidden])){padding-bottom:0}
+html.present #v-front .hero{grid-row:1/3;height:calc(100dvh - 120px);background-color:#000502}
+html.present #v-front .crow{grid-template-areas:"st nm rts";min-height:70px;padding:8px 14px}
+html.present #v-front .crow .sub{display:none}
+html.present #v-front .crow .rts{align-self:center;flex-direction:row;gap:2px 12px;min-width:0;font-size:1rem}
+html.present #v-front .frow .ago,html.present #v-front .frow .inf{display:none}
 html.present #v-front .side{box-shadow:none;border-color:var(--edge)}
 html.present #v-front .side::before{display:none}
 html.present #v-front .side h2 svg,html.present #v-front .side .fic svg{filter:none}
 html.present #v-front .side .fic,html.present #v-front .side .live-dot,html.present #v-front .side .crow .st{box-shadow:none}
-html.present #v-front .frow{padding-block:16px;min-height:88px;box-shadow:none}
+html.present #v-front .frow{padding-block:8px;min-height:74px;box-shadow:none}
 html.present #v-front .crow .bar{box-shadow:none}
 html.present #v-front .frow .route{font-size:1.45rem}
 html.present #v-front .frow .route .sh,html.present #v-front .frow .l2,html.present #v-front .frow .rt>*,html.present #v-front .frow .path{font-size:1.25rem}
@@ -690,6 +702,8 @@ html.present #v-front .frow .route .sh,html.present #v-front .frow .l2,html.pres
   .brand b::before,.brand b::after,body::after,.hero::after{display:none}
   #atmos{transition:none}
   #atmos.on{opacity:.38}
+  .horizon #atmos.on{opacity:1}
+  .hero-foot .rchart{display:none}
   .hero{background-color:#030a06}
 }
 </style>
@@ -749,6 +763,7 @@ html.present #v-front .frow .route .sh,html.present #v-front .frow .l2,html.pres
   </nav>
 </header>
 <div id="banner" hidden role="alert"></div>
+<div id="toasts" class="toasts" aria-live="polite"></div>
 
 <main id="main" tabindex="-1">
 <!-- ============ FRONT: live, read-only, no secrets ============ -->
@@ -760,6 +775,7 @@ html.present #v-front .frow .route .sh,html.present #v-front .frow .l2,html.pres
       <div class="rate up"><span class="rl"><svg class="i"><use href="#i-up"/></svg>Uploading</span><span class="rn"><b id="upN">0</b><i id="upU">B/s</i></span><span class="rs" id="upS">0 B sent</span></div>
       <div class="rate down"><span class="rl"><svg class="i"><use href="#i-down"/></svg>Downloading</span><span class="rn"><b id="dnN">0</b><i id="dnU">B/s</i></span><span class="rs" id="dnS">0 B received</span></div>
     </div>
+    <div class="horizon" aria-hidden="true"></div>
     <div class="hero-empty" id="heroEmpty" hidden></div>
     <div class="hero-foot">
       <canvas class="rchart" id="rchart" aria-hidden="true"></canvas>
@@ -835,7 +851,6 @@ html.present #v-front .frow .route .sh,html.present #v-front .frow .l2,html.pres
 <div id="shareHost"></div>
 <div id="modalHost"></div>
 <div id="tour" hidden></div>
-<div id="toasts" aria-live="polite"></div>
 </div>
 
 <script>
@@ -996,7 +1011,7 @@ function flush(){
 /* ---- toasts ------------------------------------------------------------ */
 function toast(msg,kind,opts){
   opts=opts||{};
-  const host=$("#toasts");
+  const host=overlays.at(-1)?.toasts||$("#toasts");
   while(host.children.length>=3) host.firstChild.remove();
   const t=h("div",{class:"toast "+(kind||""),role:"status"},icon(kind==="bad"?"warn":kind==="ok"?"check":"bolt"),h("span",{class:"tx",text:msg}));
   if(opts.action){ t.append(h("button",{class:"btn sm",on:{click:()=>{t.remove();opts.action.run();}},text:opts.action.label})); }
@@ -1026,34 +1041,79 @@ function optionsList(items,opts){
 
 /* ---- overlays: modal + drawer, focus trapped, route-aware -------------- */
 let overlaySeq=0;
-function trapKeys(root,onEsc){
-  root.addEventListener("keydown",e=>{
-    if(e.key==="Escape"){ e.stopPropagation(); onEsc(); return; }
-    if(e.key!=="Tab") return;
-    const f=$$('button:not([disabled]),a[href],input,select,textarea,[tabindex]:not([tabindex="-1"])',root).filter(x=>x.offsetParent!==null);
-    if(!f.length) return; const a=f[0], z=f[f.length-1];
-    if(e.shiftKey&&document.activeElement===a){ e.preventDefault(); z.focus(); }
-    else if(!e.shiftKey&&document.activeElement===z){ e.preventDefault(); a.focus(); }
-  });
+const overlays=[];
+function setOverlayInert(){
+  const top=overlays.at(-1);
+  for(const el of $("#app").children) el.inert=!!top&&el!==top.host&&el.id!=="tour";
+  $(".skip").inert=!!top;
+  for(const entry of overlays){
+    entry.el.inert=entry!==top;
+    entry.scrim.inert=entry!==top;
+  }
+  document.body.style.overflow=top?"hidden":"";
 }
-function openSheet(host,{title,cls,onClose,label}){
+function tabStops(root){
+  return $$('button,a[href],input,select,textarea,[tabindex]',root).filter(el=>
+    el.tabIndex>=0&&!el.matches(":disabled")&&el.getClientRects().length&&getComputedStyle(el).visibility==="visible");
+}
+function openSheet(host,{title,cls,onClose}){
   const prevFocus=document.activeElement;
   const id="ov"+(++overlaySeq);
   const scrim=h("div",{class:"scrim"});
   const sb=h("div",{class:"sb"});
   const ttl=h("h2",{id:id+"t",text:title||""});
   const closeBtn=h("button",{class:"xbtn",type:"button","aria-label":"Close",on:{click:()=>api.close()},"data-tour":"close"},icon("x"));
-  const sheet=h("div",{class:"sheet "+(cls||""),role:"dialog","aria-modal":"true","aria-labelledby":id+"t"},h("div",{class:"grab"}),h("header",null,ttl,closeBtn),sb);
+  const toasts=h("div",{class:"toasts","aria-live":"polite"});
+  const sheet=h("div",{class:"sheet "+(cls||""),role:"dialog","aria-modal":"true","aria-labelledby":id+"t",tabindex:"-1"},h("div",{class:"grab"}),h("header",null,ttl,closeBtn),toasts,sb);
+  const focusInside=()=>{
+    const active=document.activeElement;
+    if(overlays.at(-1)!==api||(active!==sheet&&sheet.contains(active))) return;
+    const stops=tabStops(sheet);
+    (stops.find(el=>el.matches("[autofocus],.opt.rec,.btn.pri,input"))||closeBtn).focus({preventScroll:true});
+  };
+  // Wizard steps and async content can replace the focused control.
+  const watchFocus=new MutationObserver(focusInside);
+  const api={el:sheet,body:sb,title:ttl,host,scrim,toasts,closed:false,
+    setTitle(t){ ttl.textContent=t; },
+    close(silent){
+      if(api.closed) return;
+      api.closed=true;
+      watchFocus.disconnect();
+      const wasTop=overlays.at(-1)===api;
+      overlays.splice(overlays.indexOf(api),1);
+      scrim.remove(); sheet.remove();
+      setOverlayInert();
+      const top=overlays.at(-1);
+      const notices=top?.toasts||$("#toasts");
+      notices.append(...toasts.children);
+      while(notices.children.length>3) notices.firstChild.remove();
+      if(wasTop){
+        prevFocus?.focus({preventScroll:true});
+        if(document.activeElement===document.body) (top?.el||$("#main")).focus({preventScroll:true});
+      }
+      if(!silent&&onClose) onClose();
+    }};
   scrim.addEventListener("click",()=>api.close());
   host.append(scrim,sheet);
-  trapKeys(sheet,()=>api.close());
-  document.body.style.overflow="hidden";
-  const api={el:sheet,body:sb,title:ttl,closed:false,
-    setTitle(t){ ttl.textContent=t; },
-    close(silent){ if(api.closed) return; api.closed=true; scrim.remove(); sheet.remove(); if(!$$(".sheet").length) document.body.style.overflow=""; try{prevFocus&&prevFocus.focus&&prevFocus.focus();}catch(_){} if(!silent&&onClose) onClose(); }};
-  setTimeout(()=>{ if(sheet.contains(document.activeElement)&&document.activeElement!==sheet) return; const f=$('[autofocus],.opt.rec,.btn.pri,input',sheet)||closeBtn; try{f.focus({preventScroll:true});}catch(_){} },60);
+  overlays.push(api);
+  setOverlayInert();
+  sheet.focus({preventScroll:true});
+  watchFocus.observe(sb,{childList:true,subtree:true});
+  queueMicrotask(focusInside);
   return api;
 }
+document.addEventListener("keydown",e=>{
+  const top=overlays.at(-1);
+  if(!top||e.defaultPrevented) return;
+  if(e.key==="Escape"){ e.preventDefault(); top.close(); return; }
+  if(e.key!=="Tab") return;
+  const stops=tabStops(top.el);
+  const i=stops.indexOf(document.activeElement);
+  if(i<0||(e.shiftKey?i===0:i===stops.length-1)){
+    e.preventDefault();
+    (stops[e.shiftKey?stops.length-1:0]||top.el).focus();
+  }
+});
 function openModal(o){ const m=openSheet($("#modalHost"),Object.assign({cls:"modal"},o)); return m; }
 
 /* ---- router: hash routes so links and the back button work -------------- */
@@ -1098,6 +1158,7 @@ function route(){
   else if(nsOpen){ nsOpen.close(true); nsOpen=null; }
   if(wiz){ if(!wizardOpen&&routeHooks.openWizard) routeHooks.openWizard(); }
   else if(wizardOpen){ wizardOpen.close(true); wizardOpen=null; }
+  atmos.place(base);
   mark("view");
 }
 // Back-button friendly overlay close: if the overlay's URL is the current one, step back; else just navigate.
@@ -2155,13 +2216,13 @@ const atmos=(function(){
     const tgt=[px*0.5*par, 0.8+py*0.2*par, 9];
     const tanH=Math.tan(ATM_FOV/2)*asp*1.36;
     const nx=Math.max(24,Math.round(88*C.density)), ny=Math.max(16,Math.round(60*C.density));
-    const energy=clamp(scene.energy||0,0,1.6);
+    const energy=REDUCED?0:clamp(scene.energy||0,0,1.6);
     const vp=viewProj(eye,tgt,ATM_FOV,asp,0.1,120,0);
     const cw4=vp[3]*(eye[0])+vp[7]*eye[1]+vp[11]*(eye[2]+1000)+vp[15], cy4=vp[1]*eye[0]+vp[5]*eye[1]+vp[9]*(eye[2]+1000)+vp[13];
     const hz=clamp(0.5-(cy4/cw4)*0.5,0.12,0.6);
     const cell=Math.max(9,Math.round(15*(cv.width||1)/Math.max(1,innerWidth)));
     return {t:tA,flow:tA*0.55+(REDUCED?0:sy*0.012*par),I:C.intensity*(1+0.1*energy),eye,tgt,asp,xw0:(ATM_ZN-ATM_EYEZ)*tanH+3,xw1:tanH,nx,ny,boxes:clamp(Math.round(C.boxes),0,8),W:cv.width,H:cv.height,
-      up:clamp(scene.up||0,0,1),down:clamp(scene.down||0,0,1),en:energy,hz,cell};
+      up:REDUCED?0:clamp(scene.up||0,0,1),down:REDUCED?0:clamp(scene.down||0,0,1),en:energy,hz,cell};
   }
   function drawFrame(dt){
     if(!REDUCED) tA+=dt*C.speed;
@@ -2216,7 +2277,14 @@ const atmos=(function(){
   window.dbxAtmos={config:C,set(o){ Object.assign(C,o||{}); if(be){ sizeNow(true); still(); } },info:()=>window.__dbxAtmos,
     /* WebGPU only: PNG data URL of one frame rendered offscreen and read back from the GPU, for test evidence */
     async capture(){ if(!be||!be.capture) return null; const r=await be.capture(state()); const c=document.createElement("canvas"); c.width=r.w; c.height=r.h; c.getContext("2d").putImageData(new ImageData(r.rgba,r.w,r.h),0,0); return c.toDataURL("image/png"); }};
-  return {init,tier:()=>tier,label:()=>names[tier]||"none",notes:()=>notes.slice(),get ready(){ return ready; }};
+  function place(base){
+    const band=$(".horizon");
+    if(base==="front"&&cv.parentNode!==band) band.append(cv);
+    else if(base!=="front"&&cv.parentNode===band) document.body.prepend(cv);
+    if(be&&sizeNow(false)) still();
+  }
+  new ResizeObserver(()=>{ if(be&&sizeNow(false)) still(); }).observe($(".horizon"));
+  return {init,place,tier:()=>tier,label:()=>names[tier]||"none",notes:()=>notes.slice(),get ready(){ return ready; }};
 })();
 
 /* ---- hero controller: tier selection, loop, governor, labels, events ------ */
@@ -2283,7 +2351,7 @@ const hero=(function(){
     if(!w||!hh) return;
     const dpr=Math.min(window.devicePixelRatio||1,COARSE?1.5:2)*resScale;
     const labelDpr=Math.min(window.devicePixelRatio||1,3);
-    const top=$(".hero-top").offsetHeight, bot=$(".hero-foot").offsetHeight;
+    const top=$(".hero-top").offsetHeight+$(".horizon").offsetHeight, bot=$(".hero-foot").offsetHeight;
     const resized=force||w!==W||hh!==H||dpr!==ldpr;
     if(!resized&&top===sc.padT&&bot===sc.padB&&lbl.width===Math.round(w*labelDpr)) return;
     W=w; H=hh; ldpr=dpr;
@@ -2309,7 +2377,15 @@ const hero=(function(){
   }
   function update(dt,now){
     sc.T=sc.time(now);
-    const kk=REDUCED?1:1-Math.exp(-dt*6), kr=1-Math.exp(-dt*4), dec=Math.exp(-dt*2.6), gdec=Math.exp(-dt*0.8);
+    if(REDUCED){
+      sc.up=sc.down=sc.flare=sc.energy=0;
+      for(const n of sc.nodes){
+        n.x=n.tx; n.y=n.ty; n.appear=1;
+        n.pulse=n.glow=n.upN=n.dnN=n.isNew=0;
+      }
+      return false;
+    }
+    const kk=1-Math.exp(-dt*6), kr=1-Math.exp(-dt*4), dec=Math.exp(-dt*2.6), gdec=Math.exp(-dt*0.8);
     let moving=false, totalU=0, totalD=0, nUp=0;
     for(let i=1;i<sc.nodes.length;i++){
       const n=sc.nodes[i];
@@ -2320,7 +2396,7 @@ const hero=(function(){
       if(n.kind==="dev"){
         n.upN+=(n.upT-n.upN)*kr; n.dnN+=(n.dnT-n.dnN)*kr; if(n.upN<0.01&&n.upT===0) n.upN=0; if(n.dnN<0.01&&n.dnT===0) n.dnN=0;
         totalU=Math.max(totalU,n.upN); totalD=Math.max(totalD,n.dnN);
-        if(!REDUCED&&n.connected&&(!pulsePath||sc.T-pulsePath.start>=pulsePath.duration)){
+        if(n.connected&&(!pulsePath||sc.T-pulsePath.start>=pulsePath.duration)){
           const ru=n.upN>0?n.upN*(COARSE?9:16)+0.8:0, rd=n.dnN>0?n.dnN*(COARSE?9:16)+0.8:0;
           n.acc.u+=ru*dt; n.acc.d+=rd*dt;
           let g=0; while(n.acc.u>=1&&g++<6){ n.acc.u-=1; spawnDust(n,"up",n.upN); active(); } n.acc.u=Math.min(n.acc.u,2);
@@ -2369,6 +2445,7 @@ const hero=(function(){
     for(const s of S.sh.list){ const sn=sc.node("share",s.name); if(!sn||sn.appear<0.3) continue;
       for(const b of s.boxes){ if(b.state==="removed") continue; const dn=sc.node("dev",b.device_id); if(!dn||dn.appear<0.3) continue;
         const at=S.assignAt.get(b.device_id+"|"+s.name); const age=at==null?99:sc.T-at; const flash=Math.max(0,1-age/20);
+        if(REDUCED){ out.push({dn,sn,a:.55,st:b.state,age}); continue; }
         const act=Math.min(1,(dn.upN+dn.dnN)*1.2); const near=hover===dn.key||hover===sn.key?0.5:0;
         let a=b.state==="error"?1:b.state==="pending"?(dn.connected?0.8:0.3):Math.max(flash,act*0.7,near);
         if(a>0.05) out.push({dn,sn,a,st:b.state,age}); } }
@@ -2424,7 +2501,7 @@ const hero=(function(){
     lctx.font="700 "+slotFont+"px "+ff;
     for(const p of slots){
       const n=p.n;
-      const hot=n.isNew||hover===n.key||sc.T-(n.hot||-9)<2.6;
+      const hot=!REDUCED&&(n.isNew||hover===n.key||sc.T-(n.hot||-9)<2.6);
       const ink=n.kind==="share"?"#d2f5df":n.connected?"#e8fff3":"#a1c8b0";
       lctx.fillStyle=hot?"#62bc91":"#365446"; lctx.fillRect(p.x,p.y,p.w,p.h);
       lctx.fillStyle="#06110b"; lctx.fillRect(p.x+1,p.y+1,p.w-2,p.h-2);
@@ -2443,12 +2520,12 @@ const hero=(function(){
   }
 
   /* loop ----------------------------------------------------------------- */
-  function shouldRun(){ return ready&&be&&!document.hidden&&visible&&!destroyed; }
+  function shouldRun(){ return ready&&be&&!document.hidden&&visible&&!destroyed&&(!REDUCED||labelsDirty); }
   function kick(){ if(!raf&&shouldRun()){ last=performance.now(); raf=requestAnimationFrame(loop); } }
   function loop(now){
     raf=0; if(!shouldRun()) return;
     const need=intervalFor();
-    if(now-last<need-2){ raf=requestAnimationFrame(loop); return; }
+    if(!REDUCED&&now-last<need-2){ raf=requestAnimationFrame(loop); return; }
     const dtms=now-last; const dt=Math.min(dtms,100)/1000; last=now;
     const moving=update(dt,now); frames++;
     if(pulsePath&&(REDUCED||sc.T-pulsePath.start>=pulsePath.duration||
@@ -2464,47 +2541,55 @@ const hero=(function(){
     if(labelsDirty||moving||pulsePath||sc.nodes.some(n=>n.isNew||(sc.T-(n.hot||-9)<2.8))||nLinks||hadLinks) drawLabels(); hadLinks=nLinks>0;
     // governor: if frames take much longer than the budget, step the resolution down (never up: keeps it calm)
     if(need<=33&&!REDUCED){ ema=ema*0.92+dtms*0.08; if(ema>need*1.7){ if(++slowN>60&&resScale>0.55){ resScale=Math.max(0.55,resScale*0.8); slowN=0; ema=need; sizeAll(true); } } else slowN=Math.max(0,slowN-1); }
-    raf=requestAnimationFrame(loop);
+    if(!REDUCED) raf=requestAnimationFrame(loop);
   }
   document.addEventListener("visibilitychange",()=>{ if(document.hidden){ if(raf){cancelAnimationFrame(raf);raf=0;} } else { sizeAll(true); kick(); } });
   new IntersectionObserver(es=>{ visible=es[0].isIntersecting; if(visible) kick(); },{threshold:0.01}).observe(box);
-  mqRM.addEventListener&&mqRM.addEventListener("change",e=>{ REDUCED=e.matches; kick(); });
+  mqRM.addEventListener&&mqRM.addEventListener("change",e=>{
+    REDUCED=e.matches;
+    if(REDUCED){ sc.head=sc.used=sc.pendN=0; pending=[]; pulsePath=null; }
+    labelsDirty=true;
+    kick();
+  });
 
   /* public: real events -> motion ---------------------------------------- */
   function ripple(idx,col,size,delay,rgb){ sc.spawn(2,idx,0,0,sc.T+(delay||0),1.2,size,col,rgb); }
   function hotOn(n){ if(n) n.hot=sc.T; labelsDirty=true; }
   function transfer(a){
+    if(REDUCED) return;
     const dev=sc.node("dev",a.device); if(!sc.nodes.includes(dev)||!ready) return;
     active(); kick();
     const up=a.direction!=="down";
     const sh=a.share?sc.node("share",a.share):null;
     hotOn(dev); if(sh) hotOn(sh);
-    if(REDUCED||pulsePath) return;
+    if(pulsePath) return;
     const hub=sc.nodes[0], endpoint=sc.nodes.includes(sh)?sh:hub;
     pulsePath={from:up?dev:endpoint,to:up?endpoint:dev,up,start:sc.T,duration:endpoint===hub?1.1:1.5};
   }
   function peer(reqId,srvId,bytes){
+    if(REDUCED) return;
     const A=sc.node("dev",srvId), B=sc.node("dev",reqId); if(!B||!ready) return;
     active(); kick(); hotOn(A); hotOn(B);
     if(!A){ B.pulse=1; return; }
-    if(REDUCED){ A.pulse=B.pulse=1; return; }
     const size=clamp(3.8+Math.log10(num(bytes)+10)*0.8,4.4,8.5);
     sc.spawn(4,A.idx,B.idx,-2,sc.T,1.6,size,3);
     for(let i=0;i<12;i++) sc.spawn(0,A.idx,B.idx,-2,sc.T+i*0.09,1.5,2.6,3);
     A.pulse=1; after(1.6,()=>{ B.pulse=1; ripple(B.idx,3,36*sc.sizeK); });
   }
-  function connected(id,on){ const n=sc.node("dev",id); if(!n||!ready) return; n.pulse=1; hotOn(n); if(on){ ripple(n.idx,3,30*sc.sizeK); } else { ripple(n.idx,4,24*sc.sizeK); } active(); kick(); }
+  function connected(id,on){ if(REDUCED){ labelsDirty=true; kick(); return; } const n=sc.node("dev",id); if(!n||!ready) return; n.pulse=1; hotOn(n); if(on){ ripple(n.idx,3,30*sc.sizeK); } else { ripple(n.idx,4,24*sc.sizeK); } active(); kick(); }
   function arrive(id,name){
+    if(REDUCED) return;
     const n=sc.node("dev",id); if(!n) return; n.isNew=sc.T; n.pulse=1; sc.flare=1.4; labelsDirty=true; hotOn(n);
     for(let i=0;i<3;i++){ ripple(n.idx,3,60*sc.sizeK+i*26,i*0.28); ripple(0,0,sc.R*0.9,i*0.4); }
-    if(!REDUCED) for(let i=0;i<24;i++) sc.spawn(0,0,n.idx,-1,sc.T+i*0.04,1.0,3.4,3);
+    for(let i=0;i<24;i++) sc.spawn(0,0,n.idx,-1,sc.T+i*0.04,1.0,3.4,3);
     active(); kick();
   }
   function assign(devId,share,state){
+    if(REDUCED) return;
     const dev=sc.node("dev",devId), sh=sc.node("share",share); if(!ready||(!dev&&!sh)) return;
     active(); kick(); hotOn(dev); hotOn(sh); labelsDirty=true;
     if(dev) dev.pulse=1; if(sh) sh.pulse=Math.max(sh.pulse,0.8);
-    if(REDUCED||state==="removed"||!dev||!sh) return;
+    if(state==="removed"||!dev||!sh) return;
     const rgb=dev.rgb||[1,1,1];
     if(state==="error"){ ripple(dev.idx,4,44*sc.sizeK); return; }
     // the share hands itself to the box: a comet and a stream along the violet arc, then a ring on arrival
@@ -2513,7 +2598,7 @@ const hero=(function(){
     ripple(sh.idx,2,40*sc.sizeK,0,rgb);
     after(1.9,()=>{ dev.pulse=1; hotOn(dev); ripple(dev.idx,2,40*sc.sizeK,0,rgb); sc.flare=Math.min(1.2,sc.flare+0.35); });
   }
-  function flare(v){ sc.flare=Math.min(1.4,sc.flare+(v||0.5)); active(); kick(); }
+  function flare(v){ if(REDUCED) return; sc.flare=Math.min(1.4,sc.flare+(v||0.5)); active(); kick(); }
   function sync(){ sc.sync(activeClients(),shareNodes()); layoutLabels(); labelsDirty=true; kick(); }
   function rates(){ // push smoothed targets from latest client rates
     for(const c of S.clients.values()){ const n=sc.node("dev",c.id); if(!n) continue; n.connected=!!c.connected&&!c.revoked; n.upT=n.connected?sc.norm(c.up_bps):0; n.dnT=n.connected?sc.norm(c.down_bps):0; }
@@ -2561,8 +2646,8 @@ function actKind(a){ // icon class + icon name
   if(a.type==="disconnect") return ["x","unlink"];
   return a.direction==="down"?["d","down"]:["u","up"];
 }
-function summaryOf(a){ // returns [pathNode|null, extraText]
-  const rp=repPath(a), n=fileCount(a);
+function summaryOf(a,preferredPath){ // returns [pathNode|null, extraText]
+  const rp=preferredPath||repPath(a), n=fileCount(a);
   if(rp) return [pathEl(rp), n>1?"+"+(n-1):""];
   return [null, n>0?plural(n,"file")+" (names not recorded)":"no file names"];
 }
@@ -2691,7 +2776,7 @@ function updateChip(el,c){
   const u=c.connected?c.up_bps:0, d=c.connected?c.down_bps:0; const t=u>d?["u","up",fmtRateS(u)]:d>0?["d","down",fmtRateS(d)]:["","","idle"]; const key=t[1]+"|"+t[2]; if(r._k!==key){ r._k=key; r.rt.className="r "+t[0]; clear(r.rt); if(t[1]) r.rt.append(icon(t[1])); r.rt.append(t[2]); }
 }
 renderers.strip=function(){
-  const nav=$("#strip"); const all=connectedClients(); const list=all.slice(0,6);
+  const nav=$("#strip"); const all=activeClients().filter(c=>c.connected); const list=all.slice(0,6);
   reconcile(nav,list,c=>c.id,buildChip,updateChip);
   let more=nav._more; if(!more){ more=nav._more=h("a",{class:"chipb more-chip",href:"#/setup"}); more._keep=true; }
   if(all.length>list.length){ more.textContent="+"+(all.length-list.length)+" more boxes"; nav.append(more); } else if(more.parentNode) more.remove();
@@ -2759,7 +2844,12 @@ function updateFrow(el,it){
   el.setAttribute("aria-label",(it.text||"")+" "+nameOf(it.device,it.name));
 }
 renderers.feed=function(){
-  const list=$("#fList"); const lim=document.documentElement.classList.contains("present")?4:(mqNarrow.matches?6:9); const adm=S.feed.filter(x=>x.admin).slice(0,2), items=S.feed.filter(x=>!x.admin).slice(0,lim-adm.length).concat(adm);
+  const list=$("#fList");
+  const present=document.documentElement.classList.contains("present");
+  const lim=mqNarrow.matches?6:9;
+  const adm=S.feed.filter(x=>x.admin).slice(0,2);
+  const items=present?S.feed.filter(x=>x.act?.type==="transfer").slice(0,3)
+    :S.feed.filter(x=>!x.admin).slice(0,lim-adm.length).concat(adm);
   if(!items.length){
     for(const ch of Array.from(list.children)) ch.remove();
     list.append(optionsBlock("No files have moved yet","Files appear here the instant a box syncs one, with its real path and size.",[
@@ -2934,7 +3024,9 @@ function logRow(a,opts){
   if(a.share) l1.append(h("span",{class:"sh",style:"color:var(--share);font:600 1.125rem var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis",text:a.share}));
   const l2=h("span",{class:"l2",style:"grid-column:2;display:flex;gap:8px;align-items:center;min-width:0;color:var(--ink2);font-size:1.125rem"});
   const rt=h("span",{style:"grid-row:1/3;grid-column:3;text-align:right;display:flex;flex-direction:column;align-items:flex-end;gap:2px"});
-  if(a.type==="transfer"){ const [pn,extra]=summaryOf(a);
+  if(a.type==="transfer"){
+    const match=opts.path&&actFiles(a).find(f=>str(f.path).toLowerCase().includes(opts.path));
+    const [pn,extra]=summaryOf(a,match&&str(match.path));
     l2.append(h("span",{class:"sr",text:a.direction==="down"?"downloaded":"uploaded"}),pn||h("span",{text:extra}),pn&&extra?h("span",{style:"color:var(--ink3);flex:none",text:extra}):null); if(a.inferred) l1.append(inferredTag(a));
     rt.append(h("span",{class:"sz",text:fmtB(a.bytes)}));
   } else if(a.type==="peer"){ const pn=nameOf(a.peer);
@@ -3038,7 +3130,7 @@ function renderLog(){
     if(L.page>0) pager.append(h("button",{class:"btn",type:"button",on:{click:()=>{ L.page=0; L.cursors=[""]; fetchLog(); }}},"Back to newest"));
     return;
   }
-  const frag=document.createDocumentFragment(); for(const a of L.entries) frag.append(logRow(a)); rows.append(frag);
+  const frag=document.createDocumentFragment(); for(const a of L.entries) frag.append(logRow(a,{path:L.f.path.toLowerCase()})); rows.append(frag);
   pager.append(
     h("button",{class:"btn sm",type:"button",disabled:L.page===0||undefined,on:{click:()=>{ if(L.page>0){ L.page--; fetchLog(); window.scrollTo({top:0}); } }}},icon("back"),"Newer"),
     h("span",{class:"mono",style:"color:var(--ink2)",text:"Page "+(L.page+1)}),
@@ -4029,7 +4121,7 @@ const tour=(function(){
       optionsList([{label:TOURS.add.title,hint:TOURS.add.hint,icon:"plus",rec:!activeClients().length,run:()=>{ m.close(); start("add"); }},{label:TOURS.share.title,hint:TOURS.share.hint,icon:"share",rec:activeClients().length>0,run:()=>{ m.close(); start("share"); }},{label:TOURS.see.title,hint:TOURS.see.hint,icon:"monitor",run:()=>{ m.close(); start("see"); }},{label:TOURS.find.title,hint:TOURS.find.hint,icon:"search",run:()=>{ m.close(); start("find"); }},{label:"Close",icon:"x",run:()=>m.close()}]));
   }
   function start(k){ stop(); key=k; steps=TOURS[k].steps; i=0; host.hidden=false; clear(host); spot=h("div",{class:"spot"}); tip=h("div",{class:"tip",role:"dialog","aria-label":"Walkthrough: "+TOURS[k].title,tabindex:"-1"}); host.append(spot,tip);
-    const onKey=e=>{ if(e.key==="Escape"&&!(e.target&&e.target.getAttribute&&e.target.getAttribute("aria-expanded")==="true")) stop(); }; document.addEventListener("keydown",onKey,true); cleanup.push(()=>document.removeEventListener("keydown",onKey,true));
+    const onKey=e=>{ if(e.key==="Escape"&&!overlays.length&&e.target.getAttribute?.("aria-expanded")!=="true") stop(); }; document.addEventListener("keydown",onKey,true); cleanup.push(()=>document.removeEventListener("keydown",onKey,true));
     const rp=()=>place(); window.addEventListener("resize",rp); window.addEventListener("scroll",rp,true); cleanup.push(()=>{ window.removeEventListener("resize",rp); window.removeEventListener("scroll",rp,true); });
     timer=setInterval(place,350); show(0); }
   function stop(){ clearInterval(timer); clearInterval(findT); cleanup.forEach(f=>f()); cleanup=[]; host.hidden=true; clear(host); steps=[]; spot=tip=null; }
@@ -4327,7 +4419,7 @@ const fake=(function(){
     for(const c of R.clients){ if(!c.connected||c.revoked||!(c.cu>0||c.cd>0)) continue;
       if(Math.random()<0.55){ const dir=c.cu>=c.cd?"up":"down"; const a=mkAct(c,"transfer",dir); R.logs.unshift(a); if(R.logs.length>1500) R.logs.length=1500; c.last_transfer=a; enqueue({ts:a.ts,type:"transfer",device:c.id,device_name:c.name,share:a.share,activity:a}); } }
     if(R.clients.length>=2&&Math.random()<0.1&&qs.get("peer")!=="0"){ const live=R.clients.filter(c=>c.connected&&!c.revoked); if(live.length>=2){ const a=pick(live); let b=pick(live); if(b===a) b=live[(live.indexOf(a)+1)%live.length]; enqueue({ts:Date.now(),type:"peer",device:a.id,device_name:a.name,peer:b.id,share:pick(a.shares).name,bytes:ri(2e5,8e7)}); } }
-    if(Math.random()<0.03&&R.clients.length){ const c=pick(R.clients); if(!c.revoked){ if(c.connected){ c.connected=false; const a=mkAct(c,"disconnect",""); R.logs.unshift(a); enqueue({ts:a.ts,type:"disconnect",device:c.id,device_name:c.name,activity:a}); } else { c.connected=true; c.connected_since=Date.now(); const a=mkAct(c,"connect",""); R.logs.unshift(a); enqueue({ts:a.ts,type:"connect",device:c.id,device_name:c.name,activity:a}); } } }
+    if(!REDUCED&&Math.random()<0.03&&R.clients.length){ const c=pick(R.clients); if(!c.revoked){ if(c.connected){ c.connected=false; const a=mkAct(c,"disconnect",""); R.logs.unshift(a); enqueue({ts:a.ts,type:"disconnect",device:c.id,device_name:c.name,activity:a}); } else { c.connected=true; c.connected_since=Date.now(); const a=mkAct(c,"connect",""); R.logs.unshift(a); enqueue({ts:a.ts,type:"connect",device:c.id,device_name:c.name,activity:a}); } } }
     if(qs.get("burst")==="1"&&Math.floor((Date.now()-R.started)/1000)%15===0){ for(let k=0;k<300&&R.clients.length;k++){ const c=pick(R.clients); const a=mkAct(c,"transfer",Math.random()<0.5?"up":"down"); R.logs.unshift(a); enqueue({ts:a.ts,type:"transfer",device:c.id,device_name:c.name,share:a.share,activity:a}); } }
   }
   const J=(o,s)=>new Response(JSON.stringify(o),{status:s||200,headers:{"Content-Type":"application/json"}});
