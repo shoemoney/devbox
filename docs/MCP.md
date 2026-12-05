@@ -11,8 +11,9 @@ or additional network listener is required.
 
 Enroll with `devbox setup` or `devbox join`, and configure mounts through the
 CLI. Start the sync daemon separately with `devbox start`. The MCP process
-inherits the launching user's config directory; `XDG_CONFIG_HOME` can select a
-different one. It does not ask for a join token through a tool.
+uses the launching user's devbox configuration by default. Set `XDG_CONFIG_HOME`
+to a different base directory to use its `devbox` subdirectory. Enroll through
+the CLI before calling tools that need the hub.
 
 For a Tailscale hub, connect the client machine's regular Tailscale app. Your
 hub runs embedded Tailscale with `devbox-hub serve --tailscale`; MCP tools use the
@@ -71,9 +72,10 @@ mcpd v0.7.0 and devbox v2.2.0 on Linux, including authenticated snapshot history
 
 Mozilla's [Go plugin SDK](https://github.com/mozilla-ai/mcpd-plugins-sdk-go) and
 the community [PHP plugin SDK](https://github.com/shoemoney/mcpd-plugins-sdk-php)
-provide middleware around daemon requests/responses. In v2.3.0, the optional
-`devbox-mcpd-plugin` uses Mozilla's Go SDK to record metadata for devbox tool
-requests without logging payloads. Install it with `--mcpd-plugin` and follow
+provide middleware around daemon requests/responses. Since v2.3.0, releases
+have included the optional `devbox-mcpd-plugin`. It uses Mozilla's Go SDK to
+record metadata for devbox tool requests without logging payloads. Install it
+with `sh install.sh --mcpd-plugin --no-service` and follow
 the [native plugin setup](../examples/mcpd/README.md#use-the-native-mozilla-go-sdk-plugin-v230).
 The daemon can also manage the tool server without enabling this plugin.
 

@@ -8,11 +8,11 @@
 |---|---|
 | 😖 **Pain** | You edit on one computer and the other three are stale. Setting up sync means config files, SSH keys and port forwarding, per machine. |
 | ✨ **Potential** | What if you pasted one line per computer, then chose from your phone which computer gets which folder, and watched every file move? |
-| ✅ **Proof** | The recording below is a real hub with four real boxes. A file from one box reached a second box in **0.055 s** on loopback in our recorded two-box proof ([measured](docs/managed-shares.md)). `curl -fsSL https://git.shoemoney.ai/shoemoney/devbox-dist/releases/download/latest/install.sh \| sh` |
+| ✅ **Proof** | The Live dashboard shows boxes and transfers as they happen. A file reached a second box in **0.055 s** on loopback in our recorded two-box proof ([measured](docs/managed-shares.md)). `curl -fsSL https://git.shoemoney.ai/shoemoney/devbox-dist/releases/download/latest/install.sh \| sh` |
 
-<img src="docs/media/hero-live.gif" alt="Phone-sized live dashboard: four boxes around a hub with file transfers flying between them" width="360">
+<img src="docs/media/hero-live.gif" alt="Green-on-black Live dashboard on a phone with a neon sun, transfer map and connected boxes" width="360">
 
-<sub>An earlier dashboard on a phone, before the v2.5 light theme. Recorded against a real local hub; the browser used WebGL2 (the hero tries WebGPU first and falls back to WebGL2, then to a 2D canvas).</sub>
+<sub>The v2.6.0 Live dashboard on a phone. Connected boxes sit in a two-column grid above the bottom navigation.</sub>
 
 Continuous file sync for developers: private networking, selective mounts,
 conflict copies, snapshot history, and structured tools for your AI coding agent.
@@ -62,7 +62,7 @@ if its host machine already runs Tailscale.
 
 ## 🤖 Built-in MCP for agents
 
-**New in v2.2.0:** connect your coding agent directly to devbox with the built-in
+Connect your coding agent directly to devbox with the built-in
 Model Context Protocol server. It ships in the same client binary:
 
 ```bash
@@ -120,9 +120,8 @@ flowchart LR
     Client -->|"regular Tailscale app"| Hub["Hub with embedded Tailscale"]
 ```
 
-**Mozilla AI integration, native Go:** v2.3.0 ships an optional
-`devbox-mcpd-plugin` built with Mozilla's official Go plugin SDK. It records
-tool-request metadata without logging arguments or file contents. Use the
+The optional native Go `devbox-mcpd-plugin` uses Mozilla's official Go plugin SDK.
+It records tool-request metadata without logging arguments or file contents. Use the
 [tested mcpd setup](examples/mcpd/README.md) to enable it alongside devbox's
 built-in MCP server; Go and PHP plugins share mcpd's middleware protocol.
 
@@ -430,19 +429,32 @@ keep the earlier write-only enforcement, so use a hub for a trusted group.
 
 <p align="center"><img src="docs/images/dashboard-cyber-live-390.png" alt="The same dashboard on a 390 pixel phone with the bottom navigation" width="300"></p>
 
-The dashboard wears a green-on-black cyberpunk theme. Behind the page, a WebGPU scene (WebGL2 and Canvas 2D fall back to the same look) draws a neon grid horizon with digital rain and a hub-sun, and reacts to real transfers: upload pulses run green along the grid toward the hub, download pulses run cyan back out. Box names sit on solid nameplates so the glow never runs under text. It is mobile-first, honours `prefers-reduced-motion` (one static frame), pauses when hidden or scrolled away, and has a Present mode that fits a 1920×1080 projector on one screen. Screenshots above are real WebGPU renders. Tune it with `?atmos=webgpu|webgl2|canvas|off` and `?atmosIntensity=`.
+The v2.6.0 dashboard uses a green-on-black cyberpunk theme. On Live, a neon sun,
+grid horizon and digital rain react to transfers in a band between the transfer
+rates and the map. The scene tries WebGPU, then WebGL2, then Canvas 2D. Opaque
+nameplates keep box names legible. Upload and download rates use green-white
+numerals, with cyan marking the download direction.
 
-<p align="center"><img src="docs/images/dashboard-live-1440.png" alt="Live devbox dashboard at desktop size: four boxes around a hub, latest files, connected boxes" width="1000"></p>
+On phones, connected boxes sit in a two-column grid above the bottom navigation.
+Present mode fits rates, the map, latest files and connected boxes on a single
+1920×1080 screen. Sheets keep keyboard focus inside, close on Escape and return
+focus to the button that opened them. Reduced motion shows a still frame, and
+the scene pauses when hidden or scrolled out of view. The two screenshots above
+show WebGPU renders. Choose a renderer with `?atmos=webgpu|webgl2|canvas|off` or
+adjust the intensity with `?atmosIntensity=`.
 
-<p align="center"><img src="docs/images/dashboard-shares-1440.png" alt="Shares page: New share, and the myapp share syncing on four boxes" width="1000"></p>
+<p align="center"><img src="docs/images/dashboard-live-1440.png" alt="Live dashboard on desktop with a neon horizon band, box names on the transfer map, and the Latest files panel" width="1000"></p>
 
-<p align="center"><img src="docs/media/log-search.gif" alt="Log page: type-ahead search for a file name, then open a matching transfer" width="300"></p>
+<p align="center"><img src="docs/images/dashboard-shares-1440.png" alt="Shares page with the New share button and per-box sync status" width="1000"></p>
 
-*Live hub dashboard recorded against a local hub with four real boxes; home folders
-are shown as `~`. The renderer in these captures was WebGL2 (WebGPU is tried first,
-then WebGL2, then a 2D canvas). The captures are not evidence of production Tailscale
-enrollment.* Pages: **Live**, **Boxes**, **Shares**, **Log**; tap **Show me how** for
-guided walkthroughs. LAN sync between boxes is opt-in (`[lan] enabled = true`).
+<p align="center"><img src="docs/media/log-search.gif" alt="Log page: type-ahead suggestions, filter by a box, then by file name, narrowing to the matching rows" width="300"></p>
+
+*The desktop captures show Live and Shares. The phone recording shows how to
+use type-ahead in Log to filter by a box, then by file name, down to the matching rows.*
+
+Open **Live**, **Boxes**, **Shares** or **Log** from the navigation. Tap
+**Show me how** for guided walkthroughs. LAN sync between boxes is opt-in
+(`[lan] enabled = true`).
 
 ```bash
 devbox-hub serve --data ./hub-data --tailscale --dashboard --dashboard-tailscale
@@ -479,7 +491,7 @@ dot-folders under a home directory and system folders as share paths.
 | Other host connection | Requires `--dashboard-token` | Requires the same token |
 | Any connection with `--dashboard-admin=false` | As above | Disabled |
 
-Use **Add client** to choose a hub URL and copy a Linux, macOS, or Windows command.
+Use **Add a box** to choose a hub URL and copy a Linux, macOS, or Windows command.
 Choose an existing share (the most recently updated share is recommended) and an
 optional local directory. The command installs the client if missing, joins the
 hub, mounts the share into `~/devbox/<share>` by default, and installs and starts

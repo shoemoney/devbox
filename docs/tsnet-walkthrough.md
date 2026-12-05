@@ -93,8 +93,9 @@ sequenceDiagram
     HUB->>HUB: token --ttl 1h
     CA->>HUB: join, publish demo, mount, start
     HUB->>HUB: token for B
-    CB->>HUB: join, mount demo, start
-    HUB-->>CB: hello.txt arrives
+    CB->>HUB: join, mount demo
+    HUB-->>CB: initial hello.txt arrives during mount
+    CB->>HUB: start
     CA->>HUB: append a line
     HUB-->>CB: edit arrives a few seconds later
 ```
@@ -109,11 +110,13 @@ devbox-hub serve --data ./hub-data --tailscale \
 
 Open the authentication URL logged on first enrollment. After `Up` succeeds,
 the hub opens the listener and prints the endpoint, preferring the node's DNS
-name and falling back to its Tailscale IP. On my tailnet it printed:
+name and falling back to its Tailscale IP. A source build reports
+`0.0.0-dev` by default. The v2.6.0 release binary reports `v2.6.0`. Here is
+the output from my source build with the tailnet name replaced.
 
 ```text
-devbox-hub 0.0.0-dev listening on http://devbox-hub.<your-tailnet>.ts.net:8080 (data: ./hub-data · dashboard: off)
-built-in Tailscale: tailnet-only API · encrypted transport · devbox join tokens required
+🛰️  devbox-hub 0.0.0-dev listening on http://devbox-hub.<your-tailnet>.ts.net:8080 (data: ./hub-data · dashboard: off)
+🔒 built-in Tailscale: tailnet-only API · encrypted transport · devbox join tokens required
 ```
 
 From another machine on the tailnet, `curl` on that URL's `/healthz` returned
@@ -141,8 +144,8 @@ devbox mount demo "$HOME/devbox-demo"
 devbox start
 ```
 
-Publish uploads the initial snapshot; mount registers the directory for ongoing
-sync. Start runs in the foreground. Keep it running in its own terminal.
+Publish uploads the initial snapshot. Mount registers the directory and syncs it
+once. Start runs live sync in the foreground. Keep it running in its own terminal.
 
 ### 3️⃣ Enroll client B and watch the edit land
 
@@ -155,12 +158,12 @@ devbox mount demo "$HOME/devbox-demo"
 devbox start
 ```
 
-From another terminal, edit A's file and inspect B's copy. In my run, B had
-`hello.txt` within a few seconds of `devbox start`, and a line appended on A
-showed up on B a few seconds later. Use Ctrl-C in each daemon terminal to stop
-live syncing. These operations follow the
-[client command implementations](../cmd/devbox/main.go); the recording executes
-the same join, publish, mount, and start operations with isolated local paths.
+Client B gets the initial `hello.txt` during `devbox mount`. With both daemons
+running, edit A's file from another terminal and inspect B's copy. In my run,
+a line appended on A showed up on B a few seconds later. Use Ctrl-C in each
+daemon terminal to stop live syncing. The recording runs the same join, publish,
+mount, and start commands with isolated local paths. See the
+[client command implementations](../cmd/devbox/main.go).
 
 ## 🤖 What a coding agent gets
 
@@ -204,10 +207,10 @@ devbox tokens. Never put it in this tutorial or a recording.
 <summary>🎧 <b>3. Listener scope matters</b></summary>
 
 Embedded mode rejects explicit host addresses such as loopback; use `:PORT`. The
-optional dashboard has a separate host listener; `--tailscale` alone does not
-publish it. Add `--dashboard --dashboard-tailscale` to serve it through the embedded
-node too. See the [README dashboard guide](../README.md#-built-in-dashboard) for
-HTTPS prerequisites, fallback and administration rules.
+green-on-black dashboard is optional. Add `--dashboard` for the separate host
+listener at `127.0.0.1:8099` by default. Add `--dashboard-tailscale` as well to
+serve it through the embedded node. See the [README dashboard guide](../README.md#-built-in-dashboard)
+for HTTPS prerequisites, fallback and administration rules.
 
 </details>
 

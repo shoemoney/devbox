@@ -1,38 +1,43 @@
 # Managed shares: API and live proof
 
-The hub owns managed mount configuration. A device joins once and runs
-`devbox start`; assignments arrive on its existing event stream. This branch
-contains the daemon/API support. Background service installation and the visual
-share controls are supplied by their separate branches.
+The hub owns managed mount configuration. Use **New share** in the v2.6.0
+dashboard to start from a folder on a box or create an empty share. Then choose
+which boxes get read-write or read-only access. The **Add a box** command joins
+the device and runs `devbox service install` to keep it syncing in the background.
+A joined device can also run `devbox start` directly. The daemon receives
+assignment changes on its existing event stream.
 
 ## Dashboard contract
 
-All routes reuse the existing listener access gate, admin check, Host/Origin
-checks, JSON content type requirement, and `{"error":"message"}` error shape.
+All routes use the dashboard listener access and Host checks and return errors
+as `{"error":"message"}`. Mutations also require admin access and
+`Content-Type: application/json`, including DELETE requests. Browser mutations
+must come from the same origin.
 
 - `GET /api/shares` returns `[{name,head,updated_at,files,bytes,boxes:[{device_id,device_name,path,mode,state,error}]}]`.
 - `POST /api/shares` accepts `{name,from_device?,from_path?}` and returns `{ok:true,name}`. Both source fields must be supplied together. Creation and the first assignment commit atomically.
-- `PUT /api/clients/{id}/shares/{share}` accepts `{mode:"rw"|"ro",path?}` and returns `{ok:true}`. Omitted path retains an existing hint; explicit empty path selects the managed root.
+- `PUT /api/clients/{id}/shares/{share}` accepts `{mode:"rw"|"ro",path?,allow_outside?}` and returns `{ok:true,adopted,message?}`. On a new assignment, omit `path` or send an empty path to use `<managed_root>/<share>`. A mode-only update keeps the existing folder and publication source. `allow_outside` skips the hub's destination check. The receiving box still applies its own path policy. `adopted` is set on a share's first assignment: it counts the boxes that could read the share under the earlier open or member rules and keep that access as access-only assignments. They may have had access without actively syncing.
 - `DELETE /api/clients/{id}/shares/{share}` returns `{ok:true,message:"Assignment removed. Every file stays on the box and hub."}`.
+- `DELETE /api/shares/{name}` requires `{confirm:"<exact share name>"}` and returns `{ok:true,removed_from,message}`. It deletes the hub share and its snapshots, stops managed sync, and leaves the boxes' files in place. `removed_from` counts the managed assignments removed. An admin can explicitly create the name again.
 - Each `/api/clients` share entry adds `path`, `mode`, `state`, `error`, `managed`.
-- Dashboard SSE adds `{ts,type:"assignment",device,device_name,share,state,error}` on each accepted report. All timestamps are milliseconds except share `updated_at`, which remains seconds.
-- Activity types `share_create`, `share_assign`, and `share_unassign` record the actor and share synchronously.
+- Dashboard SSE adds `{ts,type:"assignment",device,device_name,share,state,error}` when a status changes. The event `ts` is Unix milliseconds. Share `updated_at` and client `last_seen` are Unix seconds.
+- Activity types `share_create`, `share_assign`, `share_update`, `share_access`, `share_unassign`, and `share_delete` record the actor and share synchronously.
 
-## Additive device protocol
+## Device protocol
 
-Device bearer authentication applies to both new routes:
+Device bearer authentication applies to both assignment routes.
 
-```json
+```text
 GET /v1/assignments
-[{"share":"project","path":"","mode":"rw","desired":"present","publish_from":"/existing/project","revision":1,"state":"pending","error":""}]
+[{"share":"project","path":"/existing/project","mode":"rw","desired":"present","publish_from":"/existing/project","revision":1,"state":"pending","error":""}]
 
 POST /v1/assignments/status
-{"share":"project","path":"/actual/project","mode":"rw","state":"syncing","error":"","managed":true,"revision":1}
+{"share":"project","path":"/existing/project","mode":"rw","state":"syncing","error":"","managed":true,"revision":1}
 ```
 
 `publish_from` is omitted when unused. Desired state is `present` or `removed`.
-Reported states are `syncing`, `error`, `removed`; manual mounts report `manual`
-and `managed:false`. The status response is `{ok:true}` or `{ok:false}` for a
+Reported states are `syncing`, `error`, and `removed`. Manual mounts report
+`manual` and `managed:false`. The status response is `{ok:true}` or `{ok:false}` for a
 stale/irrelevant report. Revisions fence late results from stopped workers.
 
 A daemon opts into notifications with `GET /v1/events?assignments=1`. In addition
@@ -44,36 +49,44 @@ notification. One shared stream handles assignment and head changes for all moun
 on the enrolled hub; no assignment polling or new hub timer is used.
 
 Assignments grant viewer/editor membership for ro/rw, preserving administrative
-roles. Principals shared by several boxes retain the strongest assigned role;
-a separate device assignment clamp enforces ro/removal even with that shared role.
+roles. Principals shared by several boxes retain the strongest assigned role.
+Each device's assignment still controls its access. Once a share has assignments,
+a device needs an active assignment to read it and an active `rw` assignment
+to publish.
 The first publication is reserved for the chosen source box, so an offline source
 cannot lose its initial content slot to an empty receiver snapshot. Unchanged
 status reports are deduplicated, and reconnects refresh status.
-Removal retains membership, snapshots, and every local file; it stops managed sync.
+Removing a box's assignment revokes its share access immediately and stops its
+managed sync when it receives the update. The hub keeps the share and snapshots,
+and the box keeps its local files.
 
-Client settings: `managed_root` in `daemon.toml`, default `~/devbox`. Managed
-mount entries persist `managed=true` and `revision`. A private `.devbox/managed.json`
-marker identifies directories belonging to the same hub/share across removal and
-reassignment. The normal secret guard and ignore rules still govern publication.
-Unrelated non-empty directories, root/home, mount overlap, and invalid source
-folders produce errors without replacing local content.
+The default receiving path is `~/devbox/<share>`. Set `managed_root` in
+`daemon.toml` to change the parent directory. A receiving folder outside that
+root requires `allow_any_path = true` on the receiving box and must still pass
+its path safety checks. The source must be an existing directory. The box
+rejects protected locations, overlapping mounts, and unrelated non-empty
+receiving directories while leaving their contents intact.
 
-## Verification
+Managed mount entries persist `managed=true` and `revision`. A private
+`.devbox/managed.json` marker identifies a folder's hub and share across
+removal and reassignment. The secret guard and ignore rules apply to publication.
 
-On dev3 with Go 1.27.4, `GOFLAGS=-p=4 GOMAXPROCS=4`: build, vet, full race suite,
-and Windows/Darwin `./cmd/...` compilation pass. Tests cover migration of the
-previous schema, atomic creation, grants/modes, stale reports, legacy event
+## Original implementation verification
+
+On December 3, 2026, the managed shares implementation passed build, vet, the
+full race suite, and Windows and macOS compilation of `./cmd/...` on dev3
+with Go 1.27.4 and `GOFLAGS=-p=4 GOMAXPROCS=4`. Those tests covered schema
+migration, atomic creation, grants/modes, stale reports, legacy event
 compatibility, full queues, reconnect refetch, path safety, live two-way sync,
 read-only changes, removal, manual mounts, access/CSRF and activity records.
-Native macOS/Windows service runtime and production tailnet operation were not
-exercised here. UI and service installation changes belong to sibling branches.
+That run used an isolated Linux hub and Linux clients.
 
 ## Actual isolated binary run
 
-The following is captured from real `devbox-hub`, two `devbox start` processes,
-and curl. Credentials are never logged. Client names are both the host's actual
-name (`dev3`); device IDs distinguish A and B. All processes and temporary files
-were removed after the run.
+The following December 3, 2026 transcript is from a real `devbox-hub`, two
+`devbox start` processes, and curl. It shows the API responses from that run.
+Credentials are omitted. Both clients report the host name `dev3`. Device IDs
+distinguish A and B. All processes and temporary files were removed after the run.
 
 ```text
 Isolated live hub http://127.0.0.1:46999; dashboard http://127.0.0.1:44911
