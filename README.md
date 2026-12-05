@@ -12,7 +12,7 @@
 
 <img src="docs/media/hero-live.gif" alt="Phone-sized live dashboard: four boxes around a hub with file transfers flying between them" width="360">
 
-<sub>The live page on a phone. Recorded from the shipped dashboard against a real local hub; the browser used WebGL2 (the hero tries WebGPU first and falls back to WebGL2, then to a 2D canvas).</sub>
+<sub>An earlier dashboard on a phone, before the v2.5 light theme. Recorded against a real local hub; the browser used WebGL2 (the hero tries WebGPU first and falls back to WebGL2, then to a 2D canvas).</sub>
 
 Continuous file sync for developers: private networking, selective mounts,
 conflict copies, snapshot history, and structured tools for your AI coding agent.
@@ -24,11 +24,6 @@ conflict copies, snapshot history, and structured tools for your AI coding agent
 </div>
 
 ---
-
-> 🛠️ **Source-only reliability fixes (unreleased):** push-conflict retries preserve
-> peer edits, hub push acceptance is atomic, and the shell installer preserves literal
-> destination paths. Published binaries remain **v2.3.0**. See the
-> [fixes and verification scope](docs/reliability-fixes.md).
 
 ## 🔒 Built-in Tailscale, one hub binary
 
@@ -91,11 +86,28 @@ Or configure any agent that accepts `mcpServers` JSON:
 
 *Captured from the built-in stdio server using an isolated enrolled device.*
 
+Twelve tools in three permission tiers. You opt into each tier explicitly:
+
+| Tier | Flag | Tools |
+|---|---|---|
+| 🔍 Inspect (default) | none | `devbox_status`, `devbox_doctor`, `devbox_conflicts`, `devbox_history`, `devbox_members` |
+| ✏️ Write | `--allow-writes` | adds `devbox_pause`, `devbox_resume`, `devbox_publish`, `devbox_mount` |
+| 💥 Destructive | `--allow-writes --allow-destructive` | adds `devbox_restore`, `devbox_deploy`, `devbox_unmount` |
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    Inspect: 🔍 inspect, 5 tools
+    Write: ✏️ write, +4 tools
+    Destructive: 💥 destructive, +3 tools
+    [*] --> Inspect: devbox mcp
+    Inspect --> Write: --allow-writes
+    Write --> Destructive: --allow-destructive
+```
+
 Ask your agent to check sync status, diagnose a failing mount, inspect history,
-or list conflicts. Default tools inspect the existing enrolled device.
-`--allow-writes` enables pause/resume, publish, and mount;
-`--allow-writes --allow-destructive` additionally enables restore, deploy, and
-unmount. Tools use the CLI's authentication and conflict behavior.
+or list conflicts. Tools use the CLI's authentication and conflict behavior.
+`--allow-destructive` requires `--allow-writes`.
 
 **Tailscale connects your machines; MCP connects your agent.** The hub embeds
 Tailscale, client machines use their regular Tailscale connection, and the MCP
@@ -174,6 +186,44 @@ binary: `*.log` and `cache/` are ignored at the root, and `src/.devignore` re-in
 
 The tape is [docs/media/devignore.tape](docs/media/devignore.tape) (re-record with VHS).
 
+## ⚙️ How it works
+
+
+```mermaid
+flowchart LR
+    subgraph A["💻 Machine A"]
+        WA["👀 watcher"] --> CA["devbox client"]
+    end
+    subgraph H["🖥️ Hub: NAS, Pi or server"]
+        API["devbox-hub API"] --> DB[("🗄️ manifests + snapshots")]
+        API --> BL[("🧩 chunk blobs")]
+    end
+    subgraph B["💻 Machine B"]
+        CB["devbox client"] --> FB["📁 working tree"]
+    end
+    CA -->|"push chunks"| API
+    API -->|"/v1/events stream"| CB
+    AG["🤖 coding agent"] -->|"stdio"| MCP["devbox mcp"]
+    MCP --> CB
+```
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant ED as ✍️ You, on A
+    participant CA as 💻 Client A
+    participant HUB as 🖥️ Hub
+    participant CB as 💻 Client B
+    ED->>CA: save hello.txt
+    CA->>CA: secret guard + .devignore
+    CA->>CA: FastCDC chunk, BLAKE3 hash
+    CA->>HUB: upload new chunks, push manifest
+    HUB-->>CB: event: share advanced
+    CB->>HUB: fetch manifest + missing chunks
+    CB->>CB: verify hashes, atomic replace
+    Note over CB: concurrent edit? the losing version<br/>is kept as .conflict-*
+```
+
 ## ⚡ Install
 
 **Linux / macOS client:**
@@ -210,12 +260,38 @@ supports amd64 and arm64; download the Linux arm binaries directly for 32-bit Pi
 The optional `devbox-mcpd-plugin` has matching platform binaries.
 Use `--release-url` / `DEVBOX_RELEASE_URL` to select a versioned release.
 
-🛠️ **Unreleased shell installer behavior:** in the source checkout, `--bin-dir DIR`
+🛠️ **Installer destination paths:** `--bin-dir DIR`
 or `DEVBOX_BIN_DIR` treats the destination literally, expanding only a leading
 `~/` to the home directory. Quote the value so your calling shell preserves spaces,
 `$` signs, and backticks; the installer does not evaluate them. For example:
 `sh ./install.sh --bin-dir '~/tools with spaces/bin' --no-service`.
-This fix is not yet in the release-hosted installer linked above.
+This behavior is included in releases from v2.4.0.
+
+### Installer options and targets
+
+| Installer option | What it does |
+|---|---|
+| `--hub` | Also install `devbox-hub` |
+| `--mcpd-plugin` | Install the optional native Mozilla mcpd plugin (v2.3.0+); see the [mcpd guide](examples/mcpd/README.md) |
+| `--service` | Install a keep-alive service for the **client sync daemon** (run the hub separately) |
+| `--no-service` | Skip the service |
+| `--release-url` / `DEVBOX_RELEASE_URL` | Select a versioned release |
+
+| Platform | amd64 | arm64 | arm (32-bit Pi OS) |
+|---|:---:|:---:|:---:|
+| 🐧 Linux | ✅ | ✅ | ✅ direct download |
+| 🍎 macOS | ✅ | ✅ | |
+| 🪟 Windows | ✅ | | |
+
+The shell installer supports amd64 and arm64. The optional `devbox-mcpd-plugin`
+has matching platform binaries.
+
+| 🔐 Layer | Who provides it |
+|---|---|
+| Network identity + encrypted transport | 🛰️ Tailscale (embedded in the hub, regular app on clients) |
+| Device enrollment | 🎟️ one-time devbox join tokens |
+| Request authorization | 🔑 devbox bearer authentication |
+| Stored file encryption | ⬜ not provided by the transport |
 
 ## 🚀 Tailscale quick start
 
@@ -402,7 +478,8 @@ Choose an existing share (the most recently updated share is recommended) and an
 optional local directory. The command installs the client if missing, joins the
 hub, mounts the share into `~/devbox/<share>` by default, and installs and starts
 a background service. The new client is connected only once its daemon opens the
-hub event stream. Without a share, the command only installs and joins. Enrollment
+hub event stream. Without a share, the command joins and starts the background
+service so later dashboard assignments can arrive. Enrollment
 tokens expire after ten minutes, work once, and can be cancelled while pending.
 Only the mint response contains the token; viewers, logs and events never receive
 it. Tailnet hub addresses are recommended first. `--dashboard-public-url` adds a
@@ -583,6 +660,16 @@ stores bearer-token hashes; downloaded chunks and manifests are checked against
 their content hashes. Incoming paths are checked for mount containment, and
 atomic file replacement uses fsync for durability.
 
+```mermaid
+flowchart LR
+    M["🧪 migration check<br/>on a copy"] --> AS["🔐 isolated<br/>auth smoke"]
+    AS --> BK["💾 backup"]
+    BK --> RP["🔁 replace binary"]
+    RP --> LV{"✅ live<br/>verification"}
+    LV -->|pass| OK["🎉 done"]
+    LV -->|fail| RB["⏪ rollback"]
+```
+
 Keep backups of the hub's data and identity. `deploy/redeploy-hub.sh` provides a
 gated upgrade flow: migration check on a copy, isolated auth smoke, backup,
 binary replacement, live verification, and rollback on failure. Review its host
@@ -598,7 +685,7 @@ pinned Tailscale dependency. Downloading prebuilt binaries needs no Go toolchain
 go build ./cmd/devbox ./cmd/devbox-hub
 go vet ./...
 go test -race ./...
-VERSION=v2.3.0 ./scripts/build-release.sh
+VERSION=v2.5.3 ./scripts/build-release.sh
 ```
 
 The release script cross-compiles the client, hub, and optional mcpd plugin for six platform/architecture
@@ -609,7 +696,8 @@ installer uses Forgejo; `--release-url` can select either host.
 
 Design documents: [original sync design](docs/superpowers/specs/2026-06-22-devbox-design.md)
 and [v2 roadmap](docs/V2-SPEC.md). Future work includes embedded client networking,
-read-side ACLs, client-side encryption, and peer chunk exchange. Tailscale
+client-side encryption and extending read-side enforcement for legacy shares.
+Managed-share read ACLs and opt-in LAN chunk exchange are already available. Tailscale
 transport encryption protects the connection; it does not encrypt stored hub
 files or replace end-to-end file encryption.
 

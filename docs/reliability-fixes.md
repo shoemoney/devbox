@@ -1,8 +1,7 @@
-# 🛠️ Reliability fixes — unreleased source
+# 🛠️ Reliability fixes — historical verification
 
-> 📌 **2026-11-28:** these four accepted changes are integrated in source.
-> Published binaries remain **v2.3.0**. This cycle has not released or deployed
-> them, and release-hosted installers do not yet contain the path fix.
+> 📌 These fixes shipped in v2.4.0. The dated evidence below records their
+> original verification cycle, before release.
 
 ## 🔧 What changed
 
