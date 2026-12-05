@@ -126,5 +126,7 @@ try {
 
 Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
 Say ""
-Say "🎉 done. Next: run 'devbox setup' to join a hub and start syncing."
+# The dashboard's one-time line sets DEVBOX_INSTALL_THEN=join and joins right after this.
+if ($env:DEVBOX_INSTALL_THEN -eq 'join') { Say "🎉 installed. Joining the hub now…" }
+else { Say "🎉 done. Next: run 'devbox setup' to join a hub and start syncing." }
 if ($Hub) { Say "    hub: 'devbox-hub serve --dashboard' — or use the Dockerfile for a NAS (see README)." }

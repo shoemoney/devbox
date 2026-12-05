@@ -232,7 +232,12 @@ if [ "$OS" = darwin ]; then
 fi
 
 say ""
-say "🎉 done. Next: run 'devbox setup' to join a hub and start syncing."
+# The dashboard's one-time line sets DEVBOX_INSTALL_THEN=join and joins right after this.
+if [ "${DEVBOX_INSTALL_THEN:-}" = join ]; then
+  say "🎉 installed. Joining the hub now…"
+else
+  say "🎉 done. Next: run 'devbox setup' to join a hub and start syncing."
+fi
 [ "$INSTALL_HUB" = 1 ] && say "    hub: 'devbox-hub serve --dashboard' — or use the Dockerfile for a NAS (see README)."
 
 exit 0

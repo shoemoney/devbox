@@ -4,6 +4,10 @@ All notable changes to devbox. Newest first. Dates are release dates.
 
 ## [Unreleased]
 
+## [2.6.2] — 2026-12-05
+### Fixed
+- The installer no longer tells you to run `devbox setup` when the dashboard's one-time line is already joining; it says "installed. Joining the hub now…" instead (Linux, macOS and Windows lines).
+
 ## [2.6.1] — 2026-12-05
 ### Fixed
 - Keep dashboard type-ahead names readable on narrow screens by wrapping status text and Recommended badges when space runs out.

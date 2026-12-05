@@ -703,7 +703,7 @@ pinned Tailscale dependency. Downloading prebuilt binaries needs no Go toolchain
 go build ./cmd/devbox ./cmd/devbox-hub
 go vet ./...
 go test -race ./...
-VERSION=v2.6.1 ./scripts/build-release.sh
+VERSION=v2.6.2 ./scripts/build-release.sh
 ```
 
 The release script cross-compiles the client, hub, and optional mcpd plugin for six platform/architecture
