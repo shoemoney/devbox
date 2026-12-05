@@ -2,6 +2,10 @@
 
 All notable changes to devbox. Newest first. Dates are release dates.
 
+## [2.5.3] — 2026-12-04
+### Fixed
+- Recommended badges stay within mobile action buttons, including narrow 280px and 308px layouts.
+
 ## [2.5.2] — 2026-12-04
 ### Fixed
 - Keep the DEVBOX wordmark visible on narrow phones; compact header spacing preserves the Live, GitHub star and help controls.
