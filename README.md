@@ -430,7 +430,7 @@ keep the earlier write-only enforcement, so use a hub for a trusted group.
 
 <p align="center"><img src="docs/images/dashboard-cyber-live-390.png" alt="The same dashboard on a 390 pixel phone with the bottom navigation" width="300"></p>
 
-The dashboard wears a green-on-black cyberpunk theme. Behind the page, a WebGPU scene (WebGL2 and Canvas 2D fall back to the same look) draws a neon grid horizon with digital rain and a hub-sun, and reacts to real transfers: upload pulses run green along the grid toward the hub, download pulses run cyan back out. It is mobile-first, honours `prefers-reduced-motion` (one static frame) and Present mode for projectors. Tune it with `?atmos=webgpu|webgl2|canvas|off` and `?atmosIntensity=`.
+The dashboard wears a green-on-black cyberpunk theme. Behind the page, a WebGPU scene (WebGL2 and Canvas 2D fall back to the same look) draws a neon grid horizon with digital rain and a hub-sun, and reacts to real transfers: upload pulses run green along the grid toward the hub, download pulses run cyan back out. Box names sit on solid nameplates so the glow never runs under text. It is mobile-first, honours `prefers-reduced-motion` (one static frame), pauses when hidden or scrolled away, and has a Present mode that fits a 1920×1080 projector on one screen. Screenshots above are real WebGPU renders. Tune it with `?atmos=webgpu|webgl2|canvas|off` and `?atmosIntensity=`.
 
 <p align="center"><img src="docs/images/dashboard-live-1440.png" alt="Live devbox dashboard at desktop size: four boxes around a hub, latest files, connected boxes" width="1000"></p>
 

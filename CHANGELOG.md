@@ -7,8 +7,18 @@ All notable changes to devbox. Newest first. Dates are release dates.
 - Cyberpunk theme: the dashboard is now pure black with neon green phosphor ink, 1px glowing borders, corner brackets, JetBrains Mono (subset and inlined, so the page stays self-contained) for numbers and labels, and a low-opacity CRT scanline skin that sits behind all text. Cyan marks the download lane and magenta marks alarms; nothing else is coloured. theme-color, color-scheme and the favicon match.
 - The page background is a new WebGPU scene (WebGL2 and Canvas 2D mirror it): a neon wireframe grid horizon with digital rain, a hub-sun on the horizon and drifting wireframe boxes. It reacts to live traffic: upload pulses run along the grid toward the hub, download pulses run back, the rain speeds up and the sun swells. Reduced motion draws one static frame; hidden tabs pause; DPR is capped.
 - The hero map, labels, rate charts and box colours are re-inked for black (box dots are distinguishable neon greens).
+- Live gives the neon sun and grid horizon their own band between the rates and the map, so the scene stays vivid while every label sits on a solid dark plate.
+- Box names on the map get fixed, collision-free nameplates with leader lines; the active transfer lights its whole route and both endpoint plates, and idle links dim.
+- Upload and download rates share a green-white numeral; cyan only marks the download direction.
+- Phone: connected boxes sit in a two-column grid above the bottom navigation (five plus a Boxes shortcut when more are connected); the log's count and page size share one row.
+- Present mode fits one 1920×1080 screen: rates, map, three latest files with ages, and every connected box. Its file list also shows share errors, rejected pushes and removed boxes.
 - A brief glitch on the DEVBOX wordmark and a view-switch flicker; both are disabled under reduced motion and never touch body text.
 ### Fixed
+- Sheets (Add a box, New share, confirmations) trap keyboard focus, make the page behind inert, close on Escape and return focus to the button that opened them; live countdowns no longer steal focus.
+- Add a box on a phone shows the address choices and Continue in the first view; restart notes sit behind a disclosure.
+- Reduced motion freezes the map completely; the background also pauses when scrolled off-screen.
+- Log search shows the file that matched in grouped transfers.
+- A failed WebGPU start releases its GPU device before falling back; `?atmosDensity` is capped at 4; the map is bounded for very large fleets.
 - Long share paths in the delete confirmation wrap instead of running off the sheet.
 - Compact phone header: the Live pill no longer overlaps the wordmark at 390px.
 ### Documentation
