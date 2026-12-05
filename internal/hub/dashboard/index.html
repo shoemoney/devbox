@@ -394,9 +394,12 @@ html.present .hbtn.pr span{display:inline}
 .fchip button:active{transform:scale(.9)}
 .sug{position:absolute;left:0;right:0;top:calc(100% + 6px);z-index:30;max-height:min(55dvh,420px);overflow:auto;border-radius:var(--r1);border:1px solid var(--up);background:#010a06;box-shadow:0 0 36px -8px rgba(0,255,156,.65);padding:6px}
 .sug h4{font:800 var(--t-label)/1 var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--ink3);padding:12px 10px 6px}
-.sug [role=option]{display:flex;align-items:center;gap:10px;min-height:52px;padding:6px 12px;border-radius:var(--r1);cursor:pointer;font-size:var(--t-body)}
+.sug [role=option]{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;min-height:52px;padding:6px 12px;border-radius:var(--r1);cursor:pointer;font-size:var(--t-body)}
 .sug [role=option]:hover{background:var(--plate2)}
 .sug [role=option][aria-selected=true],.sug [role=option][data-active=true]{background:rgba(0,255,156,.14);box-shadow:inset 0 0 0 1px rgba(0,255,156,.7)}
+.sug-label{display:flex;align-items:center;gap:10px;flex:1 1 auto;min-width:0;max-width:100%}
+.sug-name,.sug [role=option]>small,.sug [role=option]>.tag{min-width:0;max-width:100%;overflow-wrap:anywhere}
+.sug-name.file-name{display:block;font-family:var(--mono);font-size:1.125rem}
 .sug mark{background:none;color:var(--up);font-weight:800;text-decoration:underline}
 .logmeta{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px;font:600 clamp(.75rem,3.5vw,1rem) var(--mono);color:var(--ink2)}
 .logmeta label{margin-left:auto;white-space:nowrap}
@@ -3234,8 +3237,10 @@ function renderSug(){
   box.hidden=false; inp.setAttribute("aria-expanded","true"); const q=L.q.trim(); let g="";
   L.sug.forEach((o,i)=>{
     if(o.g!==g){ g=o.g; box.append(h("h4",{role:"presentation",text:g})); }
-    const el=h("div",{role:"option",id:"sg"+i,"aria-selected":i===L.si?"true":"false"},icon(o.k==="device"?"monitor":o.k==="share"?"share":o.k==="type"?"bolt":o.k==="pathq"?"search":"file"),
-      h("span",{style:"flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"+(o.path?";font-family:var(--mono);font-size:1.125rem":"")},...(o.k==="pathq"?[o.label]:hl(o.label,q))),o.sub?h("small",{text:o.sub}):null,i===L.rec?h("span",{class:"tag",text:"Recommended"}):null);
+    const el=h("div",{role:"option",id:"sg"+i,"aria-selected":i===L.si?"true":"false"},h("span",{class:"sug-label"},
+        icon(o.k==="device"?"monitor":o.k==="share"?"share":o.k==="type"?"bolt":o.k==="pathq"?"search":"file"),
+        h("span",{class:"sug-name"+(o.path?" file-name":"")},...(o.k==="pathq"?[o.label]:hl(o.label,q)))),
+      o.sub?h("small",{text:o.sub}):null,i===L.rec?h("span",{class:"tag",text:"Recommended"}):null);
     el.addEventListener("pointerdown",e=>{ e.preventDefault(); chooseSug(i); });
     box.append(el);
   });
@@ -3809,7 +3814,8 @@ function pickField(o){
     shown=ql?all.filter(x=>x.label.toLowerCase().includes(ql)||str(x.sub).toLowerCase().includes(ql)):all;
     if(si>=shown.length) si=0;
     shown.forEach((it,i)=>{ const el=h("div",{role:"option",id:id+"o"+i,"aria-selected":it.value===cur?"true":"false","data-active":i===si?"true":"false"},
-      h("span",{style:"flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"+(o.free?";font-family:var(--mono)":"")},...hl(it.label,q.trim())),it.sub?h("small",{text:it.sub}):null,it.rec?h("span",{class:"tag",text:"Recommended"}):null);
+      h("span",{class:"sug-label"},h("span",{class:"sug-name"+(o.free?" mono":"")},...hl(it.label,q.trim()))),
+      it.sub?h("small",{text:it.sub}):null,it.rec?h("span",{class:"tag",text:"Recommended"}):null);
       el.addEventListener("pointerdown",e=>{ e.preventDefault(); choose(i); }); lst.append(el); });
     if(open&&!shown.length) lst.append(h("div",{style:"padding:12px;color:var(--ink2)",text:o.free?"No suggestion. What you type is used as it is.":"Nothing matches. Clear the text to see every choice."}));
     lst.hidden=!open; paintBadge(); inp.setAttribute("aria-expanded",open?"true":"false");
