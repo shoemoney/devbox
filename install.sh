@@ -172,6 +172,8 @@ PLIST
 install_service_linux() {
   unit="$HOME/.config/systemd/user/devbox.service"
   mkdir -p "$HOME/.config/systemd/user"
+  # Quote like cmd/devbox/service.go serviceSystemd: systemd expands %, $ even in quotes.
+  exec_bin=$(printf '%s' "$DEVBOX" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/%/%%/g' -e 's/\$/$$/g')
   cat > "$unit" <<UNIT
 [Unit]
 Description=devbox sync daemon
@@ -179,7 +181,7 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-ExecStart=$DEVBOX start
+ExecStart="$exec_bin" start
 Restart=always
 RestartSec=3
 
