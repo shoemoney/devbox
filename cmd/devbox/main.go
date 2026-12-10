@@ -557,12 +557,10 @@ func unmountCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var kept, removed []config.Mount
+			var removed []config.Mount
 			for _, m := range d.Mounts {
 				if m.Share == share {
 					removed = append(removed, m)
-				} else {
-					kept = append(kept, m)
 				}
 			}
 			if len(removed) == 0 {
