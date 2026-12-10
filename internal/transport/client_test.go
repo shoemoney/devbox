@@ -257,6 +257,37 @@ func TestPutBlobRetry(t *testing.T) {
 
 // TestGetBlobGzipDownload proves the client decodes a gzip-encoded blob response
 // (download-side compression) and the integrity check passes on the decoded bytes.
+// An identity-encoded body larger than the per-blob cap must be cut off at the
+// cap instead of being buffered without limit.
+func TestGetBlobIdentityBodyBounded(t *testing.T) {
+	var mu sync.Mutex
+	var written int64 // largest body any single attempt got out (GetBlob retries)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		buf := make([]byte, 1<<20)
+		var n int64
+		for n < maxBlobBytes+(64<<20) {
+			m, err := w.Write(buf)
+			n += int64(m)
+			if err != nil {
+				break
+			}
+		}
+		mu.Lock()
+		written = max(written, n)
+		mu.Unlock()
+	}))
+	c := New(srv.URL)
+	c.SetBearer("b")
+	_, err := c.GetBlob(strings.Repeat("0", 64))
+	srv.Close()
+	if err == nil {
+		t.Fatal("oversized identity blob was accepted")
+	}
+	if written >= maxBlobBytes+(64<<20) {
+		t.Fatalf("server wrote the whole body (%d bytes): download is unbounded", written)
+	}
+}
+
 func TestGetBlobGzipDownload(t *testing.T) {
 	original := bytes.Repeat([]byte("pull me over the WAN "), 512)
 	hash := chunk.Hash(original)
