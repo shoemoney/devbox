@@ -47,7 +47,7 @@ func NewDisk(root string) (*Disk, error) {
 	if root == "" {
 		return nil, fmt.Errorf("blobstore: empty root")
 	}
-	if err := os.MkdirAll(root, 0o755); err != nil {
+	if err := os.MkdirAll(root, 0o700); err != nil {
 		return nil, err
 	}
 	return &Disk{root: root}, nil
@@ -90,7 +90,7 @@ func (d *Disk) Put(hash string, data []byte) error {
 		return err
 	}
 	dir := d.shardDir(hash)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
 	tmp, err := os.CreateTemp(dir, ".tmp-*")
