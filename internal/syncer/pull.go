@@ -3,12 +3,14 @@ package syncer
 import (
 	"fmt"
 	"io"
+	"math/rand"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/shoemoney/devbox/internal/chunk"
 	"github.com/shoemoney/devbox/internal/hooks"
@@ -411,11 +413,27 @@ func applySnapshot(c *transport.Client, root, subpath, snapshot, onlyPath string
 	return len(target.Entries), nil
 }
 
+// MaxConflictRetries bounds how often a sync re-pulls after the hub head moved
+// underneath its push. Several boxes pushing at once race benignly, so the bound
+// is generous; the backoff below keeps them from re-colliding in lockstep.
+const MaxConflictRetries = 20
+
+// ConflictBackoff is the full-jitter sleep before retry number attempt (0-based):
+// a random duration up to min(20ms*2^attempt, 500ms). Callers sleep it without
+// holding any lock.
+func ConflictBackoff(attempt int) time.Duration {
+	ceil := 20 * time.Millisecond << uint(min(attempt, 5))
+	if ceil > 500*time.Millisecond {
+		ceil = 500 * time.Millisecond
+	}
+	return time.Duration(rand.Int63n(int64(ceil)) + 1)
+}
+
 // Sync brings a mount into agreement with the hub: pull+merge to head, then push
 // the merged local state; retries if the hub advanced underneath. Returns the new
 // base snapshot and the pull result.
 func Sync(c *transport.Client, root, share, subpath, base, host string, now int64, ig *ignore.Matcher, guard *secret.Guard, hk *hooks.Runner) (string, PullResult, error) {
-	for attempt := 0; attempt < 5; attempt++ {
+	for attempt := 0; attempt < MaxConflictRetries; attempt++ {
 		pr, err := Pull(c, root, share, subpath, base, host, now, ig, guard, hk)
 		if err != nil {
 			return base, pr, err
@@ -434,6 +452,7 @@ func Sync(c *transport.Client, root, share, subpath, base, host string, now int6
 		if push.Conflict {
 			// The remote head has not been applied locally. Keep the last
 			// merged base so the next Pull three-way merges the advanced head.
+			time.Sleep(ConflictBackoff(attempt))
 			continue
 		}
 		return push.Snapshot, pr, nil
