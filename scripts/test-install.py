@@ -46,6 +46,15 @@ class InstallTest(unittest.TestCase):
                     self.assertEqual({p.name for p in dest.iterdir()}, {'devbox'})
                     self.assertEqual(subprocess.check_output([str(dest / 'devbox')], text=True), 'devbox-fixture\n')
 
+    def test_help_when_piped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for args, stdin in ((['sh', '-s', '--', '--help'], INSTALLER.read_text()), (['sh', str(INSTALLER), '--help'], None)):
+                result = subprocess.run(args, cwd=tmp, input=stdin, capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn('--bin-dir', result.stdout)
+                self.assertIn('--release-url', result.stdout)
+                self.assertEqual(result.stderr, '')
+
     def test_optional_plugin(self):
         for mode in ('default', 'flag', 'env'):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
