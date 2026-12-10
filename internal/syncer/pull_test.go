@@ -126,12 +126,17 @@ func TestPullDeleteAndEditBeatsDelete(t *testing.T) {
 
 	writeFile(t, rootA, "keep.txt", "k\n")
 	writeFile(t, rootA, "gone.txt", "g\n")
-	baseA, _, _ := Sync(A, rootA, "s", "", "", "alice", 1, ig, guard, nil)
+	baseA, _, err := Sync(A, rootA, "s", "", "", "alice", 1, ig, guard, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	baseB, _, _ := Sync(B, rootB, "s", "", "", "bob", 2, ig, guard, nil)
 
 	// A deletes gone.txt; B (clone) should drop it on next sync.
 	os.Remove(filepath.Join(rootA, "gone.txt"))
-	baseA, _, _ = Sync(A, rootA, "s", "", baseA, "alice", 3, ig, guard, nil)
+	if _, _, err := Sync(A, rootA, "s", "", baseA, "alice", 3, ig, guard, nil); err != nil {
+		t.Fatal(err)
+	}
 	if _, _, err := Sync(B, rootB, "s", "", baseB, "bob", 4, ig, guard, nil); err != nil {
 		t.Fatal(err)
 	}

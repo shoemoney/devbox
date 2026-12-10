@@ -15,17 +15,12 @@
 
 ## 🎯 Where we are
 
-> 🛠️ **Current status — 2026-11-28:** published binaries remain **v2.3.0**.
-> Forgejo and GitHub source repositories are public. Four accepted reliability
-> changes are integrated in source and **unreleased**; see
-> [behavior and scoped regression evidence](docs/reliability-fixes.md).
-> ✅ **Combined validation passed on dev3:** vet/build/race, 171 top-level Go tests
-> plus 30 subtests, nine release fixtures, and two installer tests.
-> 🔨 **Next:** prepare a release containing these source fixes when requested.
-> No release or deployment has been performed for this cycle.
+> 🛠️ **Current status — 2026-12-10:** the four reliability fixes shipped in **v2.4.0**
+> (see [behavior and scoped regression evidence](docs/reliability-fixes.md)); see
+> [CHANGELOG.md](CHANGELOG.md) for the current release.
+> 🌐 **LAN chunk exchange (M10) has shipped** as an opt-in feature (README, "LAN sync").
 >
-> 📜 The shipped milestones and fleet checks below are historical records; they
-> do not establish fleet verification for these new fixes.
+> 📜 The shipped milestones and fleet checks below are historical records.
 
 v1 is complete + audited + hardened. **M8 (v2 foundations) shipped & fleet-verified**: schema migration runner,
 per-`(share,id)` snapshots, daemon control socket + `pause`/`resume`, **M8a teams** (principals · roles · invites
@@ -126,7 +121,6 @@ Do **not** pre-build these — there's no user who needs them yet, and the spec 
 | **M9 — E2E (convergent encryption)** | a real **untrusted-hub** user appears (you self-host on your own NAS → you trust it) |
 | **M9 — S3/R2 + Litestream HA** | hub durability/DR becomes a felt need beyond NAS snapshots (slots behind the `blobstore.Store` seam) |
 | **M9 — read-side ACL gating** | a genuinely untrusted **multi-owner** share exists |
-| **M10 — LAN P2P chunk exchange** | the hub uplink actually hurts (today the hub is *on* the LAN) |
 | **M10 — conflict sidecar + diff3 resolver** | conflicts get frequent enough to want interactive 3-way merge |
 | **M11 — full TUI + power sanity** | on demand |
 
@@ -134,7 +128,7 @@ Do **not** pre-build these — there's no user who needs them yet, and the spec 
 
 <div align="center">
 
-**Next:** prepare a release containing the validated, unreleased reliability fixes when requested.
-P1–P3 are shipped; M9–M11 remain demand-driven. 🛠️
+**Now:** the reliability fixes shipped in v2.4.0; [CHANGELOG.md](CHANGELOG.md) tracks the current release.
+P1–P3 and LAN chunk exchange (opt-in) are shipped; the rest of M9–M11 remains demand-driven. 🛠️
 
 </div>

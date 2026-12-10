@@ -14,6 +14,12 @@ import (
 )
 
 func TestPeerRosterAuthorizationAndReports(t *testing.T) {
+	// Peer reports aggregate and rate-limit per wall-clock minute. Start well
+	// clear of a minute boundary so every report lands in the same bucket;
+	// crossing one splits the aggregate row and resets the rate limit.
+	if sec := time.Now().Second(); sec >= 45 {
+		time.Sleep(time.Duration(61-sec) * time.Second)
+	}
 	db, err := meta.Open(":memory:")
 	if err != nil {
 		t.Fatal(err)

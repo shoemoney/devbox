@@ -14,8 +14,16 @@ All notable changes to devbox. Newest first. Dates are release dates.
 - `curl … | sh -s -- --help` prints the usage instead of a sed error.
 - The docker-compose healthcheck probes `/healthz`, so a hub run with `--metrics-token` stays healthy instead of restarting.
 - On phones, the status ring in the box chips no longer touches the box name.
+- The client now stops reading an uncompressed blob download at the per-blob size cap, like compressed downloads already did, and reads at most 64 KiB of an error response. An oversized or endless response from a hub or proxy can no longer fill memory, and an oversized blob is no longer downloaded again on retry.
+### Security
+- A new hub data directory and its blob directories are created with mode 0700, so other local users can no longer read `devbox-hub.db`. Existing directories keep their mode; on an upgraded hub, run `chmod 700` on the data directory, which closes off everything inside it.
 ### Changed
 - CI checks `gofmt`; three files were reformatted and an unused test helper removed.
+- CI on GitHub and Forgejo also runs the installer and release script tests (`scripts/test-install.py`, `scripts/test-release.py`).
+- Code cleanup: removed an unused slice in `devbox unmount` and an unchecked `Sync` error in a test.
+### Documentation
+- `plan.md` status updated: the reliability fixes shipped in v2.4.0, and LAN chunk exchange is shipped as an opt-in feature.
+- README command table lists `devbox invite revoke <token>` and `devbox hook edit <share> <event>`.
 
 ## [2.6.3] — 2026-12-05
 ### Fixed
