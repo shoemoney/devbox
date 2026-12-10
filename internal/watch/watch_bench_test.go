@@ -41,7 +41,7 @@ func BenchmarkWatchBudget(b *testing.B) {
 		runtime.KeepAlive(w)
 		b.ReportMetric(float64(int64(after.HeapAlloc)-int64(before.HeapAlloc)), "retained-B")
 		b.ReportMetric(float64(len(w.fsw.WatchList())), "watches")
-		b.StartTimer()
+		// Teardown stays outside the timed region.
 		if err := w.Close(); err != nil {
 			b.Fatal(err)
 		}

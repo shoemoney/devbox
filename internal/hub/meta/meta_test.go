@@ -711,6 +711,8 @@ func TestDeleteDevice(t *testing.T) {
 		`INSERT INTO blob_uploaders (device, hash) VALUES ('d1','h')`,
 		`INSERT INTO manual_mounts (device, share, path, mode, state, error) VALUES ('d1','s','/p','m','ok','')`,
 		`INSERT INTO assignments (device, share, mode, desired) VALUES ('d1','s','sync','on')`,
+		`CREATE TABLE IF NOT EXISTS peer_report_rate (device TEXT PRIMARY KEY, minute INTEGER NOT NULL, requests INTEGER NOT NULL)`,
+		`INSERT INTO peer_report_rate VALUES ('d1',1,1)`,
 	} {
 		if _, err := db.sql.Exec(q); err != nil {
 			t.Fatal(err)
@@ -722,7 +724,7 @@ func TestDeleteDevice(t *testing.T) {
 	if err := db.DeleteDevice("d1"); err != nil {
 		t.Fatal(err)
 	}
-	for _, tbl := range []string{"devices", "blob_uploaders", "manual_mounts", "assignments"} {
+	for _, tbl := range []string{"devices", "blob_uploaders", "manual_mounts", "peer_report_rate"} {
 		var n int
 		if err := db.sql.QueryRow(`SELECT COUNT(*) FROM ` + tbl).Scan(&n); err != nil || n != 0 {
 			t.Fatalf("%s: n=%d err=%v", tbl, n, err)
@@ -730,5 +732,56 @@ func TestDeleteDevice(t *testing.T) {
 	}
 	if rev, _ := db.Revoked("d1"); !rev {
 		t.Fatal("deleted device must read as revoked")
+	}
+}
+
+func TestDeleteDeviceKeepsShareProtected(t *testing.T) {
+	db := open(t)
+	for _, id := range []string{"d1", "d2"} {
+		if err := db.AddDevice(id, id, []byte("pub"), 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.sql.Exec(`INSERT INTO assignments (device, share, mode, desired) VALUES ('d1','priv','rw','present')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Revoke("d1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.DeleteDevice("d1"); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := db.DeviceMayRead("d2", "priv"); err != nil || ok {
+		t.Fatalf("unrelated device may read protected share: ok=%v err=%v", ok, err)
+	}
+	if p, _ := db.ShareProtected("priv"); !p {
+		t.Fatal("share must stay protected")
+	}
+}
+
+func TestRecordUploadIgnoresGoneDevice(t *testing.T) {
+	db := open(t)
+	if err := db.AddDevice("d1", "a", []byte("pub"), 1); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"d1", "ghost"} {
+		if err := db.RecordUpload(id, "h"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if ok, _ := db.Uploaded("d1", "h"); !ok {
+		t.Fatal("active device upload not recorded")
+	}
+	if ok, _ := db.Uploaded("ghost", "h"); ok {
+		t.Fatal("unknown device upload recorded")
+	}
+	if err := db.Revoke("d1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.RecordUpload("d1", "h2"); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := db.Uploaded("d1", "h2"); ok {
+		t.Fatal("revoked device upload recorded")
 	}
 }

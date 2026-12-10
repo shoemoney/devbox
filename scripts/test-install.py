@@ -109,6 +109,27 @@ class InstallTest(unittest.TestCase):
             want = str(dest / 'devbox').replace('%', '%%').replace('$', '$$')
             self.assertIn(f'ExecStart="{want}" start\n', unit)
 
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'asset name is linux-specific')
+    def test_missing_checksum_entry_refused(self):
+        import platform
+        arch = {'x86_64': 'amd64', 'aarch64': 'arm64', 'arm64': 'arm64'}.get(platform.machine(), platform.machine())
+        asset = f'devbox_linux_{arch}'
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            rel = root / 'rel'
+            rel.mkdir()
+            (root / 'home').mkdir()
+            (rel / asset).write_text('#!/bin/sh\necho fixture\n')
+            (rel / 'SHA256SUMS').write_text('0' * 64 + '  some_other_asset\n')
+            env = {'HOME': str(root / 'home'), 'TMPDIR': str(root), 'PATH': '/usr/bin:/bin'}
+            dest = root / 'bin'
+            result = subprocess.run(['sh', str(INSTALLER), '--no-service', '--bin-dir', str(dest),
+                                     '--release-url', f'file://{rel}'],
+                                    cwd=root, env=env, capture_output=True, text=True, timeout=20)
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertIn('not listed in SHA256SUMS', result.stdout + result.stderr)
+            self.assertFalse((dest / 'devbox').exists())
+
 
 if __name__ == '__main__':
     unittest.main()

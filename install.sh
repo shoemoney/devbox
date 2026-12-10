@@ -73,8 +73,8 @@ trap 'rm -rf "$TMP"' EXIT
 HAVE_GO=0; command -v go >/dev/null 2>&1 && HAVE_GO=1
 
 # verify_download <file> <asset>: check a downloaded binary against the release's
-# SHA256SUMS. A mismatch aborts (nothing is installed); a missing SHA256SUMS, entry
-# or hash tool only warns, so older releases keep installing.
+# SHA256SUMS. A mismatch, or a SHA256SUMS that lacks this asset, aborts (nothing is
+# installed); a release with no SHA256SUMS at all, or no hash tool, only warns.
 verify_download() {
   vfile=$1; vasset=$2
   if [ ! -s "$TMP/SHA256SUMS" ]; then
@@ -85,7 +85,7 @@ verify_download() {
   fi
   want=$(awk -v a="$vasset" '$2 == a || $2 == "*" a { print $1; exit }' "$TMP/SHA256SUMS")
   if [ -z "$want" ]; then
-    say "⚠️  $vasset is not listed in SHA256SUMS; skipping checksum verification" >&2; return 0
+    die "$vasset is not listed in SHA256SUMS; refusing to install"
   fi
   if command -v sha256sum >/dev/null 2>&1; then got=$(sha256sum "$vfile" | awk '{print $1}')
   elif command -v shasum >/dev/null 2>&1; then got=$(shasum -a 256 "$vfile" | awk '{print $1}')

@@ -147,7 +147,7 @@ WHERE d.revoked=0 AND d.id<>?`, share, share, share, except)
 
 // RecordUpload notes that a box proved it holds a blob by uploading its bytes.
 func (d *DB) RecordUpload(device, hash string) error {
-	_, e := d.sql.Exec(`INSERT OR IGNORE INTO blob_uploaders(device,hash) VALUES(?,?)`, device, hash)
+	_, e := d.sql.Exec(`INSERT OR IGNORE INTO blob_uploaders(device,hash) SELECT ?,? WHERE EXISTS(SELECT 1 FROM devices WHERE id=? AND revoked=0)`, device, hash, device)
 	return e
 }
 

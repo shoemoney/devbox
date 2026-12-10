@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"tailscale.com/tsnet"
 	"time"
@@ -330,7 +331,7 @@ func tokenCmd() *cobra.Command {
 				return err
 			}
 			if hubURL != "" {
-				fmt.Fprintln(cmd.OutOrStdout(), dashboard.JoinCommands(hubURL, raw)["linux"])
+				fmt.Fprintln(cmd.OutOrStdout(), dashboard.EnrollCommands(hubURL, raw, "", "")["linux"])
 				return nil
 			}
 			fmt.Fprintln(cmd.OutOrStdout(), raw)
@@ -339,7 +340,7 @@ func tokenCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&data, "data", "./devbox-hub-data", "hub data directory")
 	cmd.Flags().DurationVar(&ttl, "ttl", time.Hour, "token validity window")
-	cmd.Flags().StringVar(&hubURL, "hub", "", "hub API URL; prints the one-line join command (Linux/macOS) instead of the bare token")
+	cmd.Flags().StringVar(&hubURL, "hub", "", "hub API URL; prints the one-line install, join and background-service command (Linux/macOS) instead of the bare token")
 	return cmd
 }
 
@@ -1110,19 +1111,49 @@ func deviceCmd() *cobra.Command {
 				return err
 			}
 			defer db.Close()
-			switch err := db.DeleteDevice(args[0]); {
+			id, err := resolveDeviceID(db, args[0])
+			if err != nil {
+				return err
+			}
+			switch err := db.DeleteDevice(id); {
 			case errors.Is(err, meta.ErrDeviceNotFound):
 				return fmt.Errorf("no such device %q", args[0])
 			case errors.Is(err, meta.ErrDeviceActive):
-				return fmt.Errorf("device %q is still active; revoke it first", args[0])
+				return fmt.Errorf("device %q is still active; revoke it first", id)
 			case err != nil:
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "deleted device %s\n", args[0])
+			fmt.Fprintf(cmd.OutOrStdout(), "deleted device %s\n", id)
 			return nil
 		},
 	}
 	rm.Flags().StringVar(&data, "data", "./devbox-hub-data", "hub data directory")
 	cmd.AddCommand(rm)
 	return cmd
+}
+
+// resolveDeviceID accepts a full device id or an unambiguous prefix (the 12
+// characters `device ls` prints). An unknown id is returned as is so the caller
+// reports "no such device".
+func resolveDeviceID(db *meta.DB, arg string) (string, error) {
+	devices, err := db.Devices()
+	if err != nil {
+		return "", err
+	}
+	var matches []string
+	for _, d := range devices {
+		if d.ID == arg {
+			return arg, nil
+		}
+		if arg != "" && strings.HasPrefix(d.ID, arg) {
+			matches = append(matches, d.ID)
+		}
+	}
+	switch len(matches) {
+	case 0:
+		return arg, nil
+	case 1:
+		return matches[0], nil
+	}
+	return "", fmt.Errorf("ambiguous device %q matches %s", arg, strings.Join(matches, ", "))
 }

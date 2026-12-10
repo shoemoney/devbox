@@ -358,15 +358,22 @@ func (d *DB) DeleteDevice(id string) error {
 	if revoked == 0 {
 		return ErrDeviceActive
 	}
+	// A share with no assignment rows is legacy allow-all. Where this device is
+	// the share's last row, keep it as a tombstone (desired='absent') so the
+	// share stays protected. Listings JOIN devices, so it never shows as a box.
+	if _, err := tx.Exec(`UPDATE assignments SET desired='absent' WHERE device=? AND NOT EXISTS(SELECT 1 FROM assignments o WHERE o.share=assignments.share AND o.device<>assignments.device)`, id); err != nil {
+		return err
+	}
 	for _, q := range []string{
 		`DELETE FROM access WHERE device_id=?`,
-		`DELETE FROM assignments WHERE device=?`,
+		`DELETE FROM assignments WHERE device=? AND desired<>'absent'`,
+		`DELETE FROM peer_report_rate WHERE device=?`,
 		`DELETE FROM manual_mounts WHERE device=?`,
 		`DELETE FROM blob_uploaders WHERE device=?`,
 		`DELETE FROM dashboard_known WHERE device=?`,
 		`DELETE FROM devices WHERE id=?`,
 	} {
-		if _, err := tx.Exec(q, id); err != nil {
+		if _, err := tx.Exec(q, id); err != nil && !strings.Contains(err.Error(), "no such table") {
 			return err
 		}
 	}

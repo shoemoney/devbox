@@ -30,9 +30,14 @@ type budgetResponse struct {
 	code   int
 }
 
-func (w *budgetResponse) Header() http.Header         { return w.header }
-func (w *budgetResponse) WriteHeader(n int)           { w.code = n }
-func (w *budgetResponse) Write(p []byte) (int, error) { w.code = 200; return len(p), nil }
+func (w *budgetResponse) Header() http.Header { return w.header }
+func (w *budgetResponse) WriteHeader(n int)   { w.code = n }
+func (w *budgetResponse) Write(p []byte) (int, error) {
+	if w.code == 0 {
+		w.code = 200
+	}
+	return len(p), nil
+}
 
 func BenchmarkBlobBudget(b *testing.B) {
 	for _, size := range []int{4096, 16 << 10, 64 << 10, 1 << 20} {
