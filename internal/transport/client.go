@@ -13,6 +13,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -45,6 +46,14 @@ const maxBlobBytes = 256 << 20
 // blobRetries is how many times a transient blob transfer is attempted before
 // giving up (the daemon retries the whole sync on its next trigger regardless).
 const blobRetries = 3
+
+// maxErrorBody bounds how much of a non-2xx blob response is read for its
+// error message, so an endless error body cannot exhaust client memory.
+const maxErrorBody = 64 << 10
+
+// errBlobTooLarge marks a download over maxBlobBytes. It is permanent: the
+// same hash yields the same oversized body, so retry must not re-download it.
+var errBlobTooLarge = errors.New("blob exceeds size cap")
 
 // New returns a Client for the hub at base (e.g. "http://host:8080").
 func New(base string) *Client {
@@ -86,7 +95,7 @@ func (c *Client) retry(attempt func() (int, error)) error {
 		if code, err = attempt(); err == nil {
 			return nil
 		}
-		if !transient(code) {
+		if !transient(code) || errors.Is(err, errBlobTooLarge) {
 			return err
 		}
 		if i < blobRetries-1 {
@@ -231,7 +240,7 @@ func (c *Client) GetBlob(hash string) ([]byte, error) {
 		defer resp.Body.Close()
 		reader := c.limit(resp.Body) // count compressed wire bytes against the cap
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			b, _ := io.ReadAll(reader)
+			b, _ := io.ReadAll(io.LimitReader(reader, maxErrorBody))
 			return resp.StatusCode, apiError(resp.StatusCode, b)
 		}
 		if resp.Header.Get("Content-Encoding") == "gzip" {
@@ -248,7 +257,7 @@ func (c *Client) GetBlob(hash string) ([]byte, error) {
 			return resp.StatusCode, err // truncated mid-body → retryable (code 200 is < 400)
 		}
 		if int64(len(body)) > maxBlobBytes {
-			return resp.StatusCode, fmt.Errorf("devbox: blob %s exceeds %d bytes decompressed", hash, maxBlobBytes)
+			return resp.StatusCode, fmt.Errorf("devbox: blob %s exceeds %d bytes: %w", hash, maxBlobBytes, errBlobTooLarge)
 		}
 		// Blobs (chunks and manifests) are content-addressed: the key is BLAKE3 of the
 		// bytes. Verify it so a corrupt/truncated transfer or a buggy/malicious hub
