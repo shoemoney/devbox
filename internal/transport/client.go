@@ -240,8 +240,9 @@ func (c *Client) GetBlob(hash string) ([]byte, error) {
 				return resp.StatusCode, gerr
 			}
 			defer gz.Close()
-			reader = io.LimitReader(gz, maxBlobBytes+1) // bomb guard
+			reader = gz
 		}
+		reader = io.LimitReader(reader, maxBlobBytes+1) // bomb guard, also bounds identity bodies
 		body, err := io.ReadAll(reader)
 		if err != nil {
 			return resp.StatusCode, err // truncated mid-body → retryable (code 200 is < 400)
