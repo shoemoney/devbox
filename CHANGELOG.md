@@ -4,12 +4,12 @@ All notable changes to devbox. Newest first. Dates are release dates.
 
 ## [Unreleased]
 ### Added
-- `devbox-hub device rm <id> --data DIR` deletes a revoked box's record for good (refuses active or unknown boxes; snapshot and activity history keep the bare id).
-- `devbox-hub token --hub <url>` prints the same one-line install-and-join command the dashboard shows. Without `--hub` it still prints the bare token.
+- `devbox-hub device rm <id> --data DIR` deletes a revoked box's record for good. It accepts the short ID `device ls` prints, refuses active or unknown boxes, keeps a private share private even when the removed box was its last assignee, and leaves snapshot and activity history with the bare id.
+- `devbox-hub token --hub <url>` prints the same one-line install, join and background-service command the dashboard shows. Without `--hub` it still prints the bare token.
 - Resource budget harness (`scripts/perf-budget.sh`, method in `docs/resource-budget-method.md`) with blob and watcher benchmarks.
 ### Fixed
 - Several boxes adding different files to one share at the same moment no longer fail with "sync: too many conflict retries": a push conflict now retries up to 20 times with a jittered backoff (at most about 10 s), outside any lock.
-- The installers check each downloaded binary against the release's `SHA256SUMS` and refuse a mismatch; a release without the file only warns.
+- The installers check each downloaded binary against the release's `SHA256SUMS` and refuse a mismatch or a missing entry; a release without the file only warns.
 - `install.sh --service` with a `--bin-dir` containing spaces now writes a working systemd service.
 - `curl … | sh -s -- --help` prints the usage instead of a sed error.
 - The docker-compose healthcheck probes `/healthz`, so a hub run with `--metrics-token` stays healthy instead of restarting.
