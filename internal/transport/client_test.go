@@ -256,76 +256,86 @@ func TestPutBlobRetry(t *testing.T) {
 	}
 }
 
-// TestGetBlobIdentityBodyBounded proves an identity-encoded body larger than the
-// per-blob cap is read up to the cap, cut off there, and not retried.
-func TestGetBlobIdentityBodyBounded(t *testing.T) {
-	var mu sync.Mutex
-	var written int64 // largest body any single attempt got out
-	var requests int
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		requests++
-		mu.Unlock()
-		buf := make([]byte, 1<<20)
-		var n int64
-		for n < maxBlobBytes+(64<<20) {
-			m, err := w.Write(buf)
-			n += int64(m)
-			if err != nil {
-				break
-			}
-		}
-		mu.Lock()
-		written = max(written, n)
-		mu.Unlock()
-	}))
-	c := New(srv.URL)
+// endlessBody is an infinite response body that counts the bytes read from it,
+// so a test can assert exactly how much the client consumed. errAfter, if > 0,
+// ends the body at that many bytes with a read error returned alongside the
+// final bytes, as a connection reset mid-read does.
+type endlessBody struct {
+	read     int64
+	errAfter int64
+}
+
+func (e *endlessBody) Read(p []byte) (int, error) {
+	n := int64(len(p))
+	var err error
+	if e.errAfter > 0 && e.read+n >= e.errAfter {
+		n, err = e.errAfter-e.read, errors.New("connection reset")
+	}
+	clear(p[:n])
+	e.read += n
+	return int(n), err
+}
+
+func (e *endlessBody) Close() error { return nil }
+
+type fakeTransport struct {
+	status   int
+	errAfter int64
+	bodies   []*endlessBody
+}
+
+func (f *fakeTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	b := &endlessBody{errAfter: f.errAfter}
+	f.bodies = append(f.bodies, b)
+	return &http.Response{StatusCode: f.status, Header: http.Header{}, Body: b, Request: r}, nil
+}
+
+func clientWith(f *fakeTransport) *Client {
+	c := New("http://hub.invalid")
 	c.SetBearer("b")
-	_, err := c.GetBlob(strings.Repeat("0", 64))
-	srv.Close()
+	c.hc = &http.Client{Transport: f}
+	return c
+}
+
+// TestGetBlobIdentityBodyBounded proves an identity-encoded body larger than the
+// per-blob cap is read exactly up to the cap, cut off there, and not retried.
+func TestGetBlobIdentityBodyBounded(t *testing.T) {
+	f := &fakeTransport{status: http.StatusOK}
+	_, err := clientWith(f).GetBlob(strings.Repeat("0", 64))
 	if !errors.Is(err, errBlobTooLarge) {
 		t.Fatalf("want errBlobTooLarge, got %v", err)
 	}
-	if written < maxBlobBytes {
-		t.Fatalf("client stopped after %d bytes, before reaching the cap: the bound was not exercised", written)
+	if len(f.bodies) != 1 {
+		t.Fatalf("oversized blob was requested %d times; a size-cap error must not be retried", len(f.bodies))
 	}
-	if written >= maxBlobBytes+(64<<20) {
-		t.Fatalf("server wrote the whole body (%d bytes): download is unbounded", written)
+	if got := f.bodies[0].read; got != maxBlobBytes+1 {
+		t.Fatalf("client read %d bytes; want exactly the %d-byte cap plus one", got, maxBlobBytes)
 	}
-	if requests != 1 {
-		t.Fatalf("oversized blob was requested %d times; a size-cap error must not be retried", requests)
+}
+
+// TestGetBlobOversizedWithReadErrorNotRetried proves a body that passes the cap
+// and then fails mid-read is still a permanent size error, not a retry.
+func TestGetBlobOversizedWithReadErrorNotRetried(t *testing.T) {
+	f := &fakeTransport{status: http.StatusOK, errAfter: maxBlobBytes + 1}
+	_, err := clientWith(f).GetBlob(strings.Repeat("0", 64))
+	if !errors.Is(err, errBlobTooLarge) {
+		t.Fatalf("want errBlobTooLarge, got %v", err)
+	}
+	if len(f.bodies) != 1 {
+		t.Fatalf("oversized blob was requested %d times", len(f.bodies))
 	}
 }
 
 // TestGetBlobErrorBodyBounded proves a non-2xx blob response's body is read
 // only up to maxErrorBody, so an endless error body cannot exhaust memory.
 func TestGetBlobErrorBodyBounded(t *testing.T) {
-	var mu sync.Mutex
-	var written int64
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusBadRequest) // 4xx: not retried
-		buf := make([]byte, 1<<20)
-		var n int64
-		for n < 512<<20 {
-			m, err := w.Write(buf)
-			n += int64(m)
-			if err != nil {
-				break
-			}
-		}
-		mu.Lock()
-		written = max(written, n)
-		mu.Unlock()
-	}))
-	c := New(srv.URL)
-	c.SetBearer("b")
-	_, err := c.GetBlob(strings.Repeat("0", 64))
-	srv.Close()
+	f := &fakeTransport{status: http.StatusBadRequest} // 4xx: not retried
+	_, err := clientWith(f).GetBlob(strings.Repeat("0", 64))
 	if err == nil {
 		t.Fatal("error response was accepted")
 	}
-	if written >= 512<<20 {
-		t.Fatalf("client drained the whole %d-byte error body", written)
+	if got := f.bodies[0].read; got > maxErrorBody {
+		t.Fatalf("client read %d bytes of the error body; cap is %d", got, maxErrorBody)
 	}
 }
 

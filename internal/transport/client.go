@@ -253,11 +253,13 @@ func (c *Client) GetBlob(hash string) ([]byte, error) {
 		}
 		reader = io.LimitReader(reader, maxBlobBytes+1) // bomb guard, also bounds identity bodies
 		body, err := io.ReadAll(reader)
-		if err != nil {
-			return resp.StatusCode, err // truncated mid-body → retryable (code 200 is < 400)
-		}
+		// Check the cap before the read error: an oversized body that also hits a
+		// transport error must still be permanent, not retried.
 		if int64(len(body)) > maxBlobBytes {
 			return resp.StatusCode, fmt.Errorf("devbox: blob %s exceeds %d bytes: %w", hash, maxBlobBytes, errBlobTooLarge)
+		}
+		if err != nil {
+			return resp.StatusCode, err // truncated mid-body → retryable (code 200 is < 400)
 		}
 		// Blobs (chunks and manifests) are content-addressed: the key is BLAKE3 of the
 		// bytes. Verify it so a corrupt/truncated transfer or a buggy/malicious hub
