@@ -54,6 +54,29 @@ TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 HAVE_GO=0; command -v go >/dev/null 2>&1 && HAVE_GO=1
 
+# verify_download <file> <asset>: check a downloaded binary against the release's
+# SHA256SUMS. A mismatch aborts (nothing is installed); a missing SHA256SUMS, entry
+# or hash tool only warns, so older releases keep installing.
+verify_download() {
+  vfile=$1; vasset=$2
+  if [ ! -s "$TMP/SHA256SUMS" ]; then
+    curl -fsSL "$RELEASE_URL/SHA256SUMS" -o "$TMP/SHA256SUMS" 2>/dev/null || : > "$TMP/SHA256SUMS"
+  fi
+  if [ ! -s "$TMP/SHA256SUMS" ]; then
+    say "⚠️  no SHA256SUMS published for this release; skipping checksum verification" >&2; return 0
+  fi
+  want=$(awk -v a="$vasset" '$2 == a || $2 == "*" a { print $1; exit }' "$TMP/SHA256SUMS")
+  if [ -z "$want" ]; then
+    say "⚠️  $vasset is not listed in SHA256SUMS; skipping checksum verification" >&2; return 0
+  fi
+  if command -v sha256sum >/dev/null 2>&1; then got=$(sha256sum "$vfile" | awk '{print $1}')
+  elif command -v shasum >/dev/null 2>&1; then got=$(shasum -a 256 "$vfile" | awk '{print $1}')
+  else say "⚠️  no sha256sum or shasum found; skipping checksum verification" >&2; return 0
+  fi
+  [ "$got" = "$want" ] || die "checksum mismatch for $vasset (expected $want, got $got); refusing to install"
+  say "   🔐 $vasset checksum verified" >&2
+}
+
 # resolve_bin <name> -> prints an executable path for that binary, building or
 # downloading as needed. Order: explicit env, local dist/, beside-script, download,
 # go build (if a checkout + toolchain are present). Keeps working before any
@@ -73,6 +96,7 @@ resolve_bin() {
 
   asset="${name}_${OS}_${ARCH}"
   if curl -fsSL "$RELEASE_URL/$asset" -o "$TMP/$name" 2>/dev/null && [ -s "$TMP/$name" ]; then
+    verify_download "$TMP/$name" "$asset"
     chmod +x "$TMP/$name"; echo "$TMP/$name"; return
   fi
 
