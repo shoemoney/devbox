@@ -26,12 +26,17 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--no-wakeups', action='store_true', help='disable optional privileged BPF scheduler wakeup counting')
 parser.add_argument('--quick', action='store_true', help='reduced fixtures, ~2-minute warm smoke')
 parser.add_argument('--max-rss-mib', type=int, default=16000, help='stop this run if measured daemons exceed this combined RSS (default 16000 MiB)')
-parser.add_argument('--output', type=Path, default=Path('/var/tmp') / ('devbox-perf-' + time.strftime('%Y%m%d-%H%M%S')))
+parser.add_argument('--output', type=Path, default=None, help='new evidence directory (must not exist; default: private mkdtemp under /var/tmp)')
 args = parser.parse_args()
-OUT = args.output.resolve()
-if OUT.exists() and any(OUT.iterdir()):
-    parser.error('output directory is not empty. Options: [1 default] choose a new --output; [2] inspect existing evidence; [Ctrl-C] exit.')
-OUT.mkdir(parents=True, exist_ok=True)
+if args.output is None:
+    OUT = Path(tempfile.mkdtemp(prefix='devbox-perf-' + time.strftime('%Y%m%d-%H%M%S') + '-', dir='/var/tmp'))
+else:
+    OUT = args.output.absolute()
+    try:
+        OUT.parent.mkdir(parents=True, exist_ok=True)
+        os.mkdir(OUT, 0o700)  # atomic: fails if the path already exists
+    except FileExistsError:
+        parser.error('output directory already exists. Options: [1 default] choose a new --output; [2] omit --output for a private temp directory; [Ctrl-C] exit.')
 TMP = Path(tempfile.mkdtemp(prefix='dbperf-', dir='/var/tmp'))
 PROCS = []
 LOGS = []
@@ -77,8 +82,12 @@ def port():
         return s.getsockname()[1]
 
 
+LOOPBACK = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
 def fetch(url, timeout=5):
-    with urllib.request.urlopen(url, timeout=timeout) as r:
+    # All requests are to 127.0.0.1: never route them through a proxy.
+    with LOOPBACK.open(url, timeout=timeout) as r:
         return r.read()
 
 
@@ -138,7 +147,7 @@ def cleanup():
     shutil.rmtree(TMP)
 
 
-def sample(p, runtime_probe=False):
+def sample(p, runtime_probe=False, probe_errors=False):
     stat = Path(f'/proc/{p.pid}/stat').read_text().split(') ', 1)[1].split()
     status = Path(f'/proc/{p.pid}/status').read_text().splitlines()
     rss = next(int(x.split()[1]) for x in status if x.startswith('VmRSS:'))
@@ -160,8 +169,17 @@ def sample(p, runtime_probe=False):
             pass
     d = dict(t=time.monotonic(), pid=p.pid, rss_kib=rss, hwm_kib=peak,
              cpu_s=(int(stat[11]) + int(stat[12])) / HZ, fds=len(fds), watches=watches, switches=switches)
+    return probe(p, d, runtime_probe, probe_errors)
+
+
+def probe(p, d, runtime_probe, tolerate):
     if runtime_probe and p.probe:
-        d.update(json.loads(fetch(f'http://127.0.0.1:{p.probe}/perf/runtime')))
+        try:
+            d.update(json.loads(fetch(f'http://127.0.0.1:{p.probe}/perf/runtime')))
+        except (OSError, ValueError):
+            if not tolerate:
+                raise
+            d['probe_error'] = True
     return d
 
 
@@ -215,19 +233,24 @@ def sampler():
             total_rss = 0
             for name, p in active.items():
                 try:
-                    d = sample(p, tick % 5 == 0)
-                    total_rss += d['rss_kib']
+                    d = sample(p, False)
+                    total_rss += d['rss_kib']  # counted before the optional probe
                     d['process'] = name
                     d['scenario'] = PHASE
                     with LOCK:
                         SAMPLES.append(d)
+                    probe(p, d, tick % 5 == 0, True)
                     raw.write(json.dumps(d) + '\n')
                     raw.flush()
                 except (OSError, ValueError, StopIteration):
                     pass
             if total_rss > args.max_rss_mib * 1024:
-                (OUT / 'resource-limit.json').write_text(json.dumps(dict(rss_mib=total_rss/1024, limit_mib=args.max_rss_mib)))
-                os.kill(os.getpid(), signal.SIGTERM)
+                try:
+                    (OUT / 'resource-limit.json').write_text(json.dumps(dict(rss_mib=total_rss/1024, limit_mib=args.max_rss_mib)))
+                except OSError:
+                    pass  # best effort (disk full); the runner must still stop
+                finally:
+                    os.kill(os.getpid(), signal.SIGTERM)
                 return
             tick += 1
             STOP.wait(1)
@@ -365,7 +388,9 @@ def main():
 
     def converged():
         states = [json.loads(run([TMP / 'devbox', 'status', '--json'], e, 10)) for e in envs]
-        mounts = [s.get('mounts', [{}])[0] for s in states]
+        if any(not s.get('mounts') for s in states):
+            return False  # not converged yet
+        mounts = [s['mounts'][0] for s in states]
         bases = [m.get('base_snapshot') for m in mounts]
         return all(s.get('live') for s in states) and all(m.get('last_sync_unix', 0) and not m.get('last_err') for m in mounts) and bases[0] and len(set(bases)) == 1
 
@@ -513,6 +538,7 @@ def main():
         (OUT / (p.name + '.txt')).write_text(run(['go', 'tool', 'pprof', '-top', '-sample_index=' + typ, '-nodecount=20', p]))
     outcome = 'unverified' if any(row.get('error') for row in ROWS) else 'verified'
     print(f'Completed; evidence: {OUT}\nOptions: [1 default] inspect results.json and profiles; [2] rerun without --quick for full measurements; [Ctrl-C] exit.\n{outcome}', flush=True)
+    return 0 if outcome == 'verified' else 2
 
 
 if __name__ == '__main__':
@@ -520,9 +546,10 @@ if __name__ == '__main__':
         raise KeyboardInterrupt()
     signal.signal(signal.SIGTERM, interrupted)
     try:
-        main()
+        code = main()
     except (Exception, KeyboardInterrupt) as e:
         print(f'Measurement stopped: {e}\nEvidence retained: {OUT}\nOptions: [1 default] inspect logs and rerun; [2] use --quick; [Ctrl-C] exit.\nblocked', flush=True)
         raise SystemExit(130 if isinstance(e, KeyboardInterrupt) else 1)
     finally:
         cleanup()
+    raise SystemExit(code)
