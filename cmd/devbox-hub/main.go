@@ -306,12 +306,17 @@ func serveCmd() *cobra.Command {
 }
 
 func tokenCmd() *cobra.Command {
-	var data string
+	var data, hubURL string
 	var ttl time.Duration
 	cmd := &cobra.Command{
 		Use:   "token",
 		Short: "🎟️  mint a one-time join token",
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if hubURL != "" {
+				if err := dashboard.ValidateHubURL(hubURL); err != nil {
+					return err
+				}
+			}
 			db, err := openDB(data)
 			if err != nil {
 				return err
@@ -324,12 +329,17 @@ func tokenCmd() *cobra.Command {
 			if err := db.CreateToken(hub.HashToken(raw), time.Now().Add(ttl).Unix()); err != nil {
 				return err
 			}
+			if hubURL != "" {
+				fmt.Fprintln(cmd.OutOrStdout(), dashboard.JoinCommands(hubURL, raw)["linux"])
+				return nil
+			}
 			fmt.Fprintln(cmd.OutOrStdout(), raw)
 			return nil
 		},
 	}
 	cmd.Flags().StringVar(&data, "data", "./devbox-hub-data", "hub data directory")
 	cmd.Flags().DurationVar(&ttl, "ttl", time.Hour, "token validity window")
+	cmd.Flags().StringVar(&hubURL, "hub", "", "hub API URL; prints the one-line join command (Linux/macOS) instead of the bare token")
 	return cmd
 }
 
