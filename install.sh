@@ -19,6 +19,24 @@ BIN_DIR="${DEVBOX_BIN_DIR:-}"
 WANT_SERVICE="${DEVBOX_SERVICE:-ask}"
 RELEASE_URL="${DEVBOX_RELEASE_URL:-https://git.shoemoney.ai/shoemoney/devbox-dist/releases/download/latest}"
 
+# Usage is embedded (not read back from "$0") so `curl ... | sh -s -- --help` works.
+usage() {
+  cat <<'USAGE'
+devbox installer - macOS + Linux. Detects your platform, installs the binary to
+a location you choose, and (optionally) sets up a keep-alive auto-restart service
+so the sync daemon survives crashes and reboots.
+
+  curl -fsSL https://git.shoemoney.ai/shoemoney/devbox-dist/releases/download/latest/install.sh | sh
+  sh install.sh                       # interactive: pick dir, offer service
+  sh install.sh --hub --service       # also install the hub + enable the service
+  DEVBOX_BIN_DIR=~/.local/bin DEVBOX_SERVICE=1 sh install.sh   # non-interactive
+
+Knobs (flags or env): --bin-dir DIR (DEVBOX_BIN_DIR) · --hub (DEVBOX_INSTALL_HUB=1)
+· --mcpd-plugin (DEVBOX_INSTALL_MCPD_PLUGIN=1)
+· --service / --no-service (DEVBOX_SERVICE=1/0) · --release-url URL (DEVBOX_RELEASE_URL).
+USAGE
+}
+
 while [ $# -gt 0 ]; do
   case "$1" in
     --hub) INSTALL_HUB=1 ;;
@@ -27,7 +45,7 @@ while [ $# -gt 0 ]; do
     --service) WANT_SERVICE=1 ;;
     --no-service) WANT_SERVICE=0 ;;
     --release-url) RELEASE_URL="$2"; shift ;;
-    -h|--help) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) usage; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
   shift
