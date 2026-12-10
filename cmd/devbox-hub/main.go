@@ -78,7 +78,7 @@ func main() {
 
 // openDB opens the hub metadata DB under data/.
 func openDB(data string) (*meta.DB, error) {
-	if err := os.MkdirAll(data, 0o755); err != nil {
+	if err := os.MkdirAll(data, 0o700); err != nil {
 		return nil, err
 	}
 	return meta.Open(filepath.Join(data, "devbox-hub.db"))
