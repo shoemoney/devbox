@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"tailscale.com/tsnet"
 	"time"
@@ -306,12 +307,17 @@ func serveCmd() *cobra.Command {
 }
 
 func tokenCmd() *cobra.Command {
-	var data string
+	var data, hubURL string
 	var ttl time.Duration
 	cmd := &cobra.Command{
 		Use:   "token",
 		Short: "🎟️  mint a one-time join token",
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if hubURL != "" {
+				if err := dashboard.ValidateHubURL(hubURL); err != nil {
+					return err
+				}
+			}
 			db, err := openDB(data)
 			if err != nil {
 				return err
@@ -324,12 +330,17 @@ func tokenCmd() *cobra.Command {
 			if err := db.CreateToken(hub.HashToken(raw), time.Now().Add(ttl).Unix()); err != nil {
 				return err
 			}
+			if hubURL != "" {
+				fmt.Fprintln(cmd.OutOrStdout(), dashboard.EnrollCommands(hubURL, raw, "", "")["linux"])
+				return nil
+			}
 			fmt.Fprintln(cmd.OutOrStdout(), raw)
 			return nil
 		},
 	}
 	cmd.Flags().StringVar(&data, "data", "./devbox-hub-data", "hub data directory")
 	cmd.Flags().DurationVar(&ttl, "ttl", time.Hour, "token validity window")
+	cmd.Flags().StringVar(&hubURL, "hub", "", "hub API URL; prints the one-line install, join and background-service command (Linux/macOS) instead of the bare token")
 	return cmd
 }
 
@@ -1090,5 +1101,59 @@ func deviceCmd() *cobra.Command {
 	ls.Flags().StringVar(&data, "data", "./devbox-hub-data", "hub data directory")
 	ls.Flags().BoolVar(&asJSON, "json", false, "output as JSON")
 	cmd.AddCommand(ls)
+	rm := &cobra.Command{
+		Use:   "rm <id>",
+		Short: "delete the record of a revoked device (active devices are refused)",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			db, err := openDB(data)
+			if err != nil {
+				return err
+			}
+			defer db.Close()
+			id, err := resolveDeviceID(db, args[0])
+			if err != nil {
+				return err
+			}
+			switch err := db.DeleteDevice(id); {
+			case errors.Is(err, meta.ErrDeviceNotFound):
+				return fmt.Errorf("no such device %q", args[0])
+			case errors.Is(err, meta.ErrDeviceActive):
+				return fmt.Errorf("device %q is still active; revoke it first", id)
+			case err != nil:
+				return err
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "deleted device %s\n", id)
+			return nil
+		},
+	}
+	rm.Flags().StringVar(&data, "data", "./devbox-hub-data", "hub data directory")
+	cmd.AddCommand(rm)
 	return cmd
+}
+
+// resolveDeviceID accepts a full device id or an unambiguous prefix (the 12
+// characters `device ls` prints). An unknown id is returned as is so the caller
+// reports "no such device".
+func resolveDeviceID(db *meta.DB, arg string) (string, error) {
+	devices, err := db.Devices()
+	if err != nil {
+		return "", err
+	}
+	var matches []string
+	for _, d := range devices {
+		if d.ID == arg {
+			return arg, nil
+		}
+		if arg != "" && strings.HasPrefix(d.ID, arg) {
+			matches = append(matches, d.ID)
+		}
+	}
+	switch len(matches) {
+	case 0:
+		return arg, nil
+	case 1:
+		return matches[0], nil
+	}
+	return "", fmt.Errorf("ambiguous device %q matches %s", arg, strings.Join(matches, ", "))
 }

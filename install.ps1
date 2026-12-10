@@ -42,10 +42,28 @@ function Resolve-Bin($name) {
     if ($cand) { return $cand.FullName }
   }
   $dest = Join-Path $tmp "$name.exe"
+  $downloaded = $false
   try {
     Invoke-WebRequest -Uri "$ReleaseUrl/${name}_windows_${arch}.exe" -OutFile $dest -UseBasicParsing
-    if ((Get-Item $dest).Length -gt 0) { return $dest }
+    if ((Get-Item $dest).Length -gt 0) { $downloaded = $true }
   } catch { }
+  if ($downloaded) {
+    # Verify against the release's SHA256SUMS; mismatch or a missing entry aborts; a release with no SHA256SUMS only warns.
+    $asset = "${name}_windows_${arch}.exe"
+    $sums = Join-Path $tmp "SHA256SUMS"
+    if (-not (Test-Path $sums)) {
+      try { Invoke-WebRequest -Uri "$ReleaseUrl/SHA256SUMS" -OutFile $sums -UseBasicParsing } catch { }
+    }
+    $line = if (Test-Path $sums) { Get-Content $sums | Where-Object { ($_ -split '\s+', 2)[1] -in @($asset, "*$asset") } | Select-Object -First 1 }
+    if ($line) {
+      $want = ($line -split '\s+')[0]
+      $got = (Get-FileHash -Algorithm SHA256 -Path $dest).Hash
+      if ($got -ne $want) { Remove-Item $dest -Force; Die "checksum mismatch for $asset (expected $want, got $got); refusing to install" }
+      Say "   checksum verified: $asset"
+    } elseif (Test-Path $sums) { Remove-Item $dest -Force; Die "$asset is not listed in SHA256SUMS; refusing to install"
+    } else { Write-Warning "no SHA256SUMS published for $asset; skipping checksum verification" }
+    return $dest
+  }
   if ($haveGo -and (Test-Path "$scriptDir\go.mod")) {
     Say "   building $name from source (go)..."
     $env:CGO_ENABLED = "0"

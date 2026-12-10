@@ -19,6 +19,24 @@ BIN_DIR="${DEVBOX_BIN_DIR:-}"
 WANT_SERVICE="${DEVBOX_SERVICE:-ask}"
 RELEASE_URL="${DEVBOX_RELEASE_URL:-https://git.shoemoney.ai/shoemoney/devbox-dist/releases/download/latest}"
 
+# Usage is embedded (not read back from "$0") so `curl ... | sh -s -- --help` works.
+usage() {
+  cat <<'USAGE'
+devbox installer - macOS + Linux. Detects your platform, installs the binary to
+a location you choose, and (optionally) sets up a keep-alive auto-restart service
+so the sync daemon survives crashes and reboots.
+
+  curl -fsSL https://git.shoemoney.ai/shoemoney/devbox-dist/releases/download/latest/install.sh | sh
+  sh install.sh                       # interactive: pick dir, offer service
+  sh install.sh --hub --service       # also install the hub + enable the service
+  DEVBOX_BIN_DIR=~/.local/bin DEVBOX_SERVICE=1 sh install.sh   # non-interactive
+
+Knobs (flags or env): --bin-dir DIR (DEVBOX_BIN_DIR) · --hub (DEVBOX_INSTALL_HUB=1)
+· --mcpd-plugin (DEVBOX_INSTALL_MCPD_PLUGIN=1)
+· --service / --no-service (DEVBOX_SERVICE=1/0) · --release-url URL (DEVBOX_RELEASE_URL).
+USAGE
+}
+
 while [ $# -gt 0 ]; do
   case "$1" in
     --hub) INSTALL_HUB=1 ;;
@@ -27,7 +45,7 @@ while [ $# -gt 0 ]; do
     --service) WANT_SERVICE=1 ;;
     --no-service) WANT_SERVICE=0 ;;
     --release-url) RELEASE_URL="$2"; shift ;;
-    -h|--help) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) usage; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
   shift
@@ -54,6 +72,29 @@ TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 HAVE_GO=0; command -v go >/dev/null 2>&1 && HAVE_GO=1
 
+# verify_download <file> <asset>: check a downloaded binary against the release's
+# SHA256SUMS. A mismatch, or a SHA256SUMS that lacks this asset, aborts (nothing is
+# installed); a release with no SHA256SUMS at all, or no hash tool, only warns.
+verify_download() {
+  vfile=$1; vasset=$2
+  if [ ! -s "$TMP/SHA256SUMS" ]; then
+    curl -fsSL "$RELEASE_URL/SHA256SUMS" -o "$TMP/SHA256SUMS" 2>/dev/null || : > "$TMP/SHA256SUMS"
+  fi
+  if [ ! -s "$TMP/SHA256SUMS" ]; then
+    say "⚠️  no SHA256SUMS published for this release; skipping checksum verification" >&2; return 0
+  fi
+  want=$(awk -v a="$vasset" '$2 == a || $2 == "*" a { print $1; exit }' "$TMP/SHA256SUMS")
+  if [ -z "$want" ]; then
+    die "$vasset is not listed in SHA256SUMS; refusing to install"
+  fi
+  if command -v sha256sum >/dev/null 2>&1; then got=$(sha256sum "$vfile" | awk '{print $1}')
+  elif command -v shasum >/dev/null 2>&1; then got=$(shasum -a 256 "$vfile" | awk '{print $1}')
+  else say "⚠️  no sha256sum or shasum found; skipping checksum verification" >&2; return 0
+  fi
+  [ "$got" = "$want" ] || die "checksum mismatch for $vasset (expected $want, got $got); refusing to install"
+  say "   🔐 $vasset checksum verified" >&2
+}
+
 # resolve_bin <name> -> prints an executable path for that binary, building or
 # downloading as needed. Order: explicit env, local dist/, beside-script, download,
 # go build (if a checkout + toolchain are present). Keeps working before any
@@ -73,6 +114,7 @@ resolve_bin() {
 
   asset="${name}_${OS}_${ARCH}"
   if curl -fsSL "$RELEASE_URL/$asset" -o "$TMP/$name" 2>/dev/null && [ -s "$TMP/$name" ]; then
+    verify_download "$TMP/$name" "$asset"
     chmod +x "$TMP/$name"; echo "$TMP/$name"; return
   fi
 
@@ -172,6 +214,8 @@ PLIST
 install_service_linux() {
   unit="$HOME/.config/systemd/user/devbox.service"
   mkdir -p "$HOME/.config/systemd/user"
+  # Quote like cmd/devbox/service.go serviceSystemd: systemd expands %, $ even in quotes.
+  exec_bin=$(printf '%s' "$DEVBOX" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/%/%%/g' -e 's/\$/$$/g')
   cat > "$unit" <<UNIT
 [Unit]
 Description=devbox sync daemon
@@ -179,7 +223,7 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-ExecStart=$DEVBOX start
+ExecStart="$exec_bin" start
 Restart=always
 RestartSec=3
 

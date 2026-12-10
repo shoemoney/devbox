@@ -23,7 +23,7 @@ func TestJoinRequiresProofOfPossession(t *testing.T) {
 
 	bad := []proto.JoinRequest{
 		{Token: "tok", Name: "d", Pubkey: pub, Signature: []byte("garbage")},
-		{Token: "tok", Name: "d", Pubkey: pub}, // missing signature
+		{Token: "tok", Name: "d", Pubkey: pub},                                                                      // missing signature
 		{Token: "tok", Name: "d", Pubkey: pub, Signature: ed25519.Sign(otherPriv, proto.JoinChallenge("tok", pub))}, // signed by the wrong key
 	}
 	for i, req := range bad {

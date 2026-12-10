@@ -40,7 +40,7 @@ type MountState struct {
 	ReadOnly     bool   `json:"readonly"`
 	Pinned       bool   `json:"pinned"`
 	BaseSnapshot string `json:"base_snapshot"`
-	LastSyncUnix int64  `json:"last_sync_unix"` // 0 = not synced since daemon start
+	LastSyncUnix int64  `json:"last_sync_unix"`     // 0 = not synced since daemon start
 	LastErr      string `json:"last_err,omitempty"` // last sync error message; empty = healthy
 }
 

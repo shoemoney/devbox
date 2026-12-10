@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/shoemoney/devbox/internal/hooks"
 	"github.com/shoemoney/devbox/internal/hub"
@@ -169,5 +170,15 @@ func TestSyncConflictRetryMergesAdvancedHead(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestConflictBackoffBounded(t *testing.T) {
+	for a := 0; a < 40; a++ {
+		for i := 0; i < 50; i++ {
+			if d := ConflictBackoff(a); d <= 0 || d > 500*time.Millisecond {
+				t.Fatalf("attempt %d: backoff %v out of (0, 500ms]", a, d)
+			}
+		}
 	}
 }

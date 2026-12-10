@@ -8,24 +8,24 @@ func TestValidateShareName(t *testing.T) {
 		name string
 		ok   bool
 	}{
-		{"projects", true},  // exact match of an existing share is fine (idempotent publish)
-		{"my-app_2", true},  // letters, digits, dash, underscore
+		{"projects", true}, // exact match of an existing share is fine (idempotent publish)
+		{"my-app_2", true}, // letters, digits, dash, underscore
 		{"web.staging", true},
-		{"", false},         // empty
-		{" lead", false},    // whitespace
+		{"", false},      // empty
+		{" lead", false}, // whitespace
 		{"trail ", false},
-		{"a/b", false},      // path separator (sub-paths are mount-side, not in the name)
-		{"a\\b", false},     // backslash
-		{"..", false},       // traversal
-		{".hidden", false},  // leading dot
-		{"trail.", false},   // trailing dot (Windows strips it)
-		{"-flag", false},    // leading dash
-		{"sp ace", false},   // interior space
+		{"a/b", false},     // path separator (sub-paths are mount-side, not in the name)
+		{"a\\b", false},    // backslash
+		{"..", false},      // traversal
+		{".hidden", false}, // leading dot
+		{"trail.", false},  // trailing dot (Windows strips it)
+		{"-flag", false},   // leading dash
+		{"sp ace", false},  // interior space
 		{"emoji🎉", false},  // non-ASCII
-		{"CON", false},      // reserved Windows device name
-		{"lpt3", false},     // reserved (case-insensitive)
-		{"repos", false},    // case-clashes with existing "Repos"
-		{"REPOS", false},    // case-clash
+		{"CON", false},     // reserved Windows device name
+		{"lpt3", false},    // reserved (case-insensitive)
+		{"repos", false},   // case-clashes with existing "Repos"
+		{"REPOS", false},   // case-clash
 	}
 	for _, c := range cases {
 		err := ValidateShareName(c.name, existing)

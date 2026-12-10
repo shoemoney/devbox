@@ -79,7 +79,7 @@ through the cloud. Hub and client stay extremely lightweight throughout.
 | N9 | Dashboard served on the tailnet over HTTPS, open to tailnet members | 🔨 | `feat/dashboard-admin` |
 | N10 | Per-directory `.devignore` with git-verified matching | 🔨 | `feat/nested-devignore` |
 | N11 | LAN sync: peers swap chunks directly, hub as fallback | 🔨 | `feat/lan-peer-chunks` |
-| N12 | Measured resource budget for hub and client | 🔨 | `perf/resource-budget` |
+| N12 | Measured resource budget for hub and client | ✅ | `perf/resource-budget` |
 | N13 | Cloud demo hub on AWS over Tailscale | 🔨 | server-side |
 
 ## 6. Standing product rules (apply to every screen and command)
@@ -195,7 +195,7 @@ WebGPU and copy-to-clipboard); without one it falls back to HTTP and says what i
 - 🔨 Access model enforced server-side (7.4).
 - 🔨 Add-a-client API with one-line commands (N8, A1–A5).
 - 🔨 Client list with shares and roles; delete (N7 API).
-- ⬜ CLI parity: `devbox-hub token` prints the one-line command (A6).
+- ✅ CLI parity: `devbox-hub token --hub <url>` prints the one-line command (A6).
 
 ### M3: Dashboard UI v1 — 🔨 Thursday
 

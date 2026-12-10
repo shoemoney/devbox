@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/shoemoney/devbox/internal/config"
 	"github.com/shoemoney/devbox/internal/hooks"
@@ -140,7 +141,7 @@ func (g *Guard) Sync(c *transport.Client, m config.Mount, base string, now int64
 		return base, syncer.PullResult{}, err
 	}
 	fresh := base == ""
-	for attempt := 0; attempt < 5; attempt++ {
+	for attempt := 0; attempt < syncer.MaxConflictRetries; attempt++ {
 		pr, err := syncer.Pull(c, m.Local, m.Share, m.Subpath, base, g.Host, now, ig, g.Secret, hk)
 		if err != nil {
 			return base, pr, err
@@ -183,6 +184,8 @@ func (g *Guard) Sync(c *transport.Client, m config.Mount, base string, now int64
 			return base, pr, nil
 		}
 		if push.Conflict {
+			// Benign head race with another box: back off with jitter (no locks held).
+			time.Sleep(syncer.ConflictBackoff(attempt))
 			continue
 		}
 		return push.Snapshot, pr, nil
