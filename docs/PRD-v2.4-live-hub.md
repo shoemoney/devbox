@@ -195,7 +195,7 @@ WebGPU and copy-to-clipboard); without one it falls back to HTTP and says what i
 - 🔨 Access model enforced server-side (7.4).
 - 🔨 Add-a-client API with one-line commands (N8, A1–A5).
 - 🔨 Client list with shares and roles; delete (N7 API).
-- ⬜ CLI parity: `devbox-hub token` prints the one-line command (A6).
+- ✅ CLI parity: `devbox-hub token --hub <url>` prints the one-line command (A6).
 
 ### M3: Dashboard UI v1 — 🔨 Thursday
 

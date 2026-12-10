@@ -348,6 +348,8 @@ On the hub machine, mint a one-time token:
 devbox-hub token --data ./hub-data
 ```
 
+Add `--hub <url>` to print the same one-line install-and-join command the dashboard shows, ready to paste on the new box.
+
 On your client, connect the Tailscale app, then use the endpoint printed by the hub:
 
 ```bash
