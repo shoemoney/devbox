@@ -550,7 +550,10 @@ environment; otherwise the hostname is used.
 
 Use a client's **Delete** action to revoke its bearer immediately and close all of
 its live event streams. This keeps its history and share configuration for audit;
-it does not delete files on the client. Administration is on by default; pass
+it does not delete files on the client. To drop a revoked client's record for good, run
+`devbox-hub device rm <id> --data DIR`; it refuses an active or unknown device and
+clears the device's assignments, mounts, uploader claims and access rows, while
+snapshot and activity history keep the bare id. Administration is on by default; pass
 `--dashboard-admin=false` for a view-only dashboard. Every mutation requires
 `Content-Type: application/json`, even DELETE; browser requests must have the same
 Origin as the dashboard. Host authorities are allowlisted against the listener;

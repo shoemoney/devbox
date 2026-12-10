@@ -1090,5 +1090,29 @@ func deviceCmd() *cobra.Command {
 	ls.Flags().StringVar(&data, "data", "./devbox-hub-data", "hub data directory")
 	ls.Flags().BoolVar(&asJSON, "json", false, "output as JSON")
 	cmd.AddCommand(ls)
+	rm := &cobra.Command{
+		Use:   "rm <id>",
+		Short: "delete the record of a revoked device (active devices are refused)",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			db, err := openDB(data)
+			if err != nil {
+				return err
+			}
+			defer db.Close()
+			switch err := db.DeleteDevice(args[0]); {
+			case errors.Is(err, meta.ErrDeviceNotFound):
+				return fmt.Errorf("no such device %q", args[0])
+			case errors.Is(err, meta.ErrDeviceActive):
+				return fmt.Errorf("device %q is still active; revoke it first", args[0])
+			case err != nil:
+				return err
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "deleted device %s\n", args[0])
+			return nil
+		},
+	}
+	rm.Flags().StringVar(&data, "data", "./devbox-hub-data", "hub data directory")
+	cmd.AddCommand(rm)
 	return cmd
 }

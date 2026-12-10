@@ -331,6 +331,48 @@ func (d *DB) Revoke(id string) error {
 	return err
 }
 
+// ErrDeviceNotFound is returned by DeleteDevice for an unknown device id.
+var ErrDeviceNotFound = errors.New("device not found")
+
+// ErrDeviceActive is returned by DeleteDevice for a device that is not revoked.
+var ErrDeviceActive = errors.New("device is not revoked")
+
+// DeleteDevice removes a REVOKED device's record and its per-device rows
+// (access, assignments, manual mounts, blob uploader claims, dashboard known
+// heads). Snapshots and dashboard activity keep the bare device id so history
+// still renders. An active or unknown device is refused.
+func (d *DB) DeleteDevice(id string) error {
+	tx, err := d.sql.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var revoked int
+	err = tx.QueryRow(`SELECT revoked FROM devices WHERE id=?`, id).Scan(&revoked)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrDeviceNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if revoked == 0 {
+		return ErrDeviceActive
+	}
+	for _, q := range []string{
+		`DELETE FROM access WHERE device_id=?`,
+		`DELETE FROM assignments WHERE device=?`,
+		`DELETE FROM manual_mounts WHERE device=?`,
+		`DELETE FROM blob_uploaders WHERE device=?`,
+		`DELETE FROM dashboard_known WHERE device=?`,
+		`DELETE FROM devices WHERE id=?`,
+	} {
+		if _, err := tx.Exec(q, id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 // IssueBearer sets a device's bearer token (used to authenticate requests).
 func (d *DB) IssueBearer(deviceID, bearer string) error {
 	_, err := d.sql.Exec(`UPDATE devices SET bearer=? WHERE id=?`, bearer, deviceID)
