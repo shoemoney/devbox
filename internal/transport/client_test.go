@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -256,11 +257,15 @@ func TestPutBlobRetry(t *testing.T) {
 }
 
 // TestGetBlobIdentityBodyBounded proves an identity-encoded body larger than the
-// per-blob cap is cut off at the cap instead of being buffered without limit.
+// per-blob cap is read up to the cap, cut off there, and not retried.
 func TestGetBlobIdentityBodyBounded(t *testing.T) {
 	var mu sync.Mutex
-	var written int64 // largest body any single attempt got out (GetBlob retries)
+	var written int64 // largest body any single attempt got out
+	var requests int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		requests++
+		mu.Unlock()
 		buf := make([]byte, 1<<20)
 		var n int64
 		for n < maxBlobBytes+(64<<20) {
@@ -278,11 +283,49 @@ func TestGetBlobIdentityBodyBounded(t *testing.T) {
 	c.SetBearer("b")
 	_, err := c.GetBlob(strings.Repeat("0", 64))
 	srv.Close()
-	if err == nil {
-		t.Fatal("oversized identity blob was accepted")
+	if !errors.Is(err, errBlobTooLarge) {
+		t.Fatalf("want errBlobTooLarge, got %v", err)
+	}
+	if written < maxBlobBytes {
+		t.Fatalf("client stopped after %d bytes, before reaching the cap: the bound was not exercised", written)
 	}
 	if written >= maxBlobBytes+(64<<20) {
 		t.Fatalf("server wrote the whole body (%d bytes): download is unbounded", written)
+	}
+	if requests != 1 {
+		t.Fatalf("oversized blob was requested %d times; a size-cap error must not be retried", requests)
+	}
+}
+
+// TestGetBlobErrorBodyBounded proves a non-2xx blob response's body is read
+// only up to maxErrorBody, so an endless error body cannot exhaust memory.
+func TestGetBlobErrorBodyBounded(t *testing.T) {
+	var mu sync.Mutex
+	var written int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadRequest) // 4xx: not retried
+		buf := make([]byte, 1<<20)
+		var n int64
+		for n < 512<<20 {
+			m, err := w.Write(buf)
+			n += int64(m)
+			if err != nil {
+				break
+			}
+		}
+		mu.Lock()
+		written = max(written, n)
+		mu.Unlock()
+	}))
+	c := New(srv.URL)
+	c.SetBearer("b")
+	_, err := c.GetBlob(strings.Repeat("0", 64))
+	srv.Close()
+	if err == nil {
+		t.Fatal("error response was accepted")
+	}
+	if written >= 512<<20 {
+		t.Fatalf("client drained the whole %d-byte error body", written)
 	}
 }
 
