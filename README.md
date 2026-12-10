@@ -284,6 +284,7 @@ macOS amd64/arm64, and Windows amd64, plus `SHA256SUMS`. The shell installer
 supports amd64 and arm64; download the Linux arm binaries directly for 32-bit Pi OS.
 The optional `devbox-mcpd-plugin` has matching platform binaries.
 Use `--release-url` / `DEVBOX_RELEASE_URL` to select a versioned release.
+Both installers verify each downloaded binary against the release's `SHA256SUMS` and refuse to install on a mismatch (a release without `SHA256SUMS` only warns).
 
 🛠️ **Installer destination paths:** `--bin-dir DIR`
 or `DEVBOX_BIN_DIR` treats the destination literally, expanding only a leading
