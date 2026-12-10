@@ -695,3 +695,40 @@ func TestAllSnapshots(t *testing.T) {
 		t.Fatalf("unexpected refs: %+v", got)
 	}
 }
+
+func TestDeleteDevice(t *testing.T) {
+	db := open(t)
+	if err := db.DeleteDevice("nope"); err != ErrDeviceNotFound {
+		t.Fatalf("unknown: %v", err)
+	}
+	if err := db.AddDevice("d1", "laptop", []byte("pub"), 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.DeleteDevice("d1"); err != ErrDeviceActive {
+		t.Fatalf("active: %v", err)
+	}
+	for _, q := range []string{
+		`INSERT INTO blob_uploaders (device, hash) VALUES ('d1','h')`,
+		`INSERT INTO manual_mounts (device, share, path, mode, state, error) VALUES ('d1','s','/p','m','ok','')`,
+		`INSERT INTO assignments (device, share, mode, desired) VALUES ('d1','s','sync','on')`,
+	} {
+		if _, err := db.sql.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Revoke("d1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.DeleteDevice("d1"); err != nil {
+		t.Fatal(err)
+	}
+	for _, tbl := range []string{"devices", "blob_uploaders", "manual_mounts", "assignments"} {
+		var n int
+		if err := db.sql.QueryRow(`SELECT COUNT(*) FROM ` + tbl).Scan(&n); err != nil || n != 0 {
+			t.Fatalf("%s: n=%d err=%v", tbl, n, err)
+		}
+	}
+	if rev, _ := db.Revoked("d1"); !rev {
+		t.Fatal("deleted device must read as revoked")
+	}
+}
