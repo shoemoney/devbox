@@ -79,7 +79,7 @@ through the cloud. Hub and client stay extremely lightweight throughout.
 | N9 | Dashboard served on the tailnet over HTTPS, open to tailnet members | 🔨 | `feat/dashboard-admin` |
 | N10 | Per-directory `.devignore` with git-verified matching | 🔨 | `feat/nested-devignore` |
 | N11 | LAN sync: peers swap chunks directly, hub as fallback | 🔨 | `feat/lan-peer-chunks` |
-| N12 | Measured resource budget for hub and client | 🔨 | `perf/resource-budget` |
+| N12 | Measured resource budget for hub and client | ✅ | `perf/resource-budget` |
 | N13 | Cloud demo hub on AWS over Tailscale | 🔨 | server-side |
 
 ## 6. Standing product rules (apply to every screen and command)
