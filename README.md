@@ -442,7 +442,9 @@ probes the host-network API, so it must be replaced for tailnet-only mode.
 | `devbox conflicts` | List conflict copies |
 | `devbox ignore <pattern>` | Add an ignore pattern |
 | `devbox hook list <share>` | Inspect lifecycle hooks |
+| `devbox hook edit <share> <event>` | Create or edit a hook script for a lifecycle event |
 | `devbox invite <share> <principal> <role>` | Invite a member with a per-share role |
+| `devbox invite revoke <token>` | Revoke a pending invite before it is redeemed |
 | `devbox members <share>` | List memberships |
 
 Hub administration includes `token`, `readonly`, `revoke`, `member`, `principal`,
