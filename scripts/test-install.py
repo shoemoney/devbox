@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -83,6 +84,30 @@ class InstallTest(unittest.TestCase):
                 self.assertEqual({p.name for p in dest.iterdir()}, expected)
                 for binary in expected:
                     self.assertEqual(subprocess.check_output([str(dest / binary)], text=True), f'{binary}-fixture\n')
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'systemd unit is Linux only')
+    def test_service_unit_quotes_exec_start(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home = root / 'home'
+            stub = root / 'stub'
+            home.mkdir()
+            stub.mkdir()
+            for name in ('systemctl', 'loginctl', 'launchctl', 'sudo'):
+                (stub / name).write_text('#!/bin/sh\nexit 0\n')
+                (stub / name).chmod(0o755)
+            source = root / 'devbox-fixture'
+            source.write_text('#!/bin/sh\nexit 0\n')
+            source.chmod(0o755)
+            dest = root / 'my tools' / '100%' / '$x' / 'bin'
+            env = {'HOME': str(home), 'USER': 'tester', 'TMPDIR': str(root),
+                   'PATH': f'{stub}:/usr/bin:/bin', 'DEVBOX_BIN': str(source)}
+            result = subprocess.run(['sh', str(INSTALLER), '--service', '--bin-dir', str(dest)],
+                                    cwd=root, env=env, capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            unit = (home / '.config/systemd/user/devbox.service').read_text()
+            want = str(dest / 'devbox').replace('%', '%%').replace('$', '$$')
+            self.assertIn(f'ExecStart="{want}" start\n', unit)
 
 
 if __name__ == '__main__':
