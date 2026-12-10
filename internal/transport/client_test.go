@@ -255,10 +255,8 @@ func TestPutBlobRetry(t *testing.T) {
 	}
 }
 
-// TestGetBlobGzipDownload proves the client decodes a gzip-encoded blob response
-// (download-side compression) and the integrity check passes on the decoded bytes.
-// An identity-encoded body larger than the per-blob cap must be cut off at the
-// cap instead of being buffered without limit.
+// TestGetBlobIdentityBodyBounded proves an identity-encoded body larger than the
+// per-blob cap is cut off at the cap instead of being buffered without limit.
 func TestGetBlobIdentityBodyBounded(t *testing.T) {
 	var mu sync.Mutex
 	var written int64 // largest body any single attempt got out (GetBlob retries)
@@ -288,6 +286,8 @@ func TestGetBlobIdentityBodyBounded(t *testing.T) {
 	}
 }
 
+// TestGetBlobGzipDownload proves the client decodes a gzip-encoded blob response
+// (download-side compression) and the integrity check passes on the decoded bytes.
 func TestGetBlobGzipDownload(t *testing.T) {
 	original := bytes.Repeat([]byte("pull me over the WAN "), 512)
 	hash := chunk.Hash(original)
