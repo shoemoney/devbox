@@ -17,7 +17,6 @@ import (
 	"github.com/shoemoney/devbox/internal/hub/blobstore"
 	"github.com/shoemoney/devbox/internal/hub/dashboard"
 	"github.com/shoemoney/devbox/internal/hub/meta"
-	"github.com/shoemoney/devbox/internal/ignore"
 	"github.com/shoemoney/devbox/internal/transport"
 	"github.com/shoemoney/devbox/pkg/proto"
 )
@@ -138,8 +137,6 @@ func seedShare(t *testing.T, n int) (*Daemon, config.Mount, *transport.Client, s
 	}
 	return d, m, c, local
 }
-
-func ignoreFor(m config.Mount) (*ignore.Matcher, error) { return ignore.Load(m.Local, nil) }
 
 func TestMassDeleteGuard(t *testing.T) {
 	d, m, c, local := seedShare(t, 120)
