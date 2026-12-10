@@ -60,7 +60,7 @@ BURST = 5 if QUICK else 60
 
 
 def run(argv, env=None, timeout=1800):
-    p = subprocess.Popen([str(x) for x in argv], env=env, cwd=ROOT, text=True,
+    p = subprocess.Popen([str(x) for x in argv], env=env, cwd=ROOT, text=True,  # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit -- argv list, no shell, args built by this script
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
     p.required = False
     PROCS.append(p)
@@ -110,7 +110,7 @@ def wait_for(fn, label, timeout=1800):
 def spawn(argv, name, env=None, probe=False):
     log = open(OUT / (name + '.log'), 'ab')
     LOGS.append(log)
-    p = subprocess.Popen([str(x) for x in argv], env=env, cwd=ROOT, stdout=log, stderr=log, start_new_session=True)
+    p = subprocess.Popen([str(x) for x in argv], env=env, cwd=ROOT, stdout=log, stderr=log, start_new_session=True)  # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit -- argv list, no shell, args built by this script
     p.required = True
     p.probe = None
     PROCS.append(p)
@@ -195,7 +195,7 @@ def start_wakeup_trace():
                'interval:s:1 { print(@wakes); clear(@wakes); }')
     err = open(OUT / 'wakeups-stderr.log', 'w')
     LOGS.append(err)
-    p = subprocess.Popen(prefix + ['bpftrace', '-q', '-B', 'line', '-f', 'json', '-e', program],
+    p = subprocess.Popen(prefix + ['bpftrace', '-q', '-B', 'line', '-f', 'json', '-e', program],  # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit -- argv list, no shell, args built by this script
                          stdout=subprocess.PIPE, stderr=err, text=True, start_new_session=True)
     p.required = False
     PROCS.append(p)
