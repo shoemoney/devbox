@@ -217,7 +217,8 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 					if !fsErr {
 						return PullResult{}, err // network error: abort, retry whole sync
 					}
-					w[p] = true // keep the hub entry pending; absence is not a delete
+					// Keep the hub entry pending; absence is not a delete.
+					w[p] = true
 					res.Skipped = append(res.Skipped, p) // e.g. path is now a directory
 				} else {
 					res.Written = append(res.Written, p)
