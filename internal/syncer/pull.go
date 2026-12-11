@@ -290,6 +290,9 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 			if !out.fsErr {
 				return PullResult{}, out.err
 			}
+			// This hub addition was not applied. Preserve it through the next
+			// push and retry it serially, even if the hub head has not changed.
+			w[out.path] = true
 			res.Skipped = append(res.Skipped, out.path)
 		} else {
 			res.Written = append(res.Written, out.path)
