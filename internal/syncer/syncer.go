@@ -194,7 +194,7 @@ func splice(c *transport.Client, localM manifest.Manifest, subpath, parent strin
 		blockedSet[p] = true
 	}
 	entries := make([]manifest.Entry, 0, len(base.Entries)+len(localM.Entries))
-	retained := map[string]bool{}   // hub paths carried forward
+	retained := map[string]bool{}     // hub paths carried forward
 	retainedDirs := map[string]bool{} // their ancestor directories
 	for _, e := range base.Entries {
 		if !under(e.Path, subpath) {
