@@ -297,3 +297,53 @@ func TestConcurrentSkippedAdditionPreservesHubEntry(t *testing.T) {
 		t.Fatalf("retry did not restore file: %q %v", data, err)
 	}
 }
+
+// The serial write path must keep a skipped hub addition pending too: a
+// directory already sitting at the destination is a clash, not a deletion.
+func TestSerialSkippedAdditionPreservesHubEntry(t *testing.T) {
+	db, err := meta.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	store, err := blobstore.NewDisk(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(hub.NewServer(db, store).Handler())
+	defer srv.Close()
+	c := joinDevice(t, db, srv.URL, "source")
+	if err := c.Publish("s"); err != nil {
+		t.Fatal(err)
+	}
+	src := t.TempDir()
+	writeFile(t, src, "file.txt", "hub value")
+	pushed, err := Push(c, src, "s", "", nil, nil, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dst := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dst, "file.txt"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	base, result, err := Sync(c, dst, "s", "", "", "receiver", 1, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Skipped) != 1 {
+		t.Fatalf("skips = %v", result.Skipped)
+	}
+	if base != pushed.Snapshot {
+		t.Fatalf("skipped addition changed hub head: got %s, want %s", base, pushed.Snapshot)
+	}
+	if err := os.Remove(filepath.Join(dst, "file.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := Sync(c, dst, "s", "", base, "receiver", 2, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(dst, "file.txt"))
+	if err != nil || string(data) != "hub value" {
+		t.Fatalf("retry did not restore file: %q %v", data, err)
+	}
+}

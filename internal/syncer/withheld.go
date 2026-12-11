@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"sync"
 
 	"github.com/shoemoney/devbox/internal/chunk"
 )
@@ -17,6 +18,17 @@ type withheld map[string]bool
 func withheldPath(root, share, subpath string) string {
 	return filepath.Join(root, ".devbox", "withheld-"+chunk.Hash([]byte(share+"\x00"+subpath))+".json")
 }
+// withheldLocks serialises each withheld file's load-modify-save, so a push
+// cannot save a stale copy over a marker a concurrent pull just added.
+var withheldLocks sync.Map // path -> *sync.Mutex
+
+func lockWithheld(root, share, subpath string) func() {
+	m, _ := withheldLocks.LoadOrStore(withheldPath(root, share, subpath), &sync.Mutex{})
+	mu := m.(*sync.Mutex)
+	mu.Lock()
+	return mu.Unlock
+}
+
 func loadWithheld(root, share, subpath string) (withheld, error) {
 	b, err := os.ReadFile(withheldPath(root, share, subpath))
 	if os.IsNotExist(err) {

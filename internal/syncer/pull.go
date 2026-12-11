@@ -41,6 +41,8 @@ type PullResult struct {
 //
 // Never destroys a byte: every losing local edit becomes a conflict copy.
 func Pull(c *transport.Client, root, share, subpath, base, host string, now int64, ig *ignore.Matcher, guard *secret.Guard, hk *hooks.Runner) (result PullResult, retErr error) {
+	unlock := lockWithheld(root, share, subpath)
+	defer unlock()
 	w, err := loadWithheld(root, share, subpath)
 	if err != nil {
 		return PullResult{}, err
@@ -215,6 +217,7 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 					if !fsErr {
 						return PullResult{}, err // network error: abort, retry whole sync
 					}
+					w[p] = true // keep the hub entry pending; absence is not a delete
 					res.Skipped = append(res.Skipped, p) // e.g. path is now a directory
 				} else {
 					res.Written = append(res.Written, p)
@@ -239,6 +242,7 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 				if !fsErr {
 					return PullResult{}, err
 				}
+				w[p] = true // keep the hub entry pending; absence is not a delete
 				res.Skipped = append(res.Skipped, p)
 			} else {
 				res.Conflicts = append(res.Conflicts, cp)
@@ -267,6 +271,7 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 				if !fsErr {
 					return PullResult{}, err
 				}
+				w[p] = true // keep the hub entry pending; absence is not a delete
 				res.Skipped = append(res.Skipped, p)
 			} else {
 				res.Written = append(res.Written, p)

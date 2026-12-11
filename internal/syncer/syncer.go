@@ -53,15 +53,18 @@ func Push(c *transport.Client, root, share, subpath string, ig *ignore.Matcher, 
 	// Splice the local subtree into the full share manifest, carrying forward any
 	// parent-head entry this device can't see because of its own ignore rules (a
 	// device-local exclude must never delete a path from the shared head).
+	unlock := lockWithheld(root, share, subpath)
 	w, err := loadWithheld(root, share, subpath)
 	if err != nil {
+		unlock()
 		return Result{}, err
 	}
 	fullM, err := splice(c, localM, subpath, parent, ig, blocked, w)
-	if err != nil {
-		return Result{}, err
+	if err == nil {
+		err = w.save(root, share, subpath)
 	}
-	if err := w.save(root, share, subpath); err != nil {
+	unlock()
+	if err != nil {
 		return Result{}, err
 	}
 	manBytes, err := fullM.Marshal()
