@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shoemoney/devbox/internal/chunk"
 	"github.com/shoemoney/devbox/internal/hub"
 	"github.com/shoemoney/devbox/internal/hub/blobstore"
 	"github.com/shoemoney/devbox/internal/hub/meta"
@@ -225,5 +226,74 @@ func TestUnchangedPushSkipsInventoryAndDetectsAdvancedHead(t *testing.T) {
 	stale, err := Push(c, root, "s", "", nil, nil, first.Snapshot, nil)
 	if err != nil || !stale.Conflict || stale.Head != advanced.Snapshot {
 		t.Fatalf("raced head not detected: %+v %v", stale, err)
+	}
+}
+
+// A new destination can become unwritable while its download is in flight.
+// Keep the hub entry until a later pull can apply it; a skipped addition must
+// never become a deletion when Sync immediately pushes the partial local tree.
+func TestConcurrentSkippedAdditionPreservesHubEntry(t *testing.T) {
+	db, err := meta.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	store, err := blobstore.NewDisk(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := hub.NewServer(db, store).Handler()
+	dst := t.TempDir()
+	var clash atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "GET" && strings.HasSuffix(r.URL.Path, chunk.Hash([]byte("hub value"))) && clash.CompareAndSwap(true, false) {
+			if err := os.Mkdir(filepath.Join(dst, "file.txt"), 0755); err != nil {
+				t.Error(err)
+			}
+		}
+		handler.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	c := joinDevice(t, db, srv.URL, "source")
+	if err := c.Publish("s"); err != nil {
+		t.Fatal(err)
+	}
+	src := t.TempDir()
+	writeFile(t, src, "file.txt", "hub value")
+	pushed, err := Push(c, src, "s", "", nil, nil, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clash.Store(true)
+	base, result, err := Sync(c, dst, "s", "", "", "receiver", 1, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Skipped) != 1 {
+		t.Fatalf("skips = %v", result.Skipped)
+	}
+	if base != pushed.Snapshot {
+		t.Fatalf("skipped addition changed hub head: got %s, want %s", base, pushed.Snapshot)
+	}
+	head, err := c.Head("s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mf, err := fetchManifest(c, head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(mf.Entries) != 1 || mf.Entries[0].Path != "file.txt" {
+		t.Fatalf("hub file disappeared: %+v", mf)
+	}
+	if err := os.Remove(filepath.Join(dst, "file.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := Sync(c, dst, "s", "", base, "receiver", 2, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(dst, "file.txt"))
+	if err != nil || string(data) != "hub value" {
+		t.Fatalf("retry did not restore file: %q %v", data, err)
 	}
 }
