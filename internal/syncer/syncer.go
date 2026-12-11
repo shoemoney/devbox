@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"sort"
 	"sync"
 
@@ -193,6 +194,8 @@ func splice(c *transport.Client, localM manifest.Manifest, subpath, parent strin
 		blockedSet[p] = true
 	}
 	entries := make([]manifest.Entry, 0, len(base.Entries)+len(localM.Entries))
+	retained := map[string]bool{}   // hub paths carried forward
+	retainedDirs := map[string]bool{} // their ancestor directories
 	for _, e := range base.Entries {
 		if !under(e.Path, subpath) {
 			entries = append(entries, e) // outside the mount: untouched
@@ -202,11 +205,20 @@ func splice(c *transport.Client, localM manifest.Manifest, subpath, parent strin
 		if !blockedSet[local] && (w[local] || (ig != nil && ig.Match(local, false))) {
 			w[local] = true
 			entries = append(entries, e)
+			retained[local] = true
+			for d := path.Dir(local); d != "." && d != "/"; d = path.Dir(d) {
+				retainedDirs[d] = true
+			}
 			continue
 		}
 	}
 	for _, e := range localM.Entries {
 		if w[e.Path] && !blockedSet[e.Path] {
+			continue
+		}
+		// A local entry above or below a retained hub path would put a file and
+		// a path inside it in one manifest. Keep the local bytes; don't push them.
+		if retainedDirs[e.Path] || hasRetainedAncestor(e.Path, retained) {
 			continue
 		}
 		e.Path = prefixPath(e.Path, subpath)
@@ -217,6 +229,15 @@ func splice(c *transport.Client, localM manifest.Manifest, subpath, parent strin
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Path < entries[j].Path })
 	return manifest.Manifest{Entries: entries}, nil
+}
+
+func hasRetainedAncestor(p string, retained map[string]bool) bool {
+	for d := path.Dir(p); d != "." && d != "/"; d = path.Dir(d) {
+		if retained[d] {
+			return true
+		}
+	}
+	return false
 }
 
 // uploadConcurrency bounds parallel blob uploads. WAN round-trip latency, not

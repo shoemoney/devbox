@@ -342,6 +342,9 @@ func Restore(c *transport.Client, root, share, subpath, snapshot, onlyPath, host
 	if _, err := applySnapshot(c, root, subpath, snapshot, onlyPath, ig, guard); err != nil {
 		return Result{}, err
 	}
+	if err := clearRestoredWithheld(c, root, share, subpath, snapshot, onlyPath); err != nil {
+		return Result{}, err
+	}
 	for path, data := range endangered {
 		if _, err := writeConflictCopy(root, path, data, host, now); err != nil {
 			return Result{}, err
@@ -352,6 +355,31 @@ func Restore(c *transport.Client, root, share, subpath, snapshot, onlyPath, host
 		return Result{}, err
 	}
 	return Push(c, root, share, subpath, ig, guard, head, hk)
+}
+
+// clearRestoredWithheld drops pending markers for paths the restore actually
+// wrote, so the following push publishes the restored bytes instead of carrying
+// the hub's entry forward. Markers for paths still not matching stay.
+func clearRestoredWithheld(c *transport.Client, root, share, subpath, snapshot, onlyPath string) error {
+	unlock := lockWithheld(root, share, subpath)
+	defer unlock()
+	w, err := loadWithheld(root, share, subpath)
+	if err != nil || len(w) == 0 {
+		return err
+	}
+	full, err := fetchManifest(c, snapshot)
+	if err != nil {
+		return err
+	}
+	for _, e := range filterStrip(full, subpath).Entries {
+		if !w[e.Path] || (onlyPath != "" && e.Path != onlyPath) {
+			continue
+		}
+		if cur, ok, err := manifest.BuildFile(root, e.Path); err == nil && ok && manifest.SameContent(cur, e) {
+			delete(w, e.Path)
+		}
+	}
+	return w.save(root, share, subpath)
 }
 
 // DeployResult summarizes pinning a mount to a snapshot.

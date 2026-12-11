@@ -20,6 +20,8 @@ import (
 	"github.com/shoemoney/devbox/internal/hub"
 	"github.com/shoemoney/devbox/internal/hub/blobstore"
 	"github.com/shoemoney/devbox/internal/hub/meta"
+	"github.com/shoemoney/devbox/internal/manifest"
+	"github.com/shoemoney/devbox/internal/transport"
 )
 
 func TestPullConcurrentAdditions(t *testing.T) {
@@ -346,4 +348,100 @@ func TestSerialSkippedAdditionPreservesHubEntry(t *testing.T) {
 	if err != nil || string(data) != "hub value" {
 		t.Fatalf("retry did not restore file: %q %v", data, err)
 	}
+}
+
+// A withheld hub file and a local directory of the same name must not both
+// land in one manifest: the local files under it stay on disk, unpushed.
+func TestWithheldFileExcludesLocalDescendants(t *testing.T) {
+	db, err := meta.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	store, err := blobstore.NewDisk(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(hub.NewServer(db, store).Handler())
+	defer srv.Close()
+	c := joinDevice(t, db, srv.URL, "source")
+	if err := c.Publish("s"); err != nil {
+		t.Fatal(err)
+	}
+	src := t.TempDir()
+	writeFile(t, src, "file.txt", "hub value")
+	if _, err := Push(c, src, "s", "", nil, nil, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	dst := t.TempDir()
+	writeFile(t, dst, "file.txt/local.txt", "local value")
+	if _, _, err := Sync(c, dst, "s", "", "", "receiver", 1, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	head, err := c.Head("s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mf, err := fetchManifest(c, head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(mf.Entries) != 1 || mf.Entries[0].Path != "file.txt" {
+		t.Fatalf("manifest = %+v", mf.Entries)
+	}
+	if data, err := os.ReadFile(filepath.Join(dst, "file.txt", "local.txt")); err != nil || string(data) != "local value" {
+		t.Fatalf("local file lost: %q %v", data, err)
+	}
+}
+
+// Restoring a path that is still pending publishes the restored bytes.
+func TestRestoreClearsPendingForRestoredPath(t *testing.T) {
+	db, err := meta.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	store, err := blobstore.NewDisk(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(hub.NewServer(db, store).Handler())
+	defer srv.Close()
+	c := joinDevice(t, db, srv.URL, "source")
+	if err := c.Publish("s"); err != nil {
+		t.Fatal(err)
+	}
+	src := t.TempDir()
+	writeFile(t, src, "file.txt", "v0")
+	s0, err := Push(c, src, "s", "", nil, nil, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, src, "file.txt", "v1")
+	if _, err := Push(c, src, "s", "", nil, nil, s0.Snapshot, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := (withheld{"file.txt": true}).save(src, "s", ""); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Restore(c, src, "s", "", s0.Snapshot, "", "source", 1, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mf, err := fetchManifest(c, res.Snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(mf.Entries) != 1 || !manifest.SameContent(mf.Entries[0], s0Entry(t, c, s0.Snapshot)) {
+		t.Fatalf("restore did not publish v0: %+v", mf.Entries)
+	}
+}
+
+func s0Entry(t *testing.T, c *transport.Client, snap string) manifest.Entry {
+	t.Helper()
+	mf, err := fetchManifest(c, snap)
+	if err != nil || len(mf.Entries) != 1 {
+		t.Fatalf("snapshot %s: %+v %v", snap, mf.Entries, err)
+	}
+	return mf.Entries[0]
 }
