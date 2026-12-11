@@ -41,6 +41,8 @@ type PullResult struct {
 //
 // Never destroys a byte: every losing local edit becomes a conflict copy.
 func Pull(c *transport.Client, root, share, subpath, base, host string, now int64, ig *ignore.Matcher, guard *secret.Guard, hk *hooks.Runner) (result PullResult, retErr error) {
+	unlock := lockWithheld(root, share, subpath)
+	defer unlock()
 	w, err := loadWithheld(root, share, subpath)
 	if err != nil {
 		return PullResult{}, err
@@ -215,6 +217,8 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 					if !fsErr {
 						return PullResult{}, err // network error: abort, retry whole sync
 					}
+					// Keep the hub entry pending; absence is not a delete.
+					w[p] = true
 					res.Skipped = append(res.Skipped, p) // e.g. path is now a directory
 				} else {
 					res.Written = append(res.Written, p)
@@ -239,6 +243,7 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 				if !fsErr {
 					return PullResult{}, err
 				}
+				w[p] = true // keep the hub entry pending; absence is not a delete
 				res.Skipped = append(res.Skipped, p)
 			} else {
 				res.Conflicts = append(res.Conflicts, cp)
@@ -267,6 +272,7 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 				if !fsErr {
 					return PullResult{}, err
 				}
+				w[p] = true // keep the hub entry pending; absence is not a delete
 				res.Skipped = append(res.Skipped, p)
 			} else {
 				res.Written = append(res.Written, p)
@@ -292,6 +298,9 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 			if !out.fsErr {
 				return PullResult{}, out.err
 			}
+			// This hub addition was not applied. Preserve it through the next
+			// push and retry it serially, even if the hub head has not changed.
+			w[out.path] = true
 			res.Skipped = append(res.Skipped, out.path)
 		} else {
 			res.Written = append(res.Written, out.path)
@@ -333,6 +342,9 @@ func Restore(c *transport.Client, root, share, subpath, snapshot, onlyPath, host
 	if _, err := applySnapshot(c, root, subpath, snapshot, onlyPath, ig, guard); err != nil {
 		return Result{}, err
 	}
+	if err := clearRestoredWithheld(c, root, share, subpath, snapshot, onlyPath); err != nil {
+		return Result{}, err
+	}
 	for path, data := range endangered {
 		if _, err := writeConflictCopy(root, path, data, host, now); err != nil {
 			return Result{}, err
@@ -343,6 +355,31 @@ func Restore(c *transport.Client, root, share, subpath, snapshot, onlyPath, host
 		return Result{}, err
 	}
 	return Push(c, root, share, subpath, ig, guard, head, hk)
+}
+
+// clearRestoredWithheld drops pending markers for paths the restore actually
+// wrote, so the following push publishes the restored bytes instead of carrying
+// the hub's entry forward. Markers for paths still not matching stay.
+func clearRestoredWithheld(c *transport.Client, root, share, subpath, snapshot, onlyPath string) error {
+	unlock := lockWithheld(root, share, subpath)
+	defer unlock()
+	w, err := loadWithheld(root, share, subpath)
+	if err != nil || len(w) == 0 {
+		return err
+	}
+	full, err := fetchManifest(c, snapshot)
+	if err != nil {
+		return err
+	}
+	for _, e := range filterStrip(full, subpath).Entries {
+		if !w[e.Path] || (onlyPath != "" && e.Path != onlyPath) {
+			continue
+		}
+		if cur, ok, err := manifest.BuildFile(root, e.Path); err == nil && ok && manifest.SameContent(cur, e) {
+			delete(w, e.Path)
+		}
+	}
+	return w.save(root, share, subpath)
 }
 
 // DeployResult summarizes pinning a mount to a snapshot.

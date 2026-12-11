@@ -75,11 +75,27 @@ func TestHashCacheSameSizeRestoredMtime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte("modified"), 0644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chtimes(path, info.ModTime(), info.ModTime()); err != nil {
-		t.Fatal(err)
+	// Rewrite until ctime actually advances: a coarse stat clock can leave the
+	// edit in the same tick, which would test nothing.
+	oldCtime := info.Sys().(*syscall.Stat_t).Ctim
+	for deadline := time.Now().Add(5 * time.Second); ; {
+		if err := os.WriteFile(path, []byte("modified"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, info.ModTime(), info.ModTime()); err != nil {
+			t.Fatal(err)
+		}
+		cur, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cur.Sys().(*syscall.Stat_t).Ctim != oldCtime {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("ctime never advanced")
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 	after, _, err := Build(root, nil, nil)
 	if err != nil {

@@ -14,6 +14,7 @@ All notable changes to devbox. Newest first. Dates are release dates.
 - `curl … | sh -s -- --help` prints the usage instead of a sed error.
 - The docker-compose healthcheck probes `/healthz`, so a hub run with `--metrics-token` stays healthy instead of restarting.
 - On phones, the status ring in the box chips no longer touches the box name.
+- A file the hub added that a pull could not write (for example, a disk error mid-pull) is no longer treated as deleted on the next push. The box keeps it pending and retries it on the next pull.
 - The client now stops reading an uncompressed blob download at the per-blob size cap, like compressed downloads already did, and reads at most 64 KiB of an error response. An oversized or endless response from a hub or proxy can no longer fill memory, and an oversized blob is no longer downloaded again on retry.
 ### Security
 - A new hub data directory and its blob directories are created with mode 0700, so other local users can no longer read `devbox-hub.db`. Existing directories keep their mode; on an upgraded hub, run `chmod 700` on the data directory, which closes off everything inside it.
