@@ -71,6 +71,7 @@ func New(dir string, cfg config.Daemon, host string, logf func(string, ...any)) 
 	if err != nil {
 		return nil, err
 	}
+	manifest.SetSymlinks(settings.Sync.SymlinksOn())
 	guard, err := secret.New(settings.Secrets.ExtraPatterns)
 	if err != nil {
 		return nil, err

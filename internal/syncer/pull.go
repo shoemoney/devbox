@@ -1,6 +1,8 @@
 package syncer
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"math/rand"
@@ -59,7 +61,19 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 		return PullResult{}, err
 	}
 	res := PullResult{Base: base}
+	rules := linkRules{ig, guard}
+	convKey := root + "\x00" + share + "\x00" + subpath
 	if head == "" || (head == base && len(w) == 0) {
+		// Nothing to merge, but a box that just gained symlink support still
+		// holds plain stubs: check them once per run.
+		if _, done := converted.Load(convKey); head != "" && !done && manifest.SymlinksEnabled() {
+			full, err := fetchManifest(c, head)
+			if err != nil {
+				return PullResult{}, err
+			}
+			rules.convertStubs(root, filterStrip(full, subpath).Entries)
+			converted.Store(convKey, true)
+		}
 		return res, nil // nothing on the hub, or already up to date
 	}
 
@@ -99,7 +113,24 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 	}
 	// Apply rule files before data, parents before children. Rules arriving from
 	// another device must protect local data in this very pull, not one scan later.
+	// Rule files stay first. Then link removals, before files that may take the
+	// link's place; new links go last, once the files they replace are gone.
+	rank := func(p string) int {
+		if ignore.IsFile(p) {
+			return -1
+		}
+		if _, ok := manifest.LinkPath(p); !ok {
+			return 1
+		}
+		if _, ok := ti[p]; ok {
+			return 2
+		}
+		return 0
+	}
 	sort.Slice(paths, func(i, j int) bool {
+		if a, b := rank(paths[i]), rank(paths[j]); a != b {
+			return a < b
+		}
 		a, b := ignore.IsFile(paths[i]), ignore.IsFile(paths[j])
 		if a != b {
 			return a
@@ -129,7 +160,7 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 				if failed.Load() {
 					continue
 				}
-				fsErr, err := writeEntryMode(c, root, e, true)
+				fsErr, err := writeEntryMode(c, root, e, true, rules)
 				if err != nil && !fsErr {
 					failed.Store(true)
 				}
@@ -148,7 +179,10 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 	}
 	defer finish()
 	for _, p := range paths {
-		if ig != nil && ig.Match(p, false) {
+		if _, isLink := manifest.LinkPath(p); isLink && rank(p) == 2 {
+			finish() // never create links while files are still being written
+		}
+		if ignored(ig, p) {
 			if _, ok := ti[p]; ok {
 				w[p] = true
 			} else if _, ok := bi[p]; ok {
@@ -158,6 +192,16 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 		}
 		if err := ig.Err(); err != nil {
 			return PullResult{}, err
+		}
+		if manifest.HasLinkParent(root, p) {
+			// Never write or delete through a link: keep the hub's entry pending.
+			if _, ok := ti[p]; ok {
+				w[p] = true
+				res.Skipped = append(res.Skipped, p)
+			} else {
+				delete(w, p)
+			}
+			continue
 		}
 		be, bOK := bi[p]
 		oe, oOK := oi[p]
@@ -181,6 +225,13 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 		if !theirsCh {
 			continue // hub didn't touch p; local state (changed or not) stands
 		}
+		_, isLink := manifest.LinkPath(p)
+		if isLink && !oursCh && tOK && !oOK {
+			// A link made since the snapshot is a local edit too.
+			if cur, ok, serr := manifest.BuildFile(root, p); serr == nil && ok && !manifest.SameContent(cur, te) {
+				oursCh = true
+			}
+		}
 
 		// `ours` was snapshotted once by manifest.Build before this loop started
 		// (pull.go:60); a local edit landing after that snapshot but before we
@@ -203,7 +254,7 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 		case !oursCh:
 			// Hub-only change: apply it verbatim.
 			if tOK {
-				if !oOK && !w[p] && !ignore.IsFile(p) {
+				if !oOK && !w[p] && !isLink && !ignore.IsFile(p) {
 					// An existing filtered path must still take the ordinary safety path.
 					dst, serr := safeJoin(root, p)
 					if serr == nil {
@@ -213,7 +264,7 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 						}
 					}
 				}
-				if fsErr, err := writeEntry(c, root, te); err != nil {
+				if fsErr, err := writeEntry(c, root, te, rules); err != nil {
 					if !fsErr {
 						return PullResult{}, err // network error: abort, retry whole sync
 					}
@@ -223,7 +274,7 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 				} else {
 					res.Written = append(res.Written, p)
 				}
-			} else if err := deleteFile(root, p); err != nil {
+			} else if err := deleteFile(root, p, rules); err != nil {
 				res.Skipped = append(res.Skipped, p)
 			} else {
 				res.Deleted = append(res.Deleted, p)
@@ -239,7 +290,7 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 				res.Skipped = append(res.Skipped, p) // couldn't preserve ours; never clobber
 				continue
 			}
-			if fsErr, err := writeEntry(c, root, te); err != nil {
+			if fsErr, err := writeEntry(c, root, te, rules); err != nil {
 				if !fsErr {
 					return PullResult{}, err
 				}
@@ -259,7 +310,8 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 			// really exists on disk, preserve it as a conflict copy first; only a
 			// genuinely-absent path is a true delete where the hub wins.
 			if dst, jerr := safeJoin(root, p); jerr == nil {
-				if _, statErr := os.Stat(dst); statErr == nil {
+				// A link at p is left for writeEntry to keep; it is never followed.
+				if info, statErr := os.Lstat(dst); statErr == nil && info.Mode()&os.ModeSymlink == 0 {
 					cp, cerr := preserveAsConflict(root, p, host, now)
 					if cerr != nil {
 						res.Skipped = append(res.Skipped, p) // couldn't preserve; never clobber
@@ -268,7 +320,7 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 					res.Conflicts = append(res.Conflicts, cp)
 				}
 			}
-			if fsErr, err := writeEntry(c, root, te); err != nil {
+			if fsErr, err := writeEntry(c, root, te, rules); err != nil {
 				if !fsErr {
 					return PullResult{}, err
 				}
@@ -306,6 +358,10 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 			res.Written = append(res.Written, out.path)
 		}
 	}
+	rules.convertStubs(root, theirs.Entries)
+	if manifest.SymlinksEnabled() {
+		converted.Store(convKey, true)
+	}
 	sort.Strings(res.Written)
 	sort.Strings(res.Skipped)
 
@@ -331,6 +387,19 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 // snapshot doesn't contain is deleted. A bad onlyPath (not in the snapshot) errors
 // without touching the tree.
 func Restore(c *transport.Client, root, share, subpath, snapshot, onlyPath, host string, now int64, ig *ignore.Matcher, guard *secret.Guard, hk *hooks.Runner) (Result, error) {
+	// A link may be named as it appears on disk.
+	if onlyPath != "" {
+		full, err := fetchManifest(c, snapshot)
+		if err != nil {
+			return Result{}, err
+		}
+		idx := indexEntries(filterStrip(full, subpath))
+		if _, ok := idx[onlyPath]; !ok {
+			if _, ok := idx[onlyPath+manifest.LinkSuffix]; ok {
+				onlyPath += manifest.LinkSuffix
+			}
+		}
+	}
 	// Never lose a byte, even on a deliberate revert: capture any uncommitted local
 	// edit this restore would overwrite or delete, then drop it back as a .conflict
 	// copy once the snapshot is applied (a clean restore — no uncommitted edits —
@@ -340,6 +409,16 @@ func Restore(c *transport.Client, root, share, subpath, snapshot, onlyPath, host
 		return Result{}, err
 	}
 	if _, err := applySnapshot(c, root, subpath, snapshot, onlyPath, ig, guard); err != nil {
+		// Part of the snapshot may be in place: the captured edits must survive.
+		// (A preflight refusal changed nothing, so it needs no copies.)
+		if errors.Is(err, errRefused) {
+			endangered = nil
+		}
+		for path, data := range endangered {
+			if _, cerr := writeConflictCopy(root, path, data, host, now); cerr != nil {
+				return Result{}, errors.Join(err, cerr)
+			}
+		}
 		return Result{}, err
 	}
 	if err := clearRestoredWithheld(c, root, share, subpath, snapshot, onlyPath); err != nil {
@@ -413,20 +492,49 @@ func applySnapshot(c *transport.Client, root, subpath, snapshot, onlyPath string
 	}
 	target := filterStrip(full, subpath)
 	idx := indexEntries(target)
+	rules := linkRules{ig, guard}
+	if _, ok := idx[onlyPath]; onlyPath != "" && !ok {
+		return 0, fmt.Errorf("path %q not in snapshot %s", onlyPath, snapshot)
+	}
+	if err := rules.preflight(root, idx, onlyPath); err != nil {
+		return 0, err
+	}
 
 	if onlyPath != "" {
-		e, ok := idx[onlyPath]
-		if !ok {
-			return 0, fmt.Errorf("path %q not in snapshot %s", onlyPath, snapshot)
+		e := idx[onlyPath]
+		if manifest.HasLinkParent(root, e.Path) {
+			return 0, fmt.Errorf("a symlinked directory is in the way of %q", e.Path)
 		}
-		if _, err := writeEntry(c, root, e); err != nil {
+		if _, err := writeEntry(c, root, e, rules); err != nil {
 			return 0, err
 		}
 		return 1, nil
 	}
 
+	// Links the snapshot lacks go first, so no file is written through one.
+	before, _, err := manifest.Build(root, ig, guard)
+	if err != nil {
+		return 0, err
+	}
+	for _, e := range before.Entries {
+		if _, isLink := manifest.LinkPath(e.Path); isLink {
+			if _, keep := idx[e.Path]; !keep {
+				if err := deleteFile(root, e.Path, rules); err != nil {
+					return 0, err
+				}
+			}
+		}
+	}
+	var links []manifest.Entry
 	for _, e := range target.Entries {
-		if _, err := writeEntry(c, root, e); err != nil {
+		if _, isLink := manifest.LinkPath(e.Path); isLink {
+			links = append(links, e)
+			continue
+		}
+		if manifest.HasLinkParent(root, e.Path) {
+			continue // kept beside a link the snapshot also has
+		}
+		if _, err := writeEntry(c, root, e, rules); err != nil {
 			return 0, err
 		}
 	}
@@ -442,9 +550,17 @@ func applySnapshot(c *transport.Client, root, subpath, snapshot, onlyPath string
 	}
 	for _, e := range local.Entries {
 		if _, keep := idx[e.Path]; !keep {
-			if err := deleteFile(root, e.Path); err != nil {
+			if err := deleteFile(root, e.Path, rules); err != nil {
 				return 0, err
 			}
+		}
+	}
+	for _, e := range links {
+		if manifest.HasLinkParent(root, e.Path) {
+			continue
+		}
+		if _, err := writeEntry(c, root, e, rules); err != nil {
+			return 0, err
 		}
 	}
 	return len(target.Entries), nil
@@ -577,13 +693,22 @@ var downloadSlots = make(chan struct{}, downloadConcurrency)
 // fully fetched, fsynced file is renamed over the destination. Memory is bounded
 // by a small chunk window per worker even for files much larger than RAM.
 // Network errors return fsErr=false; local filesystem errors return fsErr=true.
-func writeEntry(c *transport.Client, root string, e manifest.Entry) (fsErr bool, err error) {
-	return writeEntryMode(c, root, e, false)
+func writeEntry(c *transport.Client, root string, e manifest.Entry, rules linkRules) (fsErr bool, err error) {
+	return writeEntryMode(c, root, e, false, rules)
 }
 
-func writeEntryMode(c *transport.Client, root string, e manifest.Entry, exclusive bool) (fsErr bool, err error) {
+func writeEntryMode(c *transport.Client, root string, e manifest.Entry, exclusive bool, rules linkRules) (fsErr bool, err error) {
 	dst, err := safeJoin(root, e.Path)
 	if err != nil {
+		return true, err
+	}
+	if manifest.HasLinkParent(root, e.Path) {
+		return true, errLinkClash
+	}
+	if done, fsErr, err := writeLink(c, root, e, rules); done {
+		return fsErr, err
+	}
+	if err := rules.makeWay(root, e.Path); err != nil {
 		return true, err
 	}
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
@@ -643,10 +768,32 @@ func writeEntryMode(c *transport.Client, root string, e manifest.Entry, exclusiv
 	return !network, err
 }
 
-func deleteFile(root, relPath string) error {
+func deleteFile(root, relPath string, rules linkRules) error {
 	p, serr := safeJoin(root, relPath)
 	if serr != nil {
 		return serr
+	}
+	if manifest.HasLinkParent(root, relPath) {
+		return nil // nothing of ours is there; never delete through a link
+	}
+	info, lerr := os.Lstat(p)
+	q, isStub := manifest.LinkPath(relPath)
+	if isStub && rules.ownLink(root, q) {
+		have, _ := manifest.ReadLink(root, q)
+		same := os.IsNotExist(lerr)
+		if lerr == nil && info.Mode().IsRegular() {
+			b, _ := os.ReadFile(p)
+			same = bytes.Equal(b, have)
+		}
+		if same { // remove the link itself, never its target
+			if err := os.Remove(diskPath(root, q)); err != nil && !os.IsNotExist(err) {
+				return err
+			}
+		}
+	}
+	// A link at a plain entry's own path is not that entry.
+	if lerr == nil && info.Mode()&os.ModeSymlink != 0 {
+		return nil
 	}
 	err := os.Remove(p)
 	if os.IsNotExist(err) {
@@ -670,7 +817,8 @@ func safeJoin(root, relPath string) (string, error) {
 
 // freeConflictName probes for an unused path.conflict-<host>-<ts>.ext sibling of
 // relPath and returns its relative path (ts is nanoseconds, so collisions are
-// already rare; the counter is belt-and-suspenders against overwriting a prior copy).
+// already rare; the counter is belt-and-suspenders against overwriting a prior
+// copy). A dangling link counts as taken.
 func freeConflictName(root, relPath, host string, ts int64) (string, error) {
 	ext := filepath.Ext(relPath)
 	stem := strings.TrimSuffix(relPath, ext)
@@ -679,23 +827,37 @@ func freeConflictName(root, relPath, host string, ts int64) (string, error) {
 		if n > 0 {
 			cp = fmt.Sprintf("%s.conflict-%s-%d-%d%s", stem, host, ts, n, ext)
 		}
-		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(cp))); err == nil {
-			continue // taken
-		} else if !os.IsNotExist(err) {
-			return "", err
+		taken := false
+		for _, name := range []string{cp, cp + manifest.LinkSuffix} {
+			if _, err := os.Lstat(filepath.Join(root, filepath.FromSlash(name))); err == nil {
+				taken = true
+			} else if !os.IsNotExist(err) && name == cp {
+				return "", err
+			}
 		}
-		return cp, nil
+		if !taken {
+			return cp, nil
+		}
 	}
 }
 
 // preserveAsConflict renames the current local file at relPath to a sibling named
-// path.conflict-<host>-<ts>.ext, returning the conflict copy's relative path.
+// path.conflict-<host>-<ts>.ext, returning the conflict copy's relative path. A
+// losing link becomes a conflict link (same directory, so its target still holds).
 func preserveAsConflict(root, relPath, host string, ts int64) (string, error) {
-	cp, err := freeConflictName(root, relPath, host, ts)
+	if manifest.HasLinkParent(root, relPath) {
+		return "", errLinkClash
+	}
+	name, suffix := conflictBase(relPath)
+	cp, err := freeConflictName(root, name, host, ts)
 	if err != nil {
 		return "", err
 	}
 	src := filepath.Join(root, filepath.FromSlash(relPath))
+	if _, err := os.Lstat(src); os.IsNotExist(err) && suffix != "" && manifest.IsLink(root, name) {
+		src, suffix = diskPath(root, name), ""
+	}
+	cp += suffix
 	if err := os.Rename(src, filepath.Join(root, filepath.FromSlash(cp))); err != nil {
 		return "", err
 	}
@@ -707,15 +869,27 @@ func preserveAsConflict(root, relPath, host string, ts int64) (string, error) {
 // local edit beside the file AFTER the restore has overwritten/deleted the
 // original — so the never-lose-a-byte guarantee holds even for a deliberate revert.
 func writeConflictCopy(root, relPath string, data []byte, host string, ts int64) (string, error) {
-	cp, err := freeConflictName(root, relPath, host, ts)
+	name, suffix := conflictBase(relPath)
+	if flat := flatName(root, name); flat != name {
+		name = flat // a relative link would mean something else here: keep bytes
+		cp, err := freeConflictName(root, name, host, ts)
+		if err != nil {
+			return "", err
+		}
+		return cp + suffix, atomicWrite(diskPath(root, cp+suffix), data, 0o644)
+	}
+	cp, err := freeConflictName(root, name, host, ts)
 	if err != nil {
 		return "", err
 	}
-	dst := filepath.Join(root, filepath.FromSlash(cp))
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(diskPath(root, cp)), 0o755); err != nil {
 		return "", err
 	}
-	if err := atomicWrite(dst, data, 0o644); err != nil {
+	if writeConflictLink(root, cp, suffix, data) {
+		return cp, nil
+	}
+	cp += suffix
+	if err := atomicWrite(diskPath(root, cp), data, 0o644); err != nil {
 		return "", err
 	}
 	return cp, nil
@@ -766,7 +940,12 @@ func captureUncommitted(c *transport.Client, root, share, subpath, snapshot, onl
 		if err != nil {
 			continue
 		}
-		data, err := os.ReadFile(dst)
+		data, isLink := linkStub(root, oe.Path)
+		if info, serr := os.Lstat(dst); serr == nil && info.Mode().IsRegular() {
+			data, err = os.ReadFile(dst)
+		} else if !isLink {
+			continue
+		}
 		if err != nil {
 			continue // already gone / unreadable; nothing to preserve
 		}

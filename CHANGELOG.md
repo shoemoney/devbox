@@ -4,10 +4,15 @@ All notable changes to devbox. Newest first. Dates are release dates.
 
 ## [Unreleased]
 ### Added
+- Symlink sync. Relative links that stay inside the mount now sync (to files, to directories, dangling ones too). On the hub and on older clients a link is a small `name.devboxlink` file, so v2.6.3 boxes keep working and keep it byte-exact. **Links you already have start syncing after upgrade**; `symlinks = false` under `[sync]` in `config.toml` turns it off.
+- `devbox status` counts the links that are not synced (`skipped_links` in `--json`) and `devbox doctor` lists each one with the reason and what to do.
 - `devbox-hub device rm <id> --data DIR` deletes a revoked box's record for good. It accepts the short ID `device ls` prints, refuses active or unknown boxes, keeps a private share private even when the removed box was its last assignee, and leaves snapshot and activity history with the bare id.
 - `devbox-hub token --hub <url>` prints the same one-line install, join and background-service command the dashboard shows. Without `--hub` it still prints the bare token.
 - Resource budget harness (`scripts/perf-budget.sh`, method in `docs/resource-budget-method.md`) with blob and watcher benchmarks.
 ### Fixed
+- A directory replaced by a symlink no longer stalls its mount (every push was refused as a mass delete), and hub files are no longer written through it to wherever it points. Files behind a link stay on the hub and return when the link is removed; to delete them everywhere, delete the directory, let it sync, then create the link.
+- A symlink pointing at a looping or unreadable directory no longer aborts the sync.
+- `devbox restore` keeps your uncommitted edits as conflict copies even when the restore itself fails partway.
 - Several boxes adding different files to one share at the same moment no longer fail with "sync: too many conflict retries": a push conflict now retries up to 20 times with a jittered backoff (at most about 10 s), outside any lock.
 - The installers check each downloaded binary against the release's `SHA256SUMS` and refuse a mismatch or a missing entry; a release without the file only warns.
 - `install.sh --service` with a `--bin-dir` containing spaces now writes a working systemd service.

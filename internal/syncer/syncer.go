@@ -60,7 +60,7 @@ func Push(c *transport.Client, root, share, subpath string, ig *ignore.Matcher, 
 		unlock()
 		return Result{}, err
 	}
-	fullM, err := splice(c, localM, subpath, parent, ig, blocked, w)
+	fullM, err := splice(c, root, localM, subpath, parent, ig, blocked, w)
 	if err == nil {
 		err = w.save(root, share, subpath)
 	}
@@ -174,7 +174,8 @@ func Push(c *transport.Client, root, share, subpath string, ig *ignore.Matcher, 
 // (subpath == "") this same pass runs over the full path space: under and
 // strip both treat "" as "everything", so it's the same logic, not a special
 // case.
-func splice(c *transport.Client, localM manifest.Manifest, subpath, parent string, ig *ignore.Matcher, blocked []string, w withheld) (manifest.Manifest, error) {
+// Entries a symlink hides from this device are carried forward the same way.
+func splice(c *transport.Client, root string, localM manifest.Manifest, subpath, parent string, ig *ignore.Matcher, blocked []string, w withheld) (manifest.Manifest, error) {
 	if parent == "" {
 		entries := make([]manifest.Entry, 0, len(localM.Entries))
 		for _, e := range localM.Entries {
@@ -196,14 +197,28 @@ func splice(c *transport.Client, localM manifest.Manifest, subpath, parent strin
 	entries := make([]manifest.Entry, 0, len(base.Entries)+len(localM.Entries))
 	retained := map[string]bool{}     // hub paths carried forward
 	retainedDirs := map[string]bool{} // their ancestor directories
+	present := make(map[string]bool, len(localM.Entries))
+	for _, e := range localM.Entries {
+		present[e.Path] = true
+	}
+	stubs := map[string]manifest.Entry{} // parent stubs by share path
 	for _, e := range base.Entries {
+		if _, ok := manifest.LinkPath(e.Path); ok {
+			stubs[e.Path] = e
+		}
 		if !under(e.Path, subpath) {
 			entries = append(entries, e) // outside the mount: untouched
 			continue
 		}
 		local := strip(e.Path, subpath)
-		if !blockedSet[local] && (w[local] || (ig != nil && ig.Match(local, false))) {
-			w[local] = true
+		held, behind := heldByLink(root, local, present)
+		hidden := w[local] || ignored(ig, local) || behind
+		if !blockedSet[local] && (hidden || held) {
+			// Only paths this box cannot see are left pending; a link at the
+			// path itself may be removed, which is then a real delete.
+			if hidden {
+				w[local] = true
+			}
 			entries = append(entries, e)
 			retained[local] = true
 			for d := path.Dir(local); d != "." && d != "/"; d = path.Dir(d) {
@@ -213,7 +228,7 @@ func splice(c *transport.Client, localM manifest.Manifest, subpath, parent strin
 		}
 	}
 	for _, e := range localM.Entries {
-		if w[e.Path] && !blockedSet[e.Path] {
+		if (w[e.Path] || manifest.HasLinkParent(root, e.Path)) && !blockedSet[e.Path] {
 			continue
 		}
 		// A local entry above or below a retained hub path would put a file and
@@ -222,6 +237,10 @@ func splice(c *transport.Client, localM manifest.Manifest, subpath, parent strin
 			continue
 		}
 		e.Path = prefixPath(e.Path, subpath)
+		// An unchanged link keeps the mode already on the hub: no churn.
+		if old, ok := stubs[e.Path]; ok && manifest.SameContent(e, old) {
+			e.Mode = old.Mode
+		}
 		entries = append(entries, e)
 	}
 	if err := ig.Err(); err != nil {
@@ -294,6 +313,12 @@ func LoadIgnoreWith(root string, extra []string) (*ignore.Matcher, error) {
 // readSource rejects concurrent local edits rather than uploading bytes under
 // the wrong content address. A later sync will rebuild the changed manifest.
 func readSource(src manifest.Source, hash string) ([]byte, error) {
+	if src.Data != nil {
+		if chunk.Hash(src.Data) != hash {
+			return nil, fmt.Errorf("link changed while uploading: %s", src.Path)
+		}
+		return src.Data, nil
+	}
 	if src.Size < 0 || src.Size > chunk.MaxSize {
 		return nil, fmt.Errorf("invalid chunk size %d", src.Size)
 	}

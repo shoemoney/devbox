@@ -613,6 +613,7 @@ compress = true
 [sync]
 rescan_seconds = 60
 ignore_defaults = true
+symlinks = true   # default; false keeps links local
 
 [secrets]
 extra_patterns = ["*.secret", "vault-*"]
@@ -653,6 +654,26 @@ remain absent from the hub. Unchanged rule files reuse cached compiled patterns;
 nested loading uses the existing scan, without a second tree walk.
 Hooks support pre/post push and pull plus conflict events; a pre-hook can veto
 an operation. The hook runner requires bash (or PowerShell for `.ps1` hooks).
+
+### Symlinks
+
+Relative symlinks that stay inside the mount sync as links: to files, to
+directories, or dangling. devbox never follows one, and never reads, writes or
+deletes through a symlinked directory. If you replace a directory with a link,
+the files the hub holds under it are not deleted: they come back when the link is
+removed. To delete them for every box, delete the directory, let it sync, then
+create the link.
+
+Not synced: absolute targets, targets outside the mount or into `.devbox`, a
+`..` after a name (`a/../b`), and links the secret guard blocks. `devbox status`
+counts them and `devbox doctor` lists each one with the reason.
+
+On the hub, and on clients older than this feature or with `symlinks = false`, a
+link is a small `name.devboxlink` text file, so those boxes keep it intact. The
+same file appears where a link cannot be created: Windows without Developer
+Mode, or a path already taken by a file or a non-empty directory (both are
+kept). The `.devboxlink` suffix is reserved for this. **Existing links start
+syncing when you upgrade**; set `symlinks = false` first if you do not want that.
 
 On macOS, grant the `devbox` binary Full Disk Access when syncing protected
 folders such as Desktop, Documents, Downloads, or iCloud. `devbox doctor` checks

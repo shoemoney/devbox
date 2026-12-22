@@ -86,6 +86,13 @@ func (t *tree) load(dir string) *Matcher {
 	}
 	m := &Matcher{}
 	defer func() { t.scopes[dir] = m }()
+	// Rules are never read through a symlinked directory: its target is not part
+	// of this tree, and a looping or unreadable one must not stall the mount.
+	for d := dir; d != "" && d != "."; d = path.Dir(d) {
+		if info, err := os.Lstat(filepath.Join(t.root, filepath.FromSlash(d))); err == nil && info.Mode()&os.ModeSymlink != 0 {
+			return m
+		}
+	}
 	name := filepath.Join(t.root, filepath.FromSlash(dir), ".devignore")
 	info, err := os.Lstat(name)
 	if os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR) {

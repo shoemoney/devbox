@@ -1,0 +1,239 @@
+package manifest
+
+// Symlinks travel as ordinary files. A link at "path/foo" is the manifest entry
+// "path/foo.devboxlink" whose content is a two-line stub: magic, then target.
+// The manifest JSON shape is deliberately unchanged: clients that predate
+// symlink support see a small plain file and round-trip it byte-exact.
+
+import (
+	"bytes"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+
+	"github.com/shoemoney/devbox/internal/chunk"
+	"github.com/shoemoney/devbox/internal/ignore"
+	"github.com/shoemoney/devbox/internal/secret"
+)
+
+const (
+	// LinkSuffix marks the manifest path that stands for a symlink.
+	LinkSuffix = ".devboxlink"
+	linkMagic  = "devbox-symlink v1\n"
+	maxTarget  = 4096
+	// MaxStubSize bounds a stub; anything larger is an ordinary file.
+	MaxStubSize = int64(len(linkMagic) + maxTarget + 1)
+	stubMode    = 0o644
+)
+
+var symlinksOff atomic.Bool
+
+// SetSymlinks turns symlink sync on (the default) or off for this process
+// ([sync] symlinks in config.toml).
+func SetSymlinks(on bool) { symlinksOff.Store(!on) }
+
+// SymlinksEnabled reports whether symlinks are synced.
+func SymlinksEnabled() bool { return !symlinksOff.Load() }
+
+// LinkPath returns the on-disk link path a stub entry stands for.
+func LinkPath(rel string) (string, bool) {
+	q, ok := strings.CutSuffix(rel, LinkSuffix)
+	if !ok || q == "" || strings.HasSuffix(q, "/") {
+		return "", false
+	}
+	return q, true
+}
+
+// EncodeLink returns the stub content for a slash-separated target.
+func EncodeLink(target string) []byte { return []byte(linkMagic + target + "\n") }
+
+// DecodeLink parses stub content. It does not judge whether the target is safe.
+func DecodeLink(b []byte) (string, bool) {
+	rest, ok := bytes.CutPrefix(b, []byte(linkMagic))
+	if !ok || int64(len(b)) > MaxStubSize {
+		return "", false
+	}
+	t, ok := bytes.CutSuffix(rest, []byte("\n"))
+	if !ok || len(t) == 0 || bytes.ContainsAny(t, "\n\r\x00") {
+		return "", false
+	}
+	return string(t), true
+}
+
+// UnsafeLink says why a link at q (slash path relative to the mount root) with
+// this slash-separated target must not be synced; "" means it is safe. The check
+// is lexical, and is applied on both send and receive. ".." is accepted only
+// before the first name, so it is always resolved from the link's real parent
+// directory (which HasLinkParent guarantees has no links in it).
+func UnsafeLink(q, target string) string {
+	if q == "" || q == "." || path.Clean(q) != q || !filepath.IsLocal(filepath.FromSlash(q)) || strings.Contains(q, `\`) {
+		return "unsafe link path"
+	}
+	parts := strings.Split(q, "/")
+	base := parts[len(parts)-1]
+	switch {
+	case isPrivate(parts[0]):
+		return "inside .devbox"
+	case base == ".devignore":
+		return "a .devignore must be a regular file"
+	case strings.HasSuffix(base, LinkSuffix) || strings.HasPrefix(base, ".devbox-tmp-"):
+		return "reserved name"
+	case len(base)+len(LinkSuffix) > 255:
+		return "name too long to sync"
+	case target == "" || len(target) > maxTarget || strings.ContainsAny(target, "\n\r\x00"):
+		return "invalid target"
+	case strings.Contains(target, `\`):
+		return "target contains a backslash"
+	case strings.HasPrefix(target, "/"):
+		return "absolute target"
+	case len(target) > 1 && target[1] == ':':
+		return "target names a drive"
+	}
+	dir := parts[:len(parts)-1]
+	up := 0
+	var names []string
+	for _, c := range strings.Split(target, "/") {
+		switch c {
+		case "", ".":
+		case "..":
+			if len(names) > 0 {
+				return `target has ".." after a name`
+			}
+			if up++; up > len(dir) {
+				return "target points outside the mount"
+			}
+		default:
+			names = append(names, c)
+		}
+	}
+	resolved := append(append([]string{}, dir[:len(dir)-up]...), names...)
+	// Any depth: a name that looks private could also be reached through a
+	// link to the root, or be a nested mount's bookkeeping.
+	for _, c := range resolved {
+		if isPrivate(c) {
+			return "target points into .devbox"
+		}
+	}
+	return ""
+}
+
+// isPrivate matches .devbox the way case-insensitive and Windows filesystems do.
+func isPrivate(name string) bool { return strings.EqualFold(strings.TrimRight(name, ". "), ".devbox") }
+
+// HasLinkParent reports whether any directory between root and rel is a symlink.
+// devbox never reads, writes or deletes through one.
+func HasLinkParent(root, rel string) bool {
+	parts := strings.Split(rel, "/")
+	p := root
+	for _, c := range parts[:len(parts)-1] {
+		p = filepath.Join(p, c)
+		info, err := os.Lstat(p)
+		if err != nil {
+			return false
+		}
+		// Irregular covers Windows junctions, which the tree walk skips too.
+		if info.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// IsLink reports whether rel itself is a symlink on disk.
+func IsLink(root, rel string) bool {
+	info, err := os.Lstat(filepath.Join(root, filepath.FromSlash(rel)))
+	return err == nil && info.Mode()&os.ModeSymlink != 0
+}
+
+// ReadLink returns the stub for the link at q, or the reason it is not synced.
+func ReadLink(root, q string) ([]byte, string) {
+	target, err := os.Readlink(filepath.Join(root, filepath.FromSlash(q)))
+	if err != nil {
+		return nil, "unreadable link: " + err.Error()
+	}
+	target = filepath.ToSlash(target)
+	if why := UnsafeLink(q, target); why != "" {
+		return nil, why
+	}
+	return EncodeLink(target), ""
+}
+
+// linkEntry builds the virtual entry and source for a stub.
+func linkEntry(rel string, content []byte) (Entry, []chunk.Chunk, error) {
+	cs, err := chunk.SplitReader(bytes.NewReader(content))
+	if err != nil {
+		return Entry{}, nil, err
+	}
+	var hashes []string
+	for _, c := range cs {
+		hashes = append(hashes, c.Hash)
+	}
+	return Entry{Path: rel, Mode: stubMode, Size: int64(len(content)), Chunks: hashes}, cs, nil
+}
+
+// SkippedLink is a symlink on disk that is not being synced.
+type SkippedLink struct {
+	Path   string `json:"path"`
+	Target string `json:"target"`
+	Reason string `json:"reason"`
+}
+
+// SkippedLinks lists the links under root that Build leaves out, without hashing
+// anything. Links that .devignore hides are intentional and not listed.
+func SkippedLinks(root string, ig *ignore.Matcher, guard *secret.Guard) ([]SkippedLink, error) {
+	root, err := filepath.Abs(root)
+	if err != nil {
+		return nil, err
+	}
+	ig.Refresh()
+	var out []SkippedLink
+	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(root, p)
+		if err != nil || rel == "." {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		if d.IsDir() {
+			if rel == ".devbox" || (ig != nil && ig.Match(rel, true)) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.Type()&fs.ModeSymlink == 0 || strings.HasPrefix(d.Name(), ".devbox-tmp-") || rel == ".devbox" {
+			return nil
+		}
+		if ig != nil && (ig.Match(rel, false) || ig.Match(rel+LinkSuffix, false)) {
+			return nil
+		}
+		if _, why := syncableLink(root, rel, guard); why != "" {
+			target, _ := os.Readlink(p)
+			out = append(out, SkippedLink{Path: rel, Target: filepath.ToSlash(target), Reason: why})
+		}
+		return nil
+	})
+	return out, err
+}
+
+// syncableLink applies every send-side rule to the link at q.
+func syncableLink(root, q string, guard *secret.Guard) ([]byte, string) {
+	if !SymlinksEnabled() {
+		return nil, "symlink sync is off ([sync] symlinks = false)"
+	}
+	if guard != nil && guard.Blocked(q) {
+		return nil, "blocked by the secret guard"
+	}
+	content, why := ReadLink(root, q)
+	if why != "" {
+		return nil, why
+	}
+	if _, err := os.Lstat(filepath.Join(root, filepath.FromSlash(q+LinkSuffix))); err == nil {
+		return nil, "a file named " + path.Base(q) + LinkSuffix + " is in the way"
+	}
+	return content, ""
+}

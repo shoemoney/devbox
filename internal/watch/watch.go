@@ -107,13 +107,13 @@ func (w *Watcher) loop() {
 				w.ig.Refresh()
 				rulesDirty = true
 			} else {
-				info, _ := os.Stat(ev.Name)
+				info, _ := os.Lstat(ev.Name) // a link is a file here; never follow it
 				if w.ig.Match(rel, info != nil && info.IsDir()) {
 					continue
 				}
 			}
 			if ev.Op&fsnotify.Create != 0 {
-				if info, err := os.Stat(ev.Name); err == nil && info.IsDir() {
+				if info, err := os.Lstat(ev.Name); err == nil && info.IsDir() {
 					_ = w.addTree(ev.Name) // watch newly-created subdirs
 				}
 			}

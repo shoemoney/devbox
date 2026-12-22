@@ -26,6 +26,7 @@ import (
 	"github.com/shoemoney/devbox/internal/hooks"
 	"github.com/shoemoney/devbox/internal/identity"
 	"github.com/shoemoney/devbox/internal/ignore"
+	"github.com/shoemoney/devbox/internal/manifest"
 	"github.com/shoemoney/devbox/internal/secret"
 	"github.com/shoemoney/devbox/internal/syncer"
 	"github.com/shoemoney/devbox/internal/transport"
@@ -304,6 +305,7 @@ func mountCmd() *cobra.Command {
 // so CLI upload paths block the same secrets the daemon does. Missing settings → defaults only.
 func loadGuard(dir string) (*secret.Guard, error) {
 	s, _ := config.LoadSettings(dir) // absent/parse-error → zero Settings → default patterns
+	manifest.SetSymlinks(s.Sync.SymlinksOn())
 	return secret.New(s.Secrets.ExtraPatterns)
 }
 
@@ -835,6 +837,7 @@ type statusMount struct {
 	BaseSnapshot string `json:"base_snapshot,omitempty"`
 	LastSyncUnix int64  `json:"last_sync_unix,omitempty"`
 	LastErr      string `json:"last_err,omitempty"`
+	SkippedLinks int    `json:"skipped_links"` // symlinks left out of sync
 }
 
 type statusJSON struct {
@@ -889,6 +892,7 @@ func statusCmd() *cobra.Command {
 						})
 					}
 				}
+				countSkippedLinks(dir, s.Mounts, d.Mounts)
 				return writeJSON(out, s)
 			}
 
@@ -899,6 +903,7 @@ func statusCmd() *cobra.Command {
 			// TTY + live: enriched output (paused state, applied snapshot, sync age).
 			// Piped/non-TTY callers skip this block — enrichment gated behind isTTY
 			// so script-parseable fields stay stable.
+			defer printSkippedLinks(out, dir, d.Mounts)
 			if isTTY(cmd) && dialErr == nil {
 				fmt.Fprintf(out, "device:  %s\n", id.Fingerprint())
 				fmt.Fprintf(out, "hub:     %s\n", orNone(d.Hub))
@@ -1162,6 +1167,8 @@ func doctorCmd() *cobra.Command {
 					check(false, false, label, "local dir missing or not writable")
 				}
 			}
+
+			checkSkippedLinks(check, dir, d.Mounts)
 
 			// Disk space: warn (not fail) when a mount dir or the config dir has < 1 GiB free.
 			diskPaths := []string{dir}
