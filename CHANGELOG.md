@@ -3,6 +3,8 @@
 All notable changes to devbox. Newest first. Dates are release dates.
 
 ## [Unreleased]
+
+## [2.7.0] — 2026-12-22
 ### Added
 - Symlink sync. Relative links that stay inside the mount now sync (to files, to directories, dangling ones too). On the hub and on older clients a link is a small `name.devboxlink` file, so v2.6.3 boxes keep working and keep it byte-exact. **Links you already have start syncing after upgrade**, and an existing `*.devboxlink` file whose content is exactly a stub becomes a link; `symlinks = false` under `[sync]` in `config.toml` turns it off.
 - **Before downgrading to v2.6.3 or older, run `devbox stop && devbox links prepare-downgrade` on that box**: older releases delete synced links from every box otherwise. `devbox links` lists synced and skipped links and stub files.
