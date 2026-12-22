@@ -463,6 +463,9 @@ copies. Read-only mounts cannot restore: use `devbox deploy`. If a share is
 mounted more than once, run the command inside the folder you mean or pass
 `--mount <dir>`.
 
+`devbox deploy` also keeps local bytes that exist nowhere in history as
+`.conflict-*` copies; an unsynced conflict copy is left where it is.
+
 Hub administration includes `token`, `readonly`, `revoke`, `member`, `principal`,
 `share ls`, `device ls`, `backup`, `fsck`, and `gc`. Run `<command> --help` for
 arguments. Memberships support viewer, editor, admin, and owner roles; this

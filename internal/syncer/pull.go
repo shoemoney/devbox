@@ -9,6 +9,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -408,8 +409,50 @@ type DeployResult struct {
 // deploys of /var/www. Unlike Restore it creates no new head: the snapshot stays
 // exactly as-is on the hub and history is untouched. The caller pins the mount
 // (config.Mount.Pinned) so the daemon won't live-advance it back to head.
-func Deploy(c *transport.Client, root, subpath, snapshot string, ig *ignore.Matcher, guard *secret.Guard) (DeployResult, error) {
-	return applySnapshot(c, root, subpath, snapshot, "", ig, guard, nil, nil)
+//
+// Bytes that are in neither the snapshot, the share's head nor base (the
+// snapshot this mount last had, "" if unknown) are kept as conflict copies.
+func Deploy(c *transport.Client, root, share, subpath, base, snapshot, host string, now int64, ig *ignore.Matcher, guard *secret.Guard) (DeployResult, error) {
+	full, err := fetchManifest(c, snapshot)
+	if err != nil {
+		return DeployResult{}, err
+	}
+	head, err := c.Head(share)
+	if err != nil {
+		return DeployResult{}, err
+	}
+	tracked, err := trackedEntries(root, ig, guard)
+	if err != nil {
+		return DeployResult{}, err
+	}
+	target := indexEntries(filterStrip(full, subpath))
+	paths := map[string]bool{}
+	for _, e := range tracked {
+		paths[e.Path] = true
+	}
+	for p := range target {
+		if guard == nil || !guard.Blocked(p) { // never copied, never overwritten
+			paths[p] = true
+		}
+	}
+	capture := func() (map[string][]byte, error) {
+		return captureUncommitted(c, root, subpath, head, base, target, paths, guard)
+	}
+	// An unsynced conflict copy stays put: replacing it with a copy of itself
+	// would lengthen its name on every deploy.
+	unsynced, err := capture()
+	if err != nil {
+		return DeployResult{}, err
+	}
+	tracked = slices.DeleteFunc(tracked, func(e manifest.Entry) bool {
+		_, wanted := target[e.Path]
+		stays := !wanted && unsynced[e.Path] != nil && strings.Contains(path.Base(e.Path), ".conflict-")
+		if stays {
+			delete(paths, e.Path)
+		}
+		return stays
+	})
+	return applyKeeping(c, root, subpath, snapshot, "", host, now, ig, guard, tracked, nil, capture)
 }
 
 // applySnapshot rewrites root to match a snapshot's manifest (filtered+stripped
@@ -422,7 +465,7 @@ func Deploy(c *transport.Client, root, subpath, snapshot string, ig *ignore.Matc
 // Paths in skip are neither written nor deleted. tracked lists what was synced
 // before the caller changed anything (nil: read it now); only those may be
 // deleted, so a .devignore arriving with the snapshot cannot expose more.
-func applySnapshot(c *transport.Client, root, subpath, snapshot, onlyPath string, ig *ignore.Matcher, guard *secret.Guard, tracked []manifest.Entry, skip map[string]bool) (DeployResult, error) {
+func applySnapshot(c *transport.Client, root, subpath, snapshot, onlyPath string, ig *ignore.Matcher, guard *secret.Guard, tracked []manifest.Entry, skip, emptied map[string]bool) (DeployResult, error) {
 	res := DeployResult{Snapshot: snapshot}
 	full, err := fetchManifest(c, snapshot)
 	if err != nil {
@@ -430,7 +473,7 @@ func applySnapshot(c *transport.Client, root, subpath, snapshot, onlyPath string
 	}
 	target := filterStrip(full, subpath)
 	idx := indexEntries(target)
-	rules := newLinkRules(ig, guard)
+	rules := linkRules{ig, guard, emptied}
 	if _, ok := idx[onlyPath]; onlyPath != "" && !ok {
 		return res, fmt.Errorf("path %q not in snapshot %s", onlyPath, snapshot)
 	}
@@ -459,10 +502,10 @@ func applySnapshot(c *transport.Client, root, subpath, snapshot, onlyPath string
 		return res, nil
 	}
 
-	// Delete what was tracked before and is absent from the snapshot, links
-	// first so nothing is written through one. Ignored files and local secrets
-	// were never tracked, so they stay. Deleting before writing lets a file take
-	// a folder's place and the reverse.
+	// Delete what was tracked before and is absent from the snapshot. Ignored
+	// files and local secrets were never tracked, so they stay. Only what is in
+	// the way of a write goes first; the rest waits until every write is done,
+	// so a failed apply does not lose it.
 	if tracked == nil {
 		m, _, err := manifest.Build(root, ig, guard)
 		if err != nil {
@@ -470,16 +513,23 @@ func applySnapshot(c *transport.Client, root, subpath, snapshot, onlyPath string
 		}
 		tracked = m.Entries
 	}
-	for _, links := range []bool{true, false} {
-		for _, e := range tracked {
-			_, isLink := manifest.LinkPath(e.Path)
-			if _, keep := idx[e.Path]; keep || isLink != links {
-				continue
-			}
-			if err := deleteFile(root, e.Path, rules); err != nil && !errors.Is(err, syscall.ENOTDIR) {
-				return res, err
+	blocks := blockers(write)
+	remove := func(first bool) error {
+		for _, links := range []bool{true, false} { // links first: nothing goes through one
+			for _, e := range tracked {
+				_, isLink := manifest.LinkPath(e.Path)
+				if _, keep := idx[e.Path]; keep || isLink != links || blocks(e.Path) != first {
+					continue
+				}
+				if err := deleteFile(root, e.Path, rules); err != nil && !errors.Is(err, syscall.ENOTDIR) {
+					return err
+				}
 			}
 		}
+		return nil
+	}
+	if err := remove(true); err != nil {
+		return res, err
 	}
 	var links []manifest.Entry
 	for _, e := range target.Entries {
@@ -498,6 +548,9 @@ func applySnapshot(c *transport.Client, root, subpath, snapshot, onlyPath string
 			}
 			res.Skipped = append(res.Skipped, e.Path)
 			continue
+		}
+		if err := beforeWrite(); err != nil {
+			return res, err
 		}
 		if emptyTree(diskPath(root, e.Path)) {
 			rules.pruneEmptied(root, e.Path) // emptied by the deletes above
@@ -523,7 +576,37 @@ func applySnapshot(c *transport.Client, root, subpath, snapshot, onlyPath string
 		}
 		res.Written++
 	}
-	return res, nil
+	return res, remove(false)
+}
+
+// blockers reports which paths stand where a write needs a file or a folder.
+// Case is folded: on some filesystems "A" and "a" are one file.
+func blockers(write map[string]manifest.Entry) func(string) bool {
+	name := func(p string) string {
+		if q, ok := manifest.LinkPath(p); ok {
+			p = q
+		}
+		return strings.ToLower(p)
+	}
+	at, above := map[string]bool{}, map[string]bool{}
+	for p := range write {
+		at[name(p)] = true
+		for d := path.Dir(name(p)); d != "."; d = path.Dir(d) {
+			above[d] = true
+		}
+	}
+	return func(p string) bool {
+		n := name(p)
+		if above[n] {
+			return true
+		}
+		for ; n != "."; n = path.Dir(n) {
+			if at[n] {
+				return true
+			}
+		}
+		return false
+	}
 }
 
 // linkedInSnapshot reports whether the first link above p is in the snapshot.

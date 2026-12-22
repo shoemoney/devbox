@@ -21,26 +21,41 @@ func findRestoreMount(mounts []config.Mount, share, named, cwd string) (config.M
 	if len(ours) == 0 {
 		return config.Mount{}, fmt.Errorf("no mount for share %q — mount it first: devbox mount %s <dir>", share, share)
 	}
-	var chosen *config.Mount
+	var found []config.Mount // more than one is ambiguous, never guessed
 	switch {
 	case named != "":
 		want := realPath(named)
-		for i := range ours {
-			if realPath(ours[i].Local) == want {
-				chosen = &ours[i]
+		for _, m := range ours {
+			if realPath(m.Local) == want {
+				found = append(found, m)
 			}
 		}
 	case len(ours) == 1:
-		chosen = &ours[0]
+		found = ours
 	default:
 		here, depth := realPath(cwd), -1
-		for i := range ours {
-			local := realPath(ours[i].Local)
-			rel, err := filepath.Rel(local, here)
-			if err == nil && filepath.IsLocal(rel) && len(local) > depth {
-				chosen, depth = &ours[i], len(local)
+		for _, m := range ours {
+			local := realPath(m.Local)
+			if rel, err := filepath.Rel(local, here); err != nil || !filepath.IsLocal(rel) || len(local) < depth {
+				continue
 			}
+			if len(local) > depth {
+				found, depth = nil, len(local)
+			}
+			found = append(found, m)
 		}
+	}
+	if len(found) > 1 {
+		var list strings.Builder
+		for _, m := range found {
+			fmt.Fprintf(&list, "\n  %s  (share path /%s)", m.Local, m.Subpath)
+		}
+		return config.Mount{}, fmt.Errorf("share %q is mounted more than once in that folder, so nothing was changed. "+
+			"Recommended: keep one of these mounts (devbox unmount %s, then mount the one you want):%s", share, share, list.String())
+	}
+	var chosen *config.Mount
+	if len(found) == 1 {
+		chosen = &found[0]
 	}
 	if chosen == nil {
 		var list strings.Builder

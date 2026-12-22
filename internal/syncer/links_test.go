@@ -604,14 +604,14 @@ func TestLinkRestoreAndDeploy(t *testing.T) {
 	a.wantLink("l", "f")
 	a.wantFile("d/x", "x")
 
-	if _, err := Deploy(a.c, a.root, "", v2, ig, guard); err != nil {
+	if _, err := Deploy(a.c, a.root, "s", "", "", v2, "h", 1, ig, guard); err != nil {
 		t.Fatal(err)
 	}
 	a.wantLink("d", "f")
 	a.wantFile("l", "now a file")
 	a.wantFile("f", "one")
 
-	if _, err := Deploy(a.c, a.root, "", v1, ig, guard); err != nil {
+	if _, err := Deploy(a.c, a.root, "s", "", "", v1, "h", 1, ig, guard); err != nil {
 		t.Fatal(err)
 	}
 	a.link("l", "d/x") // not committed
@@ -626,7 +626,7 @@ func TestLinkRestoreAndDeploy(t *testing.T) {
 	a.rm("d")
 	a.link("d", filepath.ToSlash(outside))
 	a.write("f", "uncommitted")
-	if _, err := Deploy(a.c, a.root, "", v1, ig, guard); err == nil || !strings.Contains(err.Error(), "Recommended") {
+	if _, err := Deploy(a.c, a.root, "s", "", "", v1, "h", 1, ig, guard); err == nil || !strings.Contains(err.Error(), "Recommended") {
 		t.Fatalf("err = %v", err)
 	}
 	a.wantFile("f", "uncommitted")

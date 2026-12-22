@@ -29,6 +29,8 @@ func TestFindRestoreMount(t *testing.T) {
 		{name: "flag read-only", mounts: two, cwd: root, flag: ro.Local, errHas: []string{"read-only"}},
 		{name: "flag unknown", mounts: two, cwd: root, flag: root + "/no", errHas: []string{"--mount", rw.Local, ro.Local}},
 		{name: "never pick silently", mounts: two, cwd: root, errHas: []string{"--mount " + rw.Local, ro.Local, "nothing was changed"}},
+		{name: "same folder twice, named", mounts: []config.Mount{rw, {Share: "s", Local: rw.Local, Subpath: "b"}}, flag: rw.Local, cwd: root, errHas: []string{"/sub", "/b", "nothing was changed", "devbox unmount"}},
+		{name: "same folder twice, cwd", mounts: []config.Mount{rw, {Share: "s", Local: rw.Local, Subpath: "b"}}, cwd: rw.Local, errHas: []string{"/sub", "/b", "nothing was changed"}},
 		{name: "only read-only", mounts: []config.Mount{ro}, cwd: root, errHas: []string{"read-only", "devbox deploy"}},
 		{name: "not mounted", cwd: root, errHas: []string{"devbox mount"}},
 	} {

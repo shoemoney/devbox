@@ -54,7 +54,7 @@ func TestDeployPinsWithoutPushing(t *testing.T) {
 	// Deploy v1 into a fresh /var/www-style target that already has a stray file.
 	target := t.TempDir()
 	writeFile(t, target, "stale.txt", "leftover\n")
-	res, err := Deploy(c, target, "", snap1.Snapshot, ig, guard)
+	res, err := Deploy(c, target, "app", "", "", snap1.Snapshot, "h", 1, ig, guard)
 	if err != nil {
 		t.Fatalf("deploy: %v", err)
 	}

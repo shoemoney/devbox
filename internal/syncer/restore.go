@@ -125,6 +125,10 @@ func Restore(c *transport.Client, root, share, subpath, base, snapshot, onlyPath
 		return Result{}, err
 	}
 
+	if q, ok := manifest.LinkPath(onlyPath); ok && !skip[onlyPath] && emptyTree(diskPath(root, q)) {
+		return Result{}, fmt.Errorf("%q on this box is in the way of the link, %w. Recommended: remove that empty folder and retry", q, errRefused)
+	}
+
 	// Marked before the head moves, so no sync overwrites this box's own file.
 	unmark, err := markWithheld(root, share, subpath, skip)
 	if err != nil {
@@ -139,13 +143,34 @@ func Restore(c *transport.Client, root, share, subpath, base, snapshot, onlyPath
 	}
 	res.Kept = kept
 
-	// Capture as late as possible, so an edit made during the commit is seen.
-	// A daemon may be syncing this mount and remove a file mid-walk: go again,
-	// keeping every version captured.
+	applied, err := applyKeeping(c, root, subpath, snapshot, onlyPath, host, now, ig, guard, tracked, skip,
+		func() (map[string][]byte, error) {
+			return captureUncommitted(c, root, subpath, parent, base, target, paths, guard)
+		})
+	res.Skipped = applied.Skipped
+	if err == nil {
+		err = clearRestoredWithheld(c, root, share, subpath, snapshot, onlyPath, ig, guard, skip)
+	}
+	if err != nil {
+		return res, fmt.Errorf("the hub now has the restored content, but this box could not finish applying it: %w. "+
+			"Recommended: fix the cause and run the same restore again. Or let 'devbox start' pull it", err)
+	}
+	return res, nil
+}
+
+// applyKeeping applies a snapshot without losing the bytes capture finds: they
+// are written back as conflict copies, even when the apply fails partway. A
+// daemon may be syncing this mount and change a file mid-apply: go again,
+// keeping every version captured and the folders already emptied.
+func applyKeeping(c *transport.Client, root, subpath, snapshot, onlyPath, host string, now int64, ig *ignore.Matcher, guard *secret.Guard,
+	tracked []manifest.Entry, skip map[string]bool, capture func() (map[string][]byte, error)) (DeployResult, error) {
+	var res DeployResult
+	var err error
 	endangered := map[string][]string{}
+	emptied := map[string]bool{}
 	for attempt := 0; ; attempt++ {
 		var got map[string][]byte
-		got, err = captureUncommitted(c, root, subpath, parent, base, target, paths, guard)
+		got, err = capture()
 		for p, data := range got {
 			if !slices.Contains(endangered[p], string(data)) {
 				endangered[p] = append(endangered[p], string(data))
@@ -155,9 +180,7 @@ func Restore(c *transport.Client, root, share, subpath, base, snapshot, onlyPath
 			err = beforeApply()
 		}
 		if err == nil {
-			var applied DeployResult
-			applied, err = applySnapshot(c, root, subpath, snapshot, onlyPath, ig, guard, tracked, skip)
-			res.Skipped = applied.Skipped
+			res, err = applySnapshot(c, root, subpath, snapshot, onlyPath, ig, guard, tracked, skip, emptied)
 		}
 		if errors.Is(err, errRefused) && attempt == 0 {
 			endangered = nil // a refusal changed nothing, so it needs no copies
@@ -167,18 +190,12 @@ func Restore(c *transport.Client, root, share, subpath, base, snapshot, onlyPath
 		}
 		time.Sleep(ConflictBackoff(attempt))
 	}
-	// Written even when the apply failed partway, and before anything else can
-	// fail: these bytes exist only in memory.
-	err = errors.Join(err, keepEdits(root, endangered, host, now, guard))
-	if err == nil {
-		err = clearRestoredWithheld(c, root, share, subpath, snapshot, onlyPath, ig, guard)
-	}
-	if err != nil {
-		return res, fmt.Errorf("the hub now has the restored content, but this box could not finish applying it: %w. "+
-			"Recommended: fix the cause and run the same restore again. Or let 'devbox start' pull it", err)
-	}
-	return res, nil
+	// Before anything else can fail: these bytes exist only in memory.
+	return res, errors.Join(err, keepEdits(root, endangered, host, now, guard))
 }
+
+// beforeWrite is swapped by tests to fail an apply after its early deletes.
+var beforeWrite = func() error { return nil }
 
 // beforeApply is swapped by tests to act between capture and apply.
 var beforeApply = func() error { return nil }
@@ -433,8 +450,10 @@ func clearable(root, rel string, gone func(string) bool) bool {
 
 // clearRestoredWithheld drops pending markers for paths the restore actually
 // wrote, so a later push publishes the restored bytes instead of carrying the
-// hub's entry forward. Markers for paths still not matching stay.
-func clearRestoredWithheld(c *transport.Client, root, share, subpath, snapshot, onlyPath string, ig *ignore.Matcher, guard *secret.Guard) error {
+// hub's entry forward. Markers for paths still not matching stay, and so do
+// those of skipped paths: matching bytes there were not written by us, and
+// without the mark the next push would drop a guarded path for everyone.
+func clearRestoredWithheld(c *transport.Client, root, share, subpath, snapshot, onlyPath string, ig *ignore.Matcher, guard *secret.Guard, skip map[string]bool) error {
 	unlock := lockWithheld(root, share, subpath)
 	defer unlock()
 	w, err := loadWithheld(root, share, subpath)
@@ -446,7 +465,7 @@ func clearRestoredWithheld(c *transport.Client, root, share, subpath, snapshot, 
 		return err
 	}
 	for _, e := range filterStrip(full, subpath).Entries {
-		if !w[e.Path] || (onlyPath != "" && e.Path != onlyPath) {
+		if skip[e.Path] || !w[e.Path] || (onlyPath != "" && e.Path != onlyPath) {
 			continue
 		}
 		if cur, ok, err := manifest.BuildFile(root, e.Path, ig, guard); err == nil && ok && manifest.SameContent(cur, e) {

@@ -761,7 +761,13 @@ func deployCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			res, err := syncer.Deploy(c, m.Local, m.Subpath, snapshot, ig, guard)
+			st, err := config.LoadState(dir)
+			if err != nil {
+				return err
+			}
+			key := share + "\x00" + m.Subpath + "\x00" + m.Local
+			host, _ := os.Hostname()
+			res, err := syncer.Deploy(c, m.Local, share, m.Subpath, st[key], snapshot, host, time.Now().UnixNano(), ig, guard)
 			if err != nil {
 				return err
 			}
@@ -771,11 +777,7 @@ func deployCmd() *cobra.Command {
 			if _, err := config.UpdateDaemon(dir, func(cur *config.Daemon) { cur.Mounts = upsertMount(cur.Mounts, m) }); err != nil {
 				return err
 			}
-			st, err := config.LoadState(dir)
-			if err != nil {
-				return err
-			}
-			st[share+"\x00"+m.Subpath+"\x00"+m.Local] = res.Snapshot
+			st[key] = res.Snapshot
 			if err := config.SaveState(dir, st); err != nil {
 				return err
 			}

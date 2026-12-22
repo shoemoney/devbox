@@ -30,7 +30,7 @@ func TestRestoreRefusesLinkThatBuildDoesNotSync(t *testing.T) {
 			setup(a)
 			ig, _ := LoadIgnore(a.root)
 			guard, _ := secret.New(nil)
-			res, err := Deploy(a.c, a.root, "", v1, ig, guard)
+			res, err := Deploy(a.c, a.root, "s", "", "", v1, "h", 1, ig, guard)
 			if err == nil {
 				t.Fatalf("Deploy claimed success (written %d) without dir/file", res.Written)
 			}
@@ -57,7 +57,7 @@ func TestDeployDoesNotCountUnwrittenEntries(t *testing.T) {
 	a.sync()
 	ig, _ := LoadIgnore(a.root)
 	guard, _ := secret.New(nil)
-	res, err := Deploy(a.c, a.root, "", a.base, ig, guard)
+	res, err := Deploy(a.c, a.root, "s", "", "", a.base, "h", 1, ig, guard)
 	if err != nil {
 		t.Fatal(err)
 	}

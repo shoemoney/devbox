@@ -124,7 +124,7 @@ func TestPullNeverOverwritesAGuardedFile(t *testing.T) {
 		// Restore and deploy leave it alone too.
 		ig, _ := LoadIgnore(b.root)
 		guard, _ := secret.New([]string{"private*", "cfg/key"})
-		if _, err := Deploy(b.c, b.root, "", a.base, ig, guard); err != nil {
+		if _, err := Deploy(b.c, b.root, "s", "", "", a.base, "h", 1, ig, guard); err != nil {
 			t.Fatal(err)
 		}
 		b.wantFile("private.txt", "B secret")

@@ -376,7 +376,9 @@ func mcpTestHub(t *testing.T, binary string) {
 	conflicts := mcpCall(t, inspection, "conflicts", nil, false)
 	var copies []struct{ Share, Path string }
 	mcpData(t, conflicts, &copies)
-	if len(copies) != 1 || copies[0].Share != "fixture" {
+	// The copy written above, and the one the read-only mount made, which deploy
+	// keeps because it was never synced.
+	if len(copies) != 2 || copies[0].Share != "fixture" || copies[1].Share != "fixture" {
 		t.Fatal("conflict missing")
 	}
 	// A real control server and daemon instance prove pause/resume IPC without
