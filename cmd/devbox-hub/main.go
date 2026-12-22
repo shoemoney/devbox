@@ -124,16 +124,20 @@ func serveCmd() *cobra.Command {
 					return err
 				}
 			}
-			db, err := openDB(data)
-			if err != nil {
+			if err := bk.validate(data, tailnet.StateDir, tailnet.Enabled, cmd.OutOrStdout()); err != nil {
 				return err
 			}
-			defer db.Close()
+			// Before the database is opened: a restore may be writing it.
 			releaseServe, err := serveLock(data)
 			if err != nil {
 				return err
 			}
 			defer releaseServe()
+			db, err := openDB(data)
+			if err != nil {
+				return err
+			}
+			defer db.Close()
 			ln, closeNetwork, endpoint, err := listenHub(ctx, listen, data, tailnet)
 			if err != nil {
 				return err

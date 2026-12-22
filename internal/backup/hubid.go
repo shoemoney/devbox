@@ -24,6 +24,9 @@ func newHubID() (string, error) {
 	return hex.EncodeToString(b), nil
 }
 
+// HubIDs returns the ids this hub's snapshots carry, its own first.
+func HubIDs(dataDir string) ([]string, error) { return hubIDs(dataDir) }
+
 // hubIDs returns the ids whose snapshots this hub may prune, creating its own on
 // first use.
 func hubIDs(dataDir string) ([]string, error) {

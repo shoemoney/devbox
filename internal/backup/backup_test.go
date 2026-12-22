@@ -190,7 +190,7 @@ func TestCorruptBlobs(t *testing.T) {
 	if _, err := Restore(bg, d, target, ""); err == nil {
 		t.Fatal("restored a corrupt blob")
 	}
-	if left, _ := os.ReadDir(target); len(left) != 0 {
+	if left, _ := os.ReadDir(target); len(left) != 1 || left[0].Name() != serveLockName {
 		t.Fatalf("failed restore left %v", left)
 	}
 	// A torn file (wrong size) at the destination is copied again.
@@ -283,8 +283,12 @@ func TestLegacyBackupDirectory(t *testing.T) {
 	}
 	// A new run into the same directory reuses its blobs and keeps it restorable.
 	f.push("two")
-	if got := f.run(d, 1); got.Copied != 2 {
-		t.Fatalf("copied %d", got.Copied)
+	if _, err := Run(bg, Options{DataDir: f.data, Dest: d, Keep: 1}); err == nil || !strings.Contains(err.Error(), "--adopt-legacy") {
+		t.Fatalf("unmarked legacy directory accepted: %v", err)
+	}
+	got, err := Run(bg, Options{DataDir: f.data, Dest: d, Keep: 1, AdoptLegacy: true})
+	if err != nil || got.Copied != 2 {
+		t.Fatalf("%+v %v", got, err)
 	}
 	f.run(d, 1)
 	if _, err := Restore(bg, d, filepath.Join(t.TempDir(), "y"), Legacy); err != nil {

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -18,15 +19,6 @@ type Check struct {
 	Blobs    int      `json:"blobs"`
 	Repaired int      `json:"repaired,omitempty"`
 	Problems []string `json:"problems,omitempty"`
-}
-
-// readLock keeps retention away from a local destination while it is read. S3
-// has no lock: there, do not read old snapshots while a backup prunes.
-func readLock(d Dest) (func(), error) {
-	if l, ok := d.(localDest); ok {
-		return lockRead(l.root, ".backup.lock")
-	}
-	return func() {}, nil
 }
 
 // identityFile reads one Tailscale file of a snapshot and checks it.
@@ -46,11 +38,11 @@ func identityFile(ctx context.Context, d Dest, s Snapshot, f fileInfo) ([]byte, 
 // means there is nothing to verify. With repair (a verified reader of the hub's
 // blobs), bad or missing blobs are copied again.
 func Verify(ctx context.Context, d Dest, at string, repair func(string) ([]byte, error)) ([]Check, error) {
-	lock := readLock
+	lock := func() (func(), error) { return readLock(ctx, d) }
 	if l, ok := d.(localDest); ok && repair != nil {
-		lock = func(Dest) (func(), error) { return lockDir(l.root, ".backup.lock") }
+		lock = func() (func(), error) { return lockDir(l.root, ".backup.lock") }
 	}
-	release, err := lock(d)
+	release, err := lock()
 	if err != nil {
 		return nil, err
 	}
@@ -65,8 +57,16 @@ func Verify(ctx context.Context, d Dest, at string, repair func(string) ([]byte,
 			targets = append(targets, s)
 		}
 	}
-	if at != "" && len(targets) != 1 {
-		if _, err := pick(all, at); err != nil {
+	// --at is resolved against exactly what gets verified.
+	if at != "" {
+		if i := slices.IndexFunc(targets, func(s Snapshot) bool { return s.Name == at }); i >= 0 {
+			targets = targets[i : i+1]
+		}
+		switch {
+		case len(targets) > 1:
+			return nil, fmt.Errorf("--at %q matches %d snapshots; options: 1) give the full name from `backup ls` (recommended); 2) omit --at to verify all", at, len(targets))
+		case len(targets) == 0:
+			_, err := pick(nil, at)
 			return nil, err
 		}
 	}
@@ -95,6 +95,22 @@ func Verify(ctx context.Context, d Dest, at string, repair func(string) ([]byte,
 		checked[h] = err
 		return b, err
 	}
+	// Manifests are read again for every snapshot that shares them, so their
+	// bytes are kept; a failed blob is not tried twice.
+	manifests := map[string][]byte{}
+	readManifest := func(h string) ([]byte, error) {
+		if b, ok := manifests[h]; ok {
+			return b, nil
+		}
+		if err := checked[h]; err != nil {
+			return nil, err
+		}
+		b, err := fetch(h)
+		if err == nil {
+			manifests[h] = b
+		}
+		return b, err
+	}
 	out := []Check{}
 	for _, s := range targets {
 		c := Check{Name: s.Name}
@@ -104,7 +120,7 @@ func Verify(ctx context.Context, d Dest, at string, repair func(string) ([]byte,
 			continue
 		}
 		before := repaired
-		_, refs, err := load(ctx, d, s, tmp, fetch)
+		_, refs, err := load(ctx, d, s, tmp, readManifest)
 		if err != nil {
 			c.Problems = append(c.Problems, err.Error())
 		}
@@ -140,18 +156,30 @@ type Restored struct {
 	Tailscale bool      `json:"tailscale"`
 }
 
+const serveLockName = ".serve.lock"
+
+// requireEmpty allows only the lock file a previous attempt left behind.
+func requireEmpty(dataDir string) error {
+	entries, err := os.ReadDir(dataDir)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	for _, e := range entries {
+		if e.Name() != serveLockName {
+			return fmt.Errorf("%s is not empty; options: 1) restore into a new directory, then point the hub at it (recommended); 2) stop the hub and move the old directory aside first", dataDir)
+		}
+	}
+	return nil
+}
+
 // Restore rebuilds a hub data directory from a snapshot. dataDir must be empty or
 // absent. Everything is hash-checked; the database is written last, and a failed
 // restore removes what it wrote. The restored hub gets a new backup identity.
 func Restore(ctx context.Context, d Dest, dataDir, at string) (res Restored, retErr error) {
-	entries, err := os.ReadDir(dataDir)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := requireEmpty(dataDir); err != nil {
 		return res, err
 	}
-	if len(entries) > 0 {
-		return res, fmt.Errorf("%s is not empty; options: 1) restore into a new directory, then point the hub at it (recommended); 2) stop the hub and move the old directory aside first", dataDir)
-	}
-	release, err := readLock(d)
+	release, err := readLock(ctx, d)
 	if err != nil {
 		return res, err
 	}
@@ -166,6 +194,18 @@ func Restore(ctx context.Context, d Dest, dataDir, at string) (res Restored, ret
 	}
 	res.Snapshot, res.CreatedAt = s.Name, s.CreatedAt
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
+		return res, err
+	}
+	// Exclusive until done: `serve` takes this lock before opening the database.
+	unlockTarget, err := lockDir(dataDir, serveLockName)
+	if errors.Is(err, ErrBusy) {
+		return res, fmt.Errorf("%s is in use by a hub or another restore. Options: 1) restore into another new directory (recommended); 2) stop that process first", dataDir)
+	}
+	if err != nil {
+		return res, err
+	}
+	defer unlockTarget()
+	if err := requireEmpty(dataDir); err != nil {
 		return res, err
 	}
 	if err := os.Chmod(dataDir, 0o700); err != nil {

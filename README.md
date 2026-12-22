@@ -761,7 +761,7 @@ The first run starts shortly after the hub does if the newest backup is older
 than the interval. Runs never overlap, pushes continue while one runs, and `gc`
 waits for the blob copy to finish. Each run is logged, and `/metrics` has
 `devbox_backup_last_success_timestamp_seconds`, `..._last_duration_seconds`,
-`..._last_bytes`, `..._last_failed`, `devbox_backup_success_total` and
+`..._last_bytes`, `..._last_failed`, `..._retention_blocked`, `devbox_backup_success_total` and
 `devbox_backup_errors_total`. For S3, use `--backup-s3-endpoint`.
 
 - **What a normal run checks:** every blob is checked for presence and size, so
@@ -783,9 +783,14 @@ waits for the blob copy to finish. Each run is logged, and `/metrics` has
   new destination, or, if it replaces the old hub, run
   `devbox-hub backup <dest> --data <dir> --adopt` once. Copying a data directory
   by hand copies the id, so do not run two such copies against one destination.
-- **Locking:** on a local directory, `verify` and `restore` hold off backups and
-  retention while they read. S3 has no lock: do not restore an old snapshot
-  while a backup to the same prefix may be pruning.
+- **Locking:** `verify` and `restore` hold off retention while they read: with a
+  file lock on a local directory, and with a short-lived lease object under
+  `leases/` on S3 (it expires after ten minutes if its owner dies, so keep clocks
+  in sync). With read-only S3 credentials they warn and continue unprotected.
+  `serve` refuses to start on a directory that is being restored.
+- **Blocked retention:** a snapshot with an unreadable manifest, or one written
+  by a newer devbox, stops all pruning. `backup ls` and
+  `devbox_backup_retention_blocked` show it.
 - **A broken destination** or missing credentials does not stop `serve`: the run
   is logged, counted in the metrics and retried after five minutes (or the
   interval, if shorter). Invalid flags stop it at startup.
@@ -795,7 +800,19 @@ waits for the blob copy to finish. Each run is logged, and `/metrics` has
 - **Existing backup directories** from earlier releases keep working: `backup`
   adds snapshots next to the old `devbox-hub.db`, which stays restorable as
   `--at legacy` but is no longer updated. Restore with `devbox-hub restore`
-  rather than by copying files.
+  rather than by copying files. Such a directory looks exactly like a stopped
+  hub's data directory, so confirm it once with
+  `devbox-hub backup <dir> --data <data> --adopt-legacy`; scheduled runs fail
+  until you do.
+- **Retiring the legacy database:** it is never pruned and does not count toward
+  `--keep`, so it and the blobs only it needs stay forever. Once a newer snapshot
+  has passed `backup verify` and a trial `restore`, delete the top-level
+  `devbox-hub.db` at the destination; the next run that drops an old snapshot
+  also removes those blobs.
+- **What retention may delete:** `backup` marks its destination
+  (`.devbox-backup`) on first use and only deletes at a marked one. It refuses a
+  directory holding anything only a hub has (`devbox-hub.db-wal`, lock files,
+  `tailscale/`), or `blobs/` it did not write.
 - **Tailscale identity:** secret, so left out by default; a restored `--tailscale`
   hub then asks to join again. `--include-tailscale` (or
   `--backup-include-tailscale`) stores it. Never run a restored identity while the

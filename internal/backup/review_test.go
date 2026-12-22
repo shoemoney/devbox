@@ -244,6 +244,10 @@ func TestSymlinkedDirectories(t *testing.T) {
 	}
 	// Retention must still count what only the legacy database references.
 	old := blobs(t, d)
+	if _, err := Run(bg, Options{DataDir: f.data, Dest: d, AdoptLegacy: true}); err != nil {
+		t.Fatal(err)
+	}
+	old = blobs(t, d)
 	f.push("two")
 	ids, err := f.db.DeletableSnapshots("s", 1)
 	if err != nil || len(ids) == 0 {

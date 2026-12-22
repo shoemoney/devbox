@@ -4,7 +4,7 @@ All notable changes to devbox. Newest first. Dates are release dates.
 
 ## [Unreleased]
 ### Added
-- Incremental hub backups to a directory or S3-compatible storage (`devbox-hub backup <dest>`, `--keep`, `--s3-endpoint`), with `backup ls`, `backup verify [--repair]` and `devbox-hub restore <dest> --data <newdir>`. Backups are not encrypted. Existing backup directories remain restorable (`--at legacy`), but their top-level `devbox-hub.db` is **no longer updated**: restore with `devbox-hub restore`, not by copying files.
+- Incremental hub backups to a directory or S3-compatible storage (`devbox-hub backup <dest>`, `--keep`, `--s3-endpoint`), with `backup ls`, `backup verify [--repair]` and `devbox-hub restore <dest> --data <newdir>`. Backups are not encrypted. Existing backup directories remain restorable (`--at legacy`), but their top-level `devbox-hub.db` is **no longer updated**: restore with `devbox-hub restore`, not by copying files. Run `backup <dir> --adopt-legacy` once to keep backing up into one.
 - Scheduled backups: `devbox-hub serve --backup-every 24h --backup-to <dest> --backup-keep N`, with status in `/metrics` and the log.
 - `devbox-hub device rm <id> --data DIR` deletes a revoked box's record for good. It accepts the short ID `device ls` prints, refuses active or unknown boxes, keeps a private share private even when the removed box was its last assignee, and leaves snapshot and activity history with the bare id.
 - `devbox-hub token --hub <url>` prints the same one-line install, join and background-service command the dashboard shows. Without `--hub` it still prints the bare token.

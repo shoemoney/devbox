@@ -308,11 +308,11 @@ func TestScheduledBackup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if wait := b.firstWait(context.Background(), d); wait < 55*time.Minute {
+	if wait := b.firstWait(context.Background(), d, data); wait < 55*time.Minute {
 		t.Errorf("first wait after a fresh backup = %s", wait)
 	}
 	b.every = time.Nanosecond
-	if wait := b.firstWait(context.Background(), d); wait != b.firstDelay {
+	if wait := b.firstWait(context.Background(), d, data); wait != b.firstDelay {
 		t.Errorf("overdue first wait = %s", wait)
 	}
 

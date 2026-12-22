@@ -3,21 +3,25 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"syscall"
 )
 
 // serveLock marks a data directory as in use by a running hub. Shared, so it
-// changes nothing for a second `serve`; restore needs it exclusively.
+// changes nothing for a second `serve`; restore holds it exclusively.
 func serveLock(data string) (func(), error) {
+	if err := os.MkdirAll(data, 0o700); err != nil {
+		return nil, err
+	}
 	f, err := os.OpenFile(filepath.Join(data, ".serve.lock"), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err
 	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_SH); err != nil {
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB); err != nil {
 		f.Close()
-		return nil, err
+		return nil, fmt.Errorf("a restore is writing %s (%w). Options: 1) start the hub when the restore finishes (recommended); 2) pass another --data", data, err)
 	}
 	return func() { f.Close() }, nil
 }

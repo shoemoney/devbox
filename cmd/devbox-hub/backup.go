@@ -9,6 +9,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -40,7 +41,7 @@ func backupCmd() *cobra.Command {
 	var data, tsDir string
 	var s3 backup.S3Options
 	var keep int
-	var includeTS, asJSON, adopt bool
+	var includeTS, asJSON, adopt, adoptLegacy bool
 	// Warnings go to stderr, so --json output stays parseable.
 	open := func(cmd *cobra.Command, spec string) (backup.Dest, error) {
 		s3.Warn = func(msg string) { fmt.Fprintln(cmd.ErrOrStderr(), msg) }
@@ -60,7 +61,7 @@ S3 credentials come only from the standard AWS environment or shared config.`,
 				return err
 			}
 			o := backupOptions(data, tsDir, includeTS, dest, keep)
-			o.Adopt = adopt
+			o.Adopt, o.AdoptLegacy = adopt, adoptLegacy
 			res, err := backup.Run(cmd.Context(), o)
 			if err != nil {
 				return err
@@ -93,6 +94,7 @@ S3 credentials come only from the standard AWS environment or shared config.`,
 	cmd.Flags().BoolVar(&includeTS, "include-tailscale", false, "also back up the secret Tailscale identity directory")
 	cmd.Flags().StringVar(&tsDir, "tailscale-state-dir", "", "Tailscale identity directory (default: <data>/tailscale)")
 	cmd.Flags().BoolVar(&adopt, "adopt", false, "take over the snapshots another hub left there (after a restore), so retention applies to them")
+	cmd.Flags().BoolVar(&adoptLegacy, "adopt-legacy", false, "confirm once that an old-format directory (devbox-hub.db + blobs/) is a backup, not a hub's data directory")
 	cmd.PersistentFlags().StringVar(&s3.Endpoint, "s3-endpoint", "", "S3-compatible endpoint URL (R2, MinIO); default AWS")
 	cmd.PersistentFlags().BoolVar(&s3.AllowHTTP, "s3-allow-http", false, "allow a plain-HTTP S3 endpoint beyond loopback (unencrypted)")
 	cmd.PersistentFlags().BoolVar(&asJSON, "json", false, "output as JSON")
@@ -131,6 +133,9 @@ S3 credentials come only from the standard AWS environment or shared config.`,
 				default:
 					fmt.Fprintf(out, "%-28s %6d blobs %12d bytes tailscale=%t\n", s.Name, s.Blobs, s.BlobBytes, s.Tailscale)
 				}
+			}
+			if slices.ContainsFunc(snaps, func(s backup.Snapshot) bool { return s.BlocksRetention }) {
+				fmt.Fprintf(out, "⚠️  retention is blocked: nothing is pruned while a PROBLEM snapshot exists. Options: 1) if a newer devbox wrote it, back up with that version (recommended); 2) delete its snapshots/<name>/ directory at %s\n", args[0])
 			}
 			return nil
 		},
@@ -213,6 +218,8 @@ type serveBackup struct {
 	lastDur           time.Duration
 	lastBytes         int64
 	lastFailed        bool
+	retentionBlocked  bool
+	dest              backup.Dest // set by validate
 	successes, errors int64
 }
 
@@ -227,28 +234,58 @@ func addServeBackupFlags(cmd *cobra.Command) *serveBackup {
 	return b
 }
 
-// start launches the schedule. Bad flags fail here; a destination or credential
-// that does not work is logged, counted and retried while the hub serves. The
-// returned stop cancels a running backup and waits for it.
-func (b *serveBackup) start(ctx context.Context, srv *hub.Server, data, tsDir string, out io.Writer) (func(), error) {
+// validate rejects bad flags. It runs before the database is opened or the
+// tailnet joined, and touches neither the network nor the destination's content.
+func (b *serveBackup) validate(data, tsDir string, tailscale bool, out io.Writer) error {
 	if b.every == 0 && b.to == "" {
-		return func() {}, nil
+		return nil
 	}
 	if b.every <= 0 || b.to == "" || b.keep < 0 {
-		return nil, errors.New("scheduled backup needs a positive --backup-every, a --backup-to and --backup-keep >= 0. Options: 1) set --backup-every 24h --backup-to <dest> (recommended); 2) remove both flags")
+		return errors.New("scheduled backup needs a positive --backup-every, a --backup-to and --backup-keep >= 0. Options: 1) set --backup-every 24h --backup-to <dest> (recommended); 2) remove both flags")
 	}
 	b.s3.Warn = func(msg string) { fmt.Fprintln(out, msg) }
 	dest, err := backup.Open(b.to, b.s3)
 	if err != nil {
-		return nil, fmt.Errorf("--backup-to: %w", err)
+		return fmt.Errorf("--backup-to: %w", err)
 	}
 	o := backupOptions(data, tsDir, b.includeTS, dest, b.keep)
 	if err := backup.CheckDest(dest, data, o.TailscaleDir); err != nil {
-		return nil, fmt.Errorf("--backup-to: %w", err)
+		return fmt.Errorf("--backup-to: %w", err)
 	}
+	// With --tailscale the identity appears only once the node has joined.
+	if b.includeTS && !tailscale {
+		if err := requireIdentity(o.TailscaleDir); err != nil {
+			return err
+		}
+	}
+	b.dest = dest
+	return nil
+}
+
+func requireIdentity(dir string) error {
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		return fmt.Errorf("--backup-include-tailscale: no Tailscale identity at %s. Options: 1) add --tailscale, or point --tailscale-state-dir at the identity (recommended); 2) remove --backup-include-tailscale", dir)
+	}
+	return nil
+}
+
+// start launches the schedule. A destination or credential that does not work is
+// logged, counted and retried while the hub serves. The returned stop cancels a
+// running backup and waits for it.
+func (b *serveBackup) start(ctx context.Context, srv *hub.Server, data, tsDir string, out io.Writer) (func(), error) {
+	if b.dest == nil {
+		if err := b.validate(data, tsDir, false, out); err != nil {
+			return nil, err
+		}
+	}
+	dest := b.dest
+	if dest == nil {
+		return func() {}, nil
+	}
+	o := backupOptions(data, tsDir, b.includeTS, dest, b.keep)
 	if b.includeTS {
-		if info, err := os.Stat(o.TailscaleDir); err != nil || !info.IsDir() {
-			return nil, fmt.Errorf("--backup-include-tailscale: no Tailscale identity at %s. Options: 1) add --tailscale, or point --tailscale-state-dir at the identity (recommended); 2) remove --backup-include-tailscale", o.TailscaleDir)
+		if err := requireIdentity(o.TailscaleDir); err != nil {
+			return nil, err
 		}
 	}
 	srv.AddMetrics(b.writeMetrics)
@@ -256,7 +293,7 @@ func (b *serveBackup) start(ctx context.Context, srv *hub.Server, data, tsDir st
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		wait := b.firstWait(ctx, dest)
+		wait := b.firstWait(ctx, dest, data)
 		fmt.Fprintf(out, "💾 scheduled backup every %s to %s (next in %s)\n", b.every, dest, wait.Round(time.Second))
 		// One goroutine runs them in turn, so runs never overlap.
 		timer := time.NewTimer(wait)
@@ -277,8 +314,14 @@ func (b *serveBackup) start(ctx context.Context, srv *hub.Server, data, tsDir st
 	return func() { cancel(); <-done }, nil
 }
 
-// firstWait runs soon unless the destination already holds a recent enough backup.
-func (b *serveBackup) firstWait(ctx context.Context, dest backup.Dest) time.Duration {
+// firstWait runs soon unless the destination already holds a recent enough
+// backup of this hub.
+func (b *serveBackup) firstWait(ctx context.Context, dest backup.Dest, data string) time.Duration {
+	owners, err := backup.HubIDs(data)
+	if err != nil {
+		log.Printf("backup: cannot read the hub's backup id: %v", err)
+		return b.firstDelay
+	}
 	snaps, err := backup.List(ctx, dest)
 	if err != nil {
 		log.Printf("backup: cannot list destination: %v", err)
@@ -286,7 +329,7 @@ func (b *serveBackup) firstWait(ctx context.Context, dest backup.Dest) time.Dura
 	}
 	var last time.Time
 	for _, s := range snaps {
-		if s.Complete && s.CreatedAt.After(last) {
+		if s.Complete && slices.Contains(owners, s.HubID) && s.CreatedAt.After(last) {
 			last = s.CreatedAt
 		}
 	}
@@ -311,6 +354,7 @@ func (b *serveBackup) run(ctx context.Context, o backup.Options) bool {
 	} else {
 		b.successes++
 		b.lastOK = time.Now()
+		b.retentionBlocked = res.PruneSkipped != ""
 	}
 	b.mu.Unlock()
 	if err != nil {
@@ -331,9 +375,12 @@ func (b *serveBackup) writeMetrics(w io.Writer) {
 	if !b.lastOK.IsZero() {
 		last = b.lastOK.Unix()
 	}
-	failed := 0
+	failed, blocked := 0, 0
 	if b.lastFailed {
 		failed = 1
+	}
+	if b.retentionBlocked {
+		blocked = 1
 	}
 	for _, m := range []struct {
 		name, kind, help string
@@ -343,6 +390,7 @@ func (b *serveBackup) writeMetrics(w io.Writer) {
 		{"devbox_backup_last_duration_seconds", "gauge", "Duration of the last backup attempt.", b.lastDur.Seconds()},
 		{"devbox_backup_last_bytes", "gauge", "Bytes written by the last backup attempt.", b.lastBytes},
 		{"devbox_backup_last_failed", "gauge", "1 if the last backup attempt failed (the error is in the hub log).", failed},
+		{"devbox_backup_retention_blocked", "gauge", "1 if the last successful backup pruned nothing although retention could not run (see the hub log).", blocked},
 		{"devbox_backup_success_total", "counter", "Successful scheduled backups.", b.successes},
 		{"devbox_backup_errors_total", "counter", "Failed scheduled backups.", b.errors},
 	} {

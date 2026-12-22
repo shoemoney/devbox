@@ -27,6 +27,7 @@ import (
 // discovery come from the AWS SDK modules the hub already ships via Tailscale.
 type s3Dest struct {
 	spec, endpoint, bucket, prefix string
+	notify                         func(string)
 	signer                         *v4.Signer
 	client                         *http.Client
 
@@ -51,7 +52,7 @@ const (
 func openS3(spec string, o S3Options) (Dest, error) {
 	bucket, prefix, _ := strings.Cut(strings.TrimPrefix(spec, "s3://"), "/")
 	prefix = strings.Trim(prefix, "/")
-	if bucket == "" || !s3Safe.MatchString(bucket) || !s3Safe.MatchString(prefix) || (prefix != "" && !validRel(prefix)) {
+	if !validRel(bucket) || !s3Safe.MatchString(bucket) || !s3Safe.MatchString(prefix) || (prefix != "" && !validRel(prefix)) {
 		return nil, fmt.Errorf("bad S3 destination; options: 1) use s3://bucket/prefix with letters, digits, . _ - / only (recommended); 2) use a local directory")
 	}
 	if prefix != "" {
@@ -72,7 +73,7 @@ func openS3(spec string, o S3Options) (Dest, error) {
 		}
 	}
 	return &s3Dest{
-		spec: spec, endpoint: o.Endpoint, bucket: bucket, prefix: prefix,
+		spec: spec, endpoint: o.Endpoint, bucket: bucket, prefix: prefix, notify: o.Warn,
 		signer: v4.NewSigner(func(o *v4.SignerOptions) { o.DisableURIPathEscaping = true }),
 		client: &http.Client{},
 	}, nil
@@ -88,6 +89,12 @@ func errNoCredentials(err error) error {
 }
 
 func (s *s3Dest) String() string { return s.spec }
+
+func (s *s3Dest) warn(msg string) {
+	if s.notify != nil {
+		s.notify(msg)
+	}
+}
 
 // setup resolves region and credentials; a failure is retried on the next call.
 func (s *s3Dest) setup(ctx context.Context) (base, region string, creds aws.Credentials, err error) {
@@ -165,6 +172,9 @@ func (s *s3Dest) do(ctx context.Context, method, key string, query url.Values, b
 		_ = xml.Unmarshal(b, &e)
 		if resp.StatusCode == http.StatusNotFound && e.Code != "NoSuchBucket" && method == http.MethodGet && key != "" {
 			return ErrNotFound
+		}
+		if resp.StatusCode == http.StatusForbidden {
+			return fmt.Errorf("S3 %s %s: %w (%s %s); options: 1) check the key's permissions on the bucket (recommended); 2) check AWS_REGION and the endpoint", method, key, ErrDenied, e.Code, e.Message)
 		}
 		return fmt.Errorf("S3 %s %s: HTTP %d %s %s; options: 1) check the bucket, region (AWS_REGION) and endpoint (recommended); 2) check the key's permissions; 3) back up to a local directory", method, key, resp.StatusCode, e.Code, e.Message)
 	}

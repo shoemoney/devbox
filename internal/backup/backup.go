@@ -72,6 +72,8 @@ type Options struct {
 	Lock func() (func(), error)
 	// Adopt treats snapshots other hubs left at Dest as this hub's from now on.
 	Adopt bool
+	// AdoptLegacy confirms that an unmarked old-format directory is a backup.
+	AdoptLegacy bool
 }
 
 // Result describes a finished backup.
@@ -301,6 +303,10 @@ func Run(ctx context.Context, o Options) (Result, error) {
 	}
 	defer releaseData()
 
+	// Before anything is written or deleted there.
+	if err := identify(ctx, o.Dest, o.AdoptLegacy); err != nil {
+		return res, err
+	}
 	owners, err := hubIDs(o.DataDir)
 	if err != nil {
 		return res, err
@@ -536,8 +542,10 @@ type Snapshot struct {
 	BlobBytes int64     `json:"blob_bytes"`
 	Tailscale bool      `json:"tailscale"`
 	// Problem is set when a manifest exists but cannot be used.
-	Problem  string `json:"problem,omitempty"`
-	manifest snapshotManifest
+	Problem string `json:"problem,omitempty"`
+	// BlocksRetention marks a snapshot that stops all pruning until removed.
+	BlocksRetention bool `json:"blocks_retention,omitempty"`
+	manifest        snapshotManifest
 }
 
 // List returns the destination's snapshots, oldest first; an old-format
@@ -592,6 +600,7 @@ func List(ctx context.Context, d Dest) ([]Snapshot, error) {
 			}
 			s.HubID = strings.TrimSpace(string(b))
 		}
+		s.BlocksRetention = s.Problem != ""
 		out = append(out, s)
 	}
 	return out, nil
@@ -655,6 +664,15 @@ func prune(ctx context.Context, d Dest, keep int, owners []string, tmp string, l
 		return nil
 	}
 	kept = append(kept, complete...)
+	release, err := pruneLock(ctx, d)
+	if err != nil {
+		return err
+	}
+	defer release()
+	// A hub may have been started on the destination since the run began.
+	if err := refuseHubDir(ctx, d); err != nil {
+		return fmt.Errorf("nothing pruned: %w", err)
+	}
 	cache := map[string][]byte{}
 	// Blobs are content-addressed, so a verified hub copy equals the stored one.
 	read := func(h string) ([]byte, error) {
