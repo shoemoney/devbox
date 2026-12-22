@@ -48,13 +48,14 @@ import (
 	"github.com/shoemoney/devbox/internal/transport"
 )
 
-var modelPaths = []string{"f", "g", "d", "d/x", "d/y", "e", "l", "m", "secret1", "ig1", ".env"}
+var modelPaths = []string{"f", "g", "d", "d/x", "d/y", "e", "l", "m", "secret1", "ig1", ".env", "node_modules/p", ".git/h"}
 
 type modelBox struct {
 	name     string
 	extra    []string // secret patterns
 	excludes []string // ignore rules
 	links    bool
+	defaults bool // [sync] ignore_defaults
 
 	c       *transport.Client
 	g       *Guard
@@ -75,6 +76,7 @@ type model struct {
 	seed    int64
 	rnd     *rand.Rand
 	boxes   []*modelBox
+	db      *meta.DB
 	history map[string]bool // chunk hashes of every head seen
 	heads   []string
 	log     []string
@@ -92,11 +94,11 @@ func newModel(t *testing.T, seed int64) (*model, func()) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := &model{t: t, seed: seed, rnd: rand.New(rand.NewSource(seed)), history: map[string]bool{}, now: 1000}
+	m := &model{t: t, seed: seed, rnd: rand.New(rand.NewSource(seed)), db: db, history: map[string]bool{}, now: 1000}
 	srv := httptest.NewServer(m.fault.wrap(hub.NewServer(db, store).Handler()))
 	m.boxes = []*modelBox{
 		{name: "a", links: true},
-		{name: "b", links: true, extra: []string{"secret*"}, excludes: []string{"ig*"}},
+		{name: "b", links: true, extra: []string{"secret*"}, excludes: []string{"ig*"}, defaults: true},
 		{name: "c", links: false, extra: []string{"d/y"}, excludes: []string{"/e"}},
 	}
 	for i, b := range m.boxes {
@@ -113,6 +115,7 @@ func newModel(t *testing.T, seed int64) (*model, func()) {
 		}
 		b.g = &Guard{Dir: t.TempDir(), Host: b.name, Secret: b.guard}
 		b.mount = config.Mount{Share: "s", Local: t.TempDir(), Hub: srv.URL, Exclude: b.excludes}
+		b.excludes = ignore.WithDefaults(b.excludes, b.defaults)
 		b.removed, b.made, b.stuck = map[string]bool{}, map[string]bool{}, map[string]bool{}
 	}
 	return m, func() {
@@ -353,6 +356,15 @@ func (m *model) check(b *modelBox, restored bool, op func()) {
 	for _, content := range has {
 		kept[content] = true
 	}
+	for p := range has {
+		// A killed write leaves its temp file behind; that one is devbox's own.
+		if ignore.CheckPath(p) != nil && !strings.HasPrefix(path.Base(p), ".devbox-tmp-") {
+			report("hostile path %q was written on box %s", p, b.name)
+		}
+		if info, err := os.Lstat(b.disk(p)); err == nil && info.Mode()&(os.ModeSetuid|os.ModeSetgid|os.ModeSticky) != 0 {
+			report("box %s: %q has mode %v", b.name, p, info.Mode())
+		}
+	}
 	for p, content := range had {
 		if !kept[content] && !m.inHistory(content) {
 			report("invariant 2: %s lost %q = %q: not on disk and in no snapshot", b.name, p, content)
@@ -430,6 +442,8 @@ func (m *model) published(b *modelBox) {
 func (m *model) step() {
 	b := m.boxes[m.rnd.Intn(len(m.boxes))]
 	switch k := m.rnd.Intn(100); {
+	case k < 3:
+		m.hostile()
 	case k < 45:
 		m.edit(b)
 	case k < 73:
@@ -478,6 +492,75 @@ func (m *model) step() {
 				_, _ = syncer.Restore(b.c, b.mount.Local, "s", "", base, snap, only, b.name, now, b.ignore(), b.guard, nil)
 			})
 		})
+	}
+}
+
+// hostile moves the head past the hub's checks, as a share written before them
+// can stand: private paths, duplicates, set-id modes, file and folder clashes.
+func (m *model) hostile() {
+	c := m.boxes[0].c
+	parent, err := c.Head("s")
+	if err != nil {
+		m.failf("head: %v", err)
+	}
+	if parent == "" {
+		return
+	}
+	blob, err := c.GetBlob(parent)
+	if err != nil {
+		m.failf("head blob: %v", err)
+	}
+	man, err := manifest.Unmarshal(blob)
+	if err != nil {
+		m.failf("manifest: %v", err)
+	}
+	if len(man.Entries) == 0 {
+		return
+	}
+	e := man.Entries[m.rnd.Intn(len(man.Entries))]
+	if _, stub := manifest.LinkPath(e.Path); stub {
+		return
+	}
+	kind := m.rnd.Intn(4)
+	switch kind {
+	case 0:
+		e.Path = m.pick([]string{".devbox/hooks/post-pull", "d/.DevBox./x", "../escape", "/abs", ".devbox.devboxlink"})
+	case 1: // listed twice
+	case 2:
+		m.n++
+		e.Path, e.Mode = fmt.Sprintf("suid%d", m.n), uint32(os.ModeSetuid|os.ModeSetgid)|0o755
+	default:
+		if d := path.Dir(e.Path); d != "." {
+			e.Path = d
+		} else {
+			e.Path += "/inner"
+		}
+	}
+	man.Entries = append(man.Entries, e)
+	m.land(parent, man)
+	m.log = append(m.log, fmt.Sprintf("a broken snapshot lands: kind %d at %q", kind, e.Path))
+	m.head()
+}
+
+// land makes man the head, past the checks a push has to pass.
+func (m *model) land(parent string, man manifest.Manifest) {
+	body, err := man.Marshal()
+	if err != nil {
+		m.failf("marshal: %v", err)
+	}
+	id := man.ID()
+	if err := m.boxes[0].c.PutBlob(id, body); err != nil {
+		m.failf("put: %v", err)
+	}
+	var refs []meta.ChunkRef
+	for _, entry := range man.Entries {
+		for _, h := range entry.Chunks {
+			refs = append(refs, meta.ChunkRef{Hash: h})
+		}
+	}
+	res, err := m.db.AcceptSnapshot(meta.Snapshot{ID: id, Share: "s", ParentID: parent, ManifestHash: id, DeviceID: "evil", CreatedAt: m.now}, refs)
+	if err != nil || res.Conflict {
+		m.failf("inject: %v %v", err, res.Conflict)
 	}
 }
 
@@ -589,6 +672,19 @@ func related(set map[string]bool, p string) bool {
 	return false
 }
 
+// clashed reports p being both a file and a folder in head, or inside one.
+func clashed(head map[string]manifest.Entry, p string) bool {
+	for q := range head {
+		if strings.HasPrefix(q, p+"/") {
+			return true
+		}
+		if strings.HasPrefix(p, q+"/") {
+			return true
+		}
+	}
+	return false
+}
+
 // settle stops the edits and checks invariants 3 and 4.
 func (m *model) settle() {
 	round := func(quiet bool) {
@@ -632,7 +728,9 @@ func (m *model) settle() {
 			mine[e.Path] = e
 		}
 		for p, e := range head {
-			if !b.sees(ig, p) || pending[p] {
+			// An edit inside a file/folder clash on the hub stays local: no
+			// push may change either side.
+			if !b.sees(ig, p) || pending[p] || clashed(head, p) {
 				continue
 			}
 			if q, stub := manifest.LinkPath(p); stub && manifest.IsLink(b.mount.Local, q) && mine[p].Path == "" {
@@ -646,7 +744,7 @@ func (m *model) settle() {
 			}
 		}
 		for p := range mine {
-			if _, ok := head[p]; !ok && !related(pending, p) {
+			if _, ok := head[p]; !ok && !related(pending, p) && !clashed(head, p) {
 				m.failf("invariant 3: %s holds %q, which never reaches the hub", b.name, p)
 			}
 		}

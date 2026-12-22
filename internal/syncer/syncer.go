@@ -225,6 +225,7 @@ func splice(c *transport.Client, root string, localM manifest.Manifest, subpath,
 		present[e.Path] = true
 	}
 	stubs := map[string]manifest.Entry{} // parent stubs by share path
+	parentEntries := indexEntries(base)
 	for _, e := range base.Entries {
 		if _, ok := manifest.LinkPath(e.Path); ok {
 			stubs[e.Path] = e
@@ -264,7 +265,12 @@ func splice(c *transport.Client, root string, localM manifest.Manifest, subpath,
 		}
 		// A local entry above or below a retained hub path would put a file and
 		// a path inside it in one manifest. Keep the local bytes; don't push them.
+		// Where the hub already holds both, its entry stays as it is: dropping
+		// it would delete it from every box.
 		if retainedDirs[e.Path] || hasRetainedAncestor(e.Path, retained) {
+			if old, ok := parentEntries[prefixPath(e.Path, subpath)]; ok {
+				entries = append(entries, old)
+			}
 			continue
 		}
 		e.Path = prefixPath(e.Path, subpath)

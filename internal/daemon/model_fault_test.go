@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/shoemoney/devbox/internal/manifest"
-	"github.com/shoemoney/devbox/pkg/proto"
 )
 
 type fault struct {
@@ -192,19 +191,7 @@ func (m *model) revert(snapshot string) {
 	if err != nil {
 		m.failf("manifest: %v", err)
 	}
-	seen := map[string]bool{}
-	var refs []proto.ChunkRef
-	for _, e := range man.Entries {
-		for _, h := range e.Chunks {
-			if !seen[h] {
-				seen[h] = true
-				refs = append(refs, proto.ChunkRef{Hash: h})
-			}
-		}
-	}
-	if _, err := c.Push(proto.PushRequest{Share: "s", Parent: head, ManifestHash: snapshot, Chunks: refs}); err != nil {
-		m.failf("revert: %v", err)
-	}
+	m.land(head, man) // an old head may hold what a push may no longer add
 	m.log = append(m.log, "  the hub returns to an earlier head")
 	m.head()
 }

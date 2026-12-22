@@ -380,3 +380,38 @@ func mustIgnore(t *testing.T, root string) *ignore.Matcher {
 	}
 	return ig
 }
+
+// A file and a folder of one name already on the hub cannot both be placed here.
+// Neither may be dropped by this box's next push.
+func TestClashAlreadyOnTheHubIsNotTurnedIntoADeletion(t *testing.T) {
+	for _, order := range []string{"file first", "folder first"} {
+		h := newLinkHub(t)
+		alice, bob := h.box("alice"), h.box("bob")
+		alice.write("x", "file\n")
+		alice.write("d/y", "inside\n")
+		alice.sync()
+		bob.sync()
+		inject(t, alice, func(es []manifest.Entry) []manifest.Entry {
+			e := es[0]
+			if order == "file first" {
+				e.Path = "x/inner"
+			} else {
+				e.Path = "d"
+			}
+			return append(es, e)
+		})
+		want := headPaths(t, bob)
+		bob.sync()
+		bob.write("other", "o\n")
+		bob.sync()
+		have := headPaths(t, bob)
+		for _, p := range want {
+			if !slices.Contains(have, p) {
+				t.Errorf("%s: %q was deleted from the hub: %q", order, p, have)
+			}
+		}
+		if !slices.Contains(have, "other") {
+			t.Errorf("%s: the rest stopped syncing", order)
+		}
+	}
+}
