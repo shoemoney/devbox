@@ -68,7 +68,7 @@ func TestOnlyOneHelperAppendsToSkipped(t *testing.T) {
 		t.Fatal(err)
 	}
 	pull := string(src)
-	pull = pull[:strings.Index(pull, "// Restore rewrites")]
+	pull = pull[:strings.Index(pull, "// DeployResult summarizes")]
 	if n := strings.Count(pull, ".Skipped = append("); n != 1 {
 		t.Fatalf("%d places append to Skipped in Pull, want only res.skip", n)
 	}
