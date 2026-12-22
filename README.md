@@ -338,8 +338,9 @@ arguments. Once enrolled, the persisted state reconnects without the auth key.
 The embedded node stores its identity under **`<data>/tailscale`**, with a private
 state directory. Keep this directory across upgrades and include it in protected
 filesystem backups. Do not share one state directory between running hub processes
-or clone the same node identity onto multiple hosts. `devbox-hub backup` backs up
-the hub database and blobs; separately preserve the Tailscale state directory.
+or clone the same node identity onto multiple hosts. `devbox-hub backup` leaves this
+directory out unless you pass `--include-tailscale`
+(see [Backups and restore](#-backups-and-restore)).
 
 ### 2. Enroll the first client
 
@@ -448,7 +449,7 @@ probes the host-network API, so it must be replaced for tailnet-only mode.
 | `devbox members <share>` | List memberships |
 
 Hub administration includes `token`, `readonly`, `revoke`, `member`, `principal`,
-`share ls`, `device ls`, `backup`, `fsck`, and `gc`. Run `<command> --help` for
+`share ls`, `device ls`, `backup`, `restore`, `fsck`, and `gc`. Run `<command> --help` for
 arguments. Memberships support viewer, editor, admin, and owner roles; this
 release's membership layer enforces writes. Shares managed from the dashboard are
 per box and deny-by-default for reads and writes; older shares without assignments
@@ -727,6 +728,57 @@ gated upgrade flow: migration check on a copy, isolated auth smoke, backup,
 binary replacement, live verification, and rollback on failure. Review its host
 settings before running it. For embedded mode, preserve the Tailscale directory
 and the hub service's `--tailscale` arguments during upgrades.
+
+## 💾 Backups and restore
+
+> **Backups are not encrypted.** They hold the hub database and your file
+> contents. Protect the destination like the hub itself.
+
+```bash
+# Incremental: only blobs the destination does not have yet are written.
+devbox-hub backup /mnt/backups/devbox --data ./hub-data --keep 7
+devbox-hub backup s3://my-bucket/devbox --data ./hub-data          # AWS S3
+devbox-hub backup s3://my-bucket/devbox --data ./hub-data \
+  --s3-endpoint https://<account>.r2.cloudflarestorage.com         # R2, MinIO, ...
+
+devbox-hub backup ls /mnt/backups/devbox
+devbox-hub backup verify /mnt/backups/devbox     # re-hashes everything
+
+# Restore into a new or empty directory, then serve it.
+devbox-hub restore /mnt/backups/devbox --data ./hub-restored       # --at <snapshot> for an older one
+devbox-hub serve --data ./hub-restored
+```
+
+Scheduled backups run inside the hub and are off by default:
+
+```bash
+devbox-hub serve --data ./hub-data \
+  --backup-every 24h --backup-to /mnt/backups/devbox --backup-keep 7
+```
+
+The first run starts shortly after the hub does if the newest backup is older
+than the interval. Runs never overlap, pushes continue while one runs, and `gc`
+waits for the blob copy to finish. Each run is logged, and `/metrics` has
+`devbox_backup_last_success_timestamp_seconds`, `..._last_duration_seconds`,
+`..._last_bytes`, `..._last_failed`, `devbox_backup_success_total` and
+`devbox_backup_errors_total`. For S3, use `--backup-s3-endpoint`.
+
+- **Destination:** a directory outside the hub's data directory, or
+  `s3://bucket/prefix`. Use one hub per destination. S3 credentials come only from
+  the standard AWS environment variables or shared config, never from flags.
+- **Snapshots:** the manifest is written last, so an interrupted run never looks
+  complete. `--keep N` (default 7, `0` = all) drops older snapshots and the blobs
+  nothing kept refers to. Nothing is deleted if a kept snapshot cannot be read.
+- **Existing backup directories** from earlier releases keep working: `backup`
+  adds snapshots next to the old `devbox-hub.db`, which stays restorable as
+  `--at legacy` but is no longer updated. Restore with `devbox-hub restore`
+  rather than by copying files.
+- **Tailscale identity:** secret, so left out by default; a restored `--tailscale`
+  hub then asks to join again. `--include-tailscale` (or
+  `--backup-include-tailscale`) stores it. Never run a restored identity while the
+  original hub is up.
+- **Clients** reconnect with their current credentials when the restored hub
+  answers at the same address. Changes made after the snapshot are not in it.
 
 ## 🏗️ Build and release
 

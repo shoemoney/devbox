@@ -1,0 +1,299 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/shoemoney/devbox/internal/backup"
+	"github.com/shoemoney/devbox/internal/hub"
+)
+
+func printJSON(w io.Writer, v any) error {
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	return enc.Encode(v)
+}
+
+func backupOptions(data, tsDir string, includeTS bool, dest backup.Dest, keep int) backup.Options {
+	o := backup.Options{DataDir: data, Dest: dest, Keep: keep,
+		Lock: func() (func(), error) { return dataLock(data) }}
+	if includeTS {
+		if tsDir == "" {
+			tsDir = filepath.Join(data, "tailscale")
+		}
+		o.TailscaleDir = tsDir
+	}
+	return o
+}
+
+func backupCmd() *cobra.Command {
+	var data, endpoint, tsDir string
+	var keep int
+	var includeTS, asJSON bool
+	cmd := &cobra.Command{
+		Use:   "backup <dir|s3://bucket/prefix>",
+		Short: "💾 incremental backup of the DB + blobs",
+		Long: `Incremental backup of the hub database and the file contents it references.
+
+The backup is NOT encrypted: it holds the hub database and your file contents.
+S3 credentials come only from the standard AWS environment or shared config.`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			dest, err := backup.Open(cmd.Context(), args[0], endpoint)
+			if err != nil {
+				return err
+			}
+			res, err := backup.Run(cmd.Context(), backupOptions(data, tsDir, includeTS, dest, keep))
+			if err != nil {
+				return err
+			}
+			out := cmd.OutOrStdout()
+			if asJSON {
+				return printJSON(out, res)
+			}
+			fmt.Fprintf(out, "✅ backup %s: db + %d new blobs (%d already there, %d bytes written) → %s\n", res.Snapshot, res.Copied, res.Blobs-res.Copied, res.Bytes, res.Destination)
+			if res.PrunedSnapshots > 0 || res.PrunedBlobs > 0 {
+				fmt.Fprintf(out, "🧹 retention: removed %d old snapshot(s), %d blob(s)\n", res.PrunedSnapshots, res.PrunedBlobs)
+			}
+			if res.PruneSkipped != "" {
+				fmt.Fprintf(out, "⚠️  retention skipped: %s. Options: 1) run `devbox-hub backup verify %s` (recommended); 2) start a new destination\n", res.PruneSkipped, args[0])
+			}
+			if res.Tailscale {
+				fmt.Fprintln(out, "🔐 includes the Tailscale identity: keep this backup as secret as the hub itself")
+			} else {
+				fmt.Fprintln(out, "ℹ️  Tailscale identity not included: a restored hub must join the tailnet again (--include-tailscale to include it)")
+			}
+			fmt.Fprintf(out, "👉 next: devbox-hub backup verify %s\n", args[0])
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&data, "data", "./devbox-hub-data", "hub data directory")
+	cmd.Flags().IntVar(&keep, "keep", 7, "snapshots to keep (0 = all)")
+	cmd.Flags().BoolVar(&includeTS, "include-tailscale", false, "also back up the secret Tailscale identity directory")
+	cmd.Flags().StringVar(&tsDir, "tailscale-state-dir", "", "Tailscale identity directory (default: <data>/tailscale)")
+	cmd.PersistentFlags().StringVar(&endpoint, "s3-endpoint", "", "S3-compatible endpoint URL (R2, MinIO); default AWS")
+	cmd.PersistentFlags().BoolVar(&asJSON, "json", false, "output as JSON")
+
+	ls := &cobra.Command{
+		Use:   "ls <dest>",
+		Short: "list snapshots",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			dest, err := backup.Open(cmd.Context(), args[0], endpoint)
+			if err != nil {
+				return err
+			}
+			snaps, err := backup.List(cmd.Context(), dest)
+			if err != nil {
+				return err
+			}
+			out := cmd.OutOrStdout()
+			if asJSON {
+				if snaps == nil {
+					snaps = []backup.Snapshot{}
+				}
+				return printJSON(out, snaps)
+			}
+			if len(snaps) == 0 {
+				fmt.Fprintf(out, "no snapshots. Options: 1) run `devbox-hub backup %s --data <dir>` (recommended); 2) check the destination\n", args[0])
+			}
+			for _, s := range snaps {
+				switch {
+				case s.Name == backup.Legacy:
+					fmt.Fprintf(out, "%-28s old-format database (no longer updated)\n", s.Name)
+				case !s.Complete:
+					fmt.Fprintf(out, "%-28s INCOMPLETE (interrupted or still running)\n", s.Name)
+				default:
+					fmt.Fprintf(out, "%-28s %6d blobs %12d bytes tailscale=%t\n", s.Name, s.Blobs, s.BlobBytes, s.Tailscale)
+				}
+			}
+			return nil
+		},
+	}
+
+	var at string
+	verify := &cobra.Command{
+		Use:   "verify <dest>",
+		Short: "hash-check snapshots and their blobs",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			dest, err := backup.Open(cmd.Context(), args[0], endpoint)
+			if err != nil {
+				return err
+			}
+			checks, err := backup.Verify(cmd.Context(), dest, at)
+			if err != nil {
+				return err
+			}
+			out := cmd.OutOrStdout()
+			bad := 0
+			for _, c := range checks {
+				if !c.OK {
+					bad++
+				}
+			}
+			if asJSON {
+				if err := printJSON(out, checks); err != nil {
+					return err
+				}
+			} else {
+				for _, c := range checks {
+					if c.OK {
+						fmt.Fprintf(out, "✅ %s: %d blobs OK\n", c.Name, c.Blobs)
+						continue
+					}
+					fmt.Fprintf(out, "❌ %s\n", c.Name)
+					for _, p := range c.Problems {
+						fmt.Fprintf(out, "   %s\n", p)
+					}
+				}
+			}
+			if bad > 0 {
+				return fmt.Errorf("%d snapshot(s) damaged. Options: 1) delete each corrupt blob file named above and run backup again while the hub still has it (recommended); 2) restore an intact snapshot with --at; 3) start a new destination", bad)
+			}
+			return nil
+		},
+	}
+	verify.Flags().StringVar(&at, "at", "", "verify only this snapshot")
+	cmd.AddCommand(ls, verify)
+	return cmd
+}
+
+// serveBackup is `serve`'s scheduled backup.
+type serveBackup struct {
+	every             time.Duration
+	to, endpoint      string
+	keep              int
+	includeTS         bool
+	firstDelay        time.Duration // wait before an overdue first run
+	mu                sync.Mutex
+	lastOK            time.Time
+	lastDur           time.Duration
+	lastBytes         int64
+	lastFailed        bool
+	successes, errors int64
+}
+
+func addServeBackupFlags(cmd *cobra.Command) *serveBackup {
+	b := &serveBackup{firstDelay: 10 * time.Second}
+	cmd.Flags().DurationVar(&b.every, "backup-every", 0, "run a scheduled backup on this interval (0 = off; e.g. 24h)")
+	cmd.Flags().StringVar(&b.to, "backup-to", "", "backup destination: directory or s3://bucket/prefix (unencrypted)")
+	cmd.Flags().IntVar(&b.keep, "backup-keep", 7, "backup snapshots to keep (0 = all)")
+	cmd.Flags().StringVar(&b.endpoint, "backup-s3-endpoint", "", "S3-compatible endpoint URL for --backup-to")
+	cmd.Flags().BoolVar(&b.includeTS, "backup-include-tailscale", false, "also back up the secret Tailscale identity directory")
+	return b
+}
+
+// start launches the schedule. The returned stop cancels a running backup and
+// waits for it.
+func (b *serveBackup) start(ctx context.Context, srv *hub.Server, data, tsDir string, out io.Writer) (func(), error) {
+	if b.every == 0 && b.to == "" {
+		return func() {}, nil
+	}
+	if b.every <= 0 || b.to == "" || b.keep < 0 {
+		return nil, errors.New("scheduled backup needs a positive --backup-every, a --backup-to and --backup-keep >= 0. Options: 1) set --backup-every 24h --backup-to <dest> (recommended); 2) remove both flags")
+	}
+	dest, err := backup.Open(ctx, b.to, b.endpoint)
+	if err != nil {
+		return nil, err
+	}
+	srv.AddMetrics(b.writeMetrics)
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		wait := b.firstWait(ctx, dest)
+		fmt.Fprintf(out, "💾 scheduled backup every %s to %s (next in %s)\n", b.every, dest, wait.Round(time.Second))
+		// One goroutine runs them in turn, so runs never overlap.
+		for timer := time.NewTimer(wait); ; timer.Reset(b.every) {
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+			b.run(ctx, backupOptions(data, tsDir, b.includeTS, dest, b.keep))
+		}
+	}()
+	return func() { cancel(); <-done }, nil
+}
+
+// firstWait runs soon unless the destination already holds a recent enough backup.
+func (b *serveBackup) firstWait(ctx context.Context, dest backup.Dest) time.Duration {
+	snaps, err := backup.List(ctx, dest)
+	if err != nil {
+		log.Printf("backup: cannot list destination: %v", err)
+		return b.firstDelay
+	}
+	var last time.Time
+	for _, s := range snaps {
+		if s.Complete && s.CreatedAt.After(last) {
+			last = s.CreatedAt
+		}
+	}
+	b.mu.Lock()
+	b.lastOK = last
+	b.mu.Unlock()
+	if wait := time.Until(last.Add(b.every)); !last.IsZero() && wait > b.firstDelay {
+		return min(wait, b.every)
+	}
+	return b.firstDelay
+}
+
+func (b *serveBackup) run(ctx context.Context, o backup.Options) {
+	start := time.Now()
+	res, err := backup.Run(ctx, o)
+	dur := time.Since(start)
+	b.mu.Lock()
+	b.lastDur, b.lastBytes, b.lastFailed = dur, res.Bytes, err != nil
+	if err != nil {
+		b.errors++
+	} else {
+		b.successes++
+		b.lastOK = time.Now()
+	}
+	b.mu.Unlock()
+	if err != nil {
+		log.Printf("backup: FAILED after %s (%d bytes written): %v", dur.Round(time.Millisecond), res.Bytes, err)
+		return
+	}
+	log.Printf("backup: ok snapshot=%s duration=%s bytes=%d new_blobs=%d", res.Snapshot, dur.Round(time.Millisecond), res.Bytes, res.Copied)
+	if res.PruneSkipped != "" {
+		log.Printf("backup: retention skipped: %s", res.PruneSkipped)
+	}
+}
+
+func (b *serveBackup) writeMetrics(w io.Writer) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var last int64
+	if !b.lastOK.IsZero() {
+		last = b.lastOK.Unix()
+	}
+	failed := 0
+	if b.lastFailed {
+		failed = 1
+	}
+	for _, m := range []struct {
+		name, kind, help string
+		val              any
+	}{
+		{"devbox_backup_last_success_timestamp_seconds", "gauge", "Unix time of the last successful backup (0 = none).", last},
+		{"devbox_backup_last_duration_seconds", "gauge", "Duration of the last backup attempt.", b.lastDur.Seconds()},
+		{"devbox_backup_last_bytes", "gauge", "Bytes written by the last backup attempt.", b.lastBytes},
+		{"devbox_backup_last_failed", "gauge", "1 if the last backup attempt failed (the error is in the hub log).", failed},
+		{"devbox_backup_success_total", "counter", "Successful scheduled backups.", b.successes},
+		{"devbox_backup_errors_total", "counter", "Failed scheduled backups.", b.errors},
+	} {
+		fmt.Fprintf(w, "# HELP %s %s\n# TYPE %s %s\n%s %v\n", m.name, m.help, m.name, m.kind, m.name, m.val)
+	}
+}
