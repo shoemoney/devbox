@@ -144,7 +144,7 @@ func Restore(c *transport.Client, root, share, subpath, base, snapshot, onlyPath
 	for p := range visible {
 		touched[p] = true
 	}
-	if err := checkPlaceable(root, visible, doomed); err != nil {
+	if err := checkPlaceable(root, visible, doomed, nil); err != nil {
 		return Result{}, err
 	}
 
@@ -170,6 +170,11 @@ func Restore(c *transport.Client, root, share, subpath, base, snapshot, onlyPath
 	res.Skipped = applied.Skipped
 	if err == nil {
 		err = clearRestoredWithheld(c, root, share, subpath, snapshot, onlyPath, ig, guard, skip)
+	}
+	if err == nil {
+		// The base still lists what was removed. Marked, such a path reads as
+		// new if another box brings it back, not as deleted here.
+		_, err = markWithheld(root, share, subpath, doomed)
 	}
 	unlock()
 	unlock = nil
@@ -516,7 +521,8 @@ func (r linkRules) checkLinks(root string, target map[string]manifest.Entry) err
 
 // checkPlaceable refuses a restore that local disk has no room for. Files in
 // doomed are removed before anything is written, so they are not in the way.
-func checkPlaceable(root string, target map[string]manifest.Entry, doomed map[string]bool) error {
+// emptied names folders an earlier attempt of this apply already emptied.
+func checkPlaceable(root string, target map[string]manifest.Entry, doomed, emptied map[string]bool) error {
 	gone := func(p string) bool { return doomed[p] || doomed[p+manifest.LinkSuffix] }
 	for rel := range target {
 		if manifest.HasLinkParent(root, rel) {
@@ -532,7 +538,7 @@ func checkPlaceable(root string, target map[string]manifest.Entry, doomed map[st
 			}
 			last := i == len(parts)
 			if (!last && info.Mode().IsRegular() && !gone(at)) ||
-				(last && !isLink && info.IsDir() && !clearable(root, at, gone)) {
+				(last && !isLink && info.IsDir() && !clearable(root, at, gone, emptied)) {
 				return fmt.Errorf("%q on this box is in the way of %q, %w. Recommended: move it aside and retry", at, rel, errRefused)
 			}
 		}
@@ -541,14 +547,17 @@ func checkPlaceable(root string, target map[string]manifest.Entry, doomed map[st
 }
 
 // clearable reports a folder that removing the doomed files leaves nothing of.
-func clearable(root, rel string, gone func(string) bool) bool {
+func clearable(root, rel string, gone func(string) bool, emptied map[string]bool) bool {
 	entries, err := os.ReadDir(diskPath(root, rel))
-	if err != nil || len(entries) == 0 {
-		return false // an empty folder is the user's own
+	if err != nil {
+		return false
+	}
+	if len(entries) == 0 {
+		return emptied[rel] // any other empty folder is the user's own
 	}
 	for _, e := range entries {
 		p := rel + "/" + e.Name()
-		if e.IsDir() && !clearable(root, p, gone) || !e.IsDir() && !gone(p) {
+		if e.IsDir() && !clearable(root, p, gone, emptied) || !e.IsDir() && !gone(p) {
 			return false
 		}
 	}

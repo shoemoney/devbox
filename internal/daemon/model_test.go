@@ -7,6 +7,8 @@ package daemon
 //	DEVBOX_MODEL_TIME=5m  keep generating scenarios this long (default 15s)
 //	DEVBOX_MODEL_TIME=0   run only the first scenario, to replay a failure
 //
+// Half of the restores and deploys run while the box's daemon syncs the mount.
+//
 // Invariants, checked after every step:
 //  1. a path leaves the hub head only if a box that could see it removed or
 //     replaced it, or a restore asked for it;
@@ -256,6 +258,36 @@ func (m *model) head() map[string]manifest.Entry {
 	return out
 }
 
+// inHistory reports whether content is in any snapshot, including one a
+// concurrent sync pushed and a later step replaced before head() saw it.
+func (m *model) inHistory(content string) bool {
+	hash := chunk.Hash([]byte(content))
+	if m.history[hash] {
+		return true
+	}
+	c := m.boxes[0].c
+	snaps, err := c.Log("s")
+	if err != nil {
+		m.failf("log: %v", err)
+	}
+	for _, snap := range snaps {
+		blob, err := c.GetBlob(snap.ID)
+		if err != nil {
+			m.failf("snapshot: %v", err)
+		}
+		man, err := manifest.Unmarshal(blob)
+		if err != nil {
+			m.failf("manifest: %v", err)
+		}
+		for _, e := range man.Entries {
+			for _, h := range e.Chunks {
+				m.history[h] = true
+			}
+		}
+	}
+	return m.history[hash]
+}
+
 // sees reports whether b takes any part in the entry p.
 func (b *modelBox) sees(ig *ignore.Matcher, p string) bool {
 	q, stub := manifest.LinkPath(p)
@@ -298,7 +330,7 @@ func (m *model) check(b *modelBox, restored bool, op func()) {
 		kept[content] = true
 	}
 	for p, content := range had {
-		if !kept[content] && !m.history[chunk.Hash([]byte(content))] {
+		if !kept[content] && !m.inHistory(content) {
 			report("invariant 2: %s lost %q = %q: not on disk and in no snapshot", b.name, p, content)
 		}
 	}
@@ -307,6 +339,10 @@ func (m *model) check(b *modelBox, restored bool, op func()) {
 func (m *model) sync(b *modelBox, readOnlyDir string) (syncer.PullResult, error) {
 	var pr syncer.PullResult
 	var err error
+	// A deploy pins the mount; syncing it again is a re-mount.
+	if snap, ok := syncer.Unpin(b.mount.Local, "s", ""); ok {
+		b.base = snap
+	}
 	m.check(b, false, func() {
 		if readOnlyDir != "" {
 			dir := b.disk(readOnlyDir)
@@ -351,9 +387,10 @@ func (m *model) step() {
 			m.log = append(m.log, fmt.Sprintf("%s deploys head #%d", b.name, n))
 			m.check(b, false, func() {
 				m.now++
-				if _, err := syncer.Deploy(b.c, b.mount.Local, "s", "", b.base, snap, b.name, m.now, b.ignore(), b.guard); err == nil {
-					b.base = snap
-				}
+				now, base := m.now, b.base
+				m.beside(b, func() {
+					_, _ = syncer.Deploy(b.c, b.mount.Local, "s", "", base, snap, b.name, now, b.ignore(), b.guard)
+				})
 			})
 			return
 		}
@@ -364,9 +401,35 @@ func (m *model) step() {
 		m.log = append(m.log, fmt.Sprintf("%s restores head #%d %s", b.name, n, only))
 		m.check(b, true, func() {
 			m.now++
+			now, base := m.now, b.base
 			// An error is a refusal; the invariants are what matter.
-			_, _ = syncer.Restore(b.c, b.mount.Local, "s", "", b.base, snap, only, b.name, m.now, b.ignore(), b.guard, nil)
+			m.beside(b, func() {
+				_, _ = syncer.Restore(b.c, b.mount.Local, "s", "", base, snap, only, b.name, now, b.ignore(), b.guard, nil)
+			})
 		})
+	}
+}
+
+// beside runs a command, half the time with the box's daemon syncing the same
+// mount in the meantime.
+func (m *model) beside(b *modelBox, command func()) {
+	if m.rnd.Intn(2) == 0 {
+		command()
+		return
+	}
+	m.log = append(m.log, "  while the daemon of "+b.name+" syncs")
+	m.now++
+	now, base := m.now, b.base
+	done := make(chan error, 1)
+	var synced string
+	go func() {
+		var err error
+		synced, _, err = b.g.Sync(b.c, b.mount, base, now, b.excludes, nil)
+		done <- err
+	}()
+	command()
+	if err := <-done; err == nil {
+		b.base = synced
 	}
 }
 

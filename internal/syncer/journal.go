@@ -1,0 +1,94 @@
+package syncer
+
+// The journal undoes an apply that fails partway. A half-applied tree would
+// otherwise sync as the user's own edits and deletions, on top of the hub.
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+
+	"github.com/shoemoney/devbox/internal/manifest"
+)
+
+type journal struct {
+	root, staging string
+	n             int
+	undo          []func() error
+}
+
+// keep records what is at rel before it is replaced or removed, and, for a link
+// stub, what is at the link's own path.
+func (j *journal) keep(rel string) error {
+	if err := j.keepOne(rel); err != nil {
+		return err
+	}
+	if q, ok := manifest.LinkPath(rel); ok {
+		return j.keepOne(q)
+	}
+	return nil
+}
+
+func (j *journal) keepOne(rel string) error {
+	if manifest.HasLinkParent(j.root, rel) {
+		return nil // never written through a link
+	}
+	p := diskPath(j.root, rel)
+	info, err := os.Lstat(p)
+	switch {
+	case err != nil: // nothing there: take away whatever appears
+		j.undo = append(j.undo, func() error {
+			if info, err := os.Lstat(p); err != nil || info.IsDir() {
+				return nil
+			}
+			return os.Remove(p)
+		})
+	case info.Mode()&os.ModeSymlink != 0:
+		target, err := os.Readlink(p)
+		if err != nil {
+			return err
+		}
+		j.undo = append(j.undo, func() error {
+			if now, err := os.Readlink(p); err == nil && now == target {
+				return nil
+			}
+			return j.replace(p, func() error { return os.Symlink(target, p) })
+		})
+	case info.Mode().IsRegular():
+		j.n++
+		saved := filepath.Join(j.staging, fmt.Sprint("undo-", j.n))
+		// Writes rename over p, so a second name keeps the old content as is.
+		if err := os.Link(p, saved); err != nil {
+			if _, err := copyFile(p, saved, info.Mode().Perm()); err != nil {
+				return err
+			}
+		}
+		j.undo = append(j.undo, func() error {
+			if now, err := os.Lstat(p); err == nil && os.SameFile(now, info) {
+				return nil
+			}
+			return j.replace(p, func() error { return os.Rename(saved, p) })
+		})
+	}
+	return nil
+}
+
+// replace clears p (a file, link or empty folder) and puts the old thing back.
+func (j *journal) replace(p string, put func() error) error {
+	if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return err
+	}
+	return put()
+}
+
+func (j *journal) rollback() error {
+	var errs []error
+	for i := len(j.undo) - 1; i >= 0; i-- {
+		errs = append(errs, j.undo[i]())
+	}
+	return errors.Join(errs...)
+}

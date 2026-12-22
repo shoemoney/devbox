@@ -45,6 +45,10 @@ func Push(c *transport.Client, root, share, subpath string, ig *ignore.Matcher, 
 	if err != nil {
 		return Result{}, err
 	}
+	if _, ok := pinned(root, share, subpath); ok {
+		unlock()
+		return Result{Vetoed: true}, nil
+	}
 	localM, blocked, sources, err := manifest.BuildWithSources(root, ig, guard)
 	unlock()
 	if err != nil {
@@ -64,6 +68,10 @@ func Push(c *transport.Client, root, share, subpath string, ig *ignore.Matcher, 
 	// device-local exclude must never delete a path from the shared head).
 	if unlock, err = lockMount(root); err != nil {
 		return Result{}, err
+	}
+	if _, ok := pinned(root, share, subpath); ok {
+		unlock()
+		return Result{Vetoed: true}, nil // deployed while we were reading
 	}
 	w, err := loadWithheld(root, share, subpath)
 	if err != nil {

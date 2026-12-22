@@ -273,6 +273,10 @@ func mountCmd() *cobra.Command {
 				return err
 			}
 			key := share + "\x00" + subpath + "\x00" + local
+			// Re-mounting a deployed folder resumes from the deployed snapshot.
+			if snapshot, ok := syncer.Unpin(local, share, subpath); ok {
+				st[key] = snapshot
+			}
 
 			var pr syncer.PullResult
 			var newBase string
@@ -585,6 +589,9 @@ func unmountCmd() *cobra.Command {
 			}
 			if len(removed) == 0 {
 				return fmt.Errorf("no mount for share %q", share)
+			}
+			for _, m := range removed {
+				syncer.Unpin(m.Local, m.Share, m.Subpath)
 			}
 			if _, err := config.UpdateDaemon(dir, func(cur *config.Daemon) {
 				var fresh []config.Mount

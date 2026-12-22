@@ -77,6 +77,10 @@ restart:
 	if err := lock(); err != nil {
 		return PullResult{}, err
 	}
+	if _, ok := pinned(root, share, subpath); ok {
+		release()
+		return PullResult{Base: base, Vetoed: true}, retErr
+	}
 	head, err := c.Head(share)
 	if err != nil {
 		return PullResult{}, err
@@ -518,7 +522,19 @@ func Deploy(c *transport.Client, root, share, subpath, base, snapshot, host stri
 		}
 		return stays
 	})
+	// Marked before the first change; taken back if the apply fails.
+	previous, had := pinned(root, share, subpath)
+	if err := atomicWrite(pinPath(root, share, subpath), []byte(snapshot+"\n"), 0o600); err != nil {
+		return DeployResult{}, err
+	}
 	res, err := applyKeeping(c, root, share, subpath, snapshot, "", host, now, ig, guard, tracked, skip, capture)
+	if err != nil {
+		if had {
+			err = errors.Join(err, atomicWrite(pinPath(root, share, subpath), []byte(previous+"\n"), 0o600))
+		} else {
+			Unpin(root, share, subpath)
+		}
+	}
 	res.Skipped = append(res.Skipped, guarded...)
 	return res, err
 }
@@ -533,8 +549,8 @@ func Deploy(c *transport.Client, root, share, subpath, base, snapshot, host stri
 // Paths in skip are neither written nor deleted. tracked lists what was synced
 // before the caller changed anything (nil: read it now); only those may be
 // deleted, so a .devignore arriving with the snapshot cannot expose more.
-func applySnapshot(c *transport.Client, root, subpath, snapshot, onlyPath string, ig *ignore.Matcher, guard *secret.Guard, tracked []manifest.Entry, skip, emptied map[string]bool, staging string) (DeployResult, error) {
-	res := DeployResult{Snapshot: snapshot}
+func applySnapshot(c *transport.Client, root, subpath, snapshot, onlyPath string, ig *ignore.Matcher, guard *secret.Guard, tracked []manifest.Entry, skip, emptied map[string]bool, staging string) (res DeployResult, retErr error) {
+	res = DeployResult{Snapshot: snapshot}
 	full, err := fetchManifest(c, snapshot)
 	if err != nil {
 		return res, err
@@ -582,6 +598,27 @@ func applySnapshot(c *transport.Client, root, subpath, snapshot, onlyPath string
 		tracked = m.Entries
 	}
 	blocks := blockers(write)
+	// Refuse before anything changes if a write has no room.
+	removed := map[string]bool{}
+	for _, e := range tracked {
+		if _, keep := idx[e.Path]; !keep {
+			removed[e.Path] = true
+		}
+	}
+	if err := checkPlaceable(root, write, removed, emptied); err != nil {
+		return res, err
+	}
+	undo := &journal{root: root, staging: staging}
+	defer func() {
+		if retErr == nil {
+			return
+		}
+		if err := undo.rollback(); err != nil {
+			retErr = errors.Join(retErr, fmt.Errorf("and putting the old files back failed: %w\nthey are in %s", err, staging))
+			return
+		}
+		res.Written = 0
+	}()
 	// Fetch everything before removing anything. A file that already matches is
 	// left alone, unless a removal could take it (names differing only in case).
 	gone := map[string]manifest.Entry{}
@@ -616,6 +653,9 @@ func applySnapshot(c *transport.Client, root, subpath, snapshot, onlyPath string
 				_, isLink := manifest.LinkPath(e.Path)
 				if _, keep := idx[e.Path]; keep || isLink != links || blocks(e.Path) != first {
 					continue
+				}
+				if err := undo.keep(e.Path); err != nil {
+					return err
 				}
 				if err := deleteFile(root, e.Path, rules); err != nil && !errors.Is(err, syscall.ENOTDIR) {
 					return err
@@ -652,6 +692,9 @@ func applySnapshot(c *transport.Client, root, subpath, snapshot, onlyPath string
 			res.Written++
 			continue
 		}
+		if err := undo.keep(e.Path); err != nil {
+			return res, err
+		}
 		if emptyTree(diskPath(root, e.Path)) {
 			rules.pruneEmptied(root, e.Path) // emptied by the deletes above
 		}
@@ -668,6 +711,9 @@ func applySnapshot(c *transport.Client, root, subpath, snapshot, onlyPath string
 			res.Skipped = append(res.Skipped, e.Path)
 			continue
 		}
+		if err := undo.keep(e.Path); err != nil {
+			return res, err
+		}
 		if _, err := writeEntry(c, root, e, rules); errors.Is(err, errLinkClash) || errors.Is(err, errGuarded) {
 			res.Skipped = append(res.Skipped, e.Path)
 			continue
@@ -676,7 +722,8 @@ func applySnapshot(c *transport.Client, root, subpath, snapshot, onlyPath string
 		}
 		res.Written++
 	}
-	return res, remove(false)
+	err = remove(false)
+	return res, err
 }
 
 // blockers reports which paths stand where a write needs a file or a folder.

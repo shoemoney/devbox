@@ -197,3 +197,102 @@ func TestDeployLeavesGuardedPathsOnTheHub(t *testing.T) {
 		t.Fatalf("head private.cfg = %q", got)
 	}
 }
+
+// A deploy that cannot finish leaves the tree as it was: whatever it had
+// removed or replaced would otherwise sync as the user's own change. (Found by
+// the three-box model.)
+func TestFailedDeployChangesNothing(t *testing.T) {
+	h := newLinkHub(t)
+	alice := h.box("alice")
+	alice.write("a.txt", "v1\n")
+	alice.write("d", "file\n")
+	alice.write("x", "file\n")
+	alice.sync()
+	v1 := alice.base
+	remove(t, alice.root, "d")
+	remove(t, alice.root, "x")
+	alice.write("x/y", "committed\n")
+	alice.write("a.txt", "v2\n")
+	alice.write("extra", "e\n")
+	alice.sync()
+	if err := os.Mkdir(diskPath(alice.root, "d"), 0o755); err != nil { // the user's own
+		t.Fatal(err)
+	}
+	want := map[string]string{"a.txt": "v2\n", "x/y": "committed\n", "extra": "e\n"}
+
+	err := alice.deploy(v1)
+	if err == nil || !strings.Contains(err.Error(), "nothing was changed") {
+		t.Errorf("err = %v", err)
+	}
+	wantTree(t, tree(t, alice.root), want)
+
+	// A failure found only while writing is rolled back.
+	remove(t, alice.root, "d")
+	calls := 0
+	beforeWrite = func() error {
+		if calls++; calls == 2 {
+			return errors.New("disk on fire")
+		}
+		return nil
+	}
+	defer func() { beforeWrite = func() error { return nil } }()
+	if err := alice.deploy(v1); err == nil {
+		t.Fatal("want the deploy to fail")
+	}
+	wantTree(t, tree(t, alice.root), want)
+}
+
+// A file the restore removed and another box then brought back is theirs, even
+// though this box's base still lists it. (Found by the three-box model.)
+func TestRestoreRemovalDoesNotDeleteAReturningFile(t *testing.T) {
+	h := newLinkHub(t)
+	alice, bob := h.box("alice"), h.box("bob")
+	alice.write("a.txt", "a\n")
+	alice.sync()
+	without := alice.base
+	alice.write("x", "x\n")
+	alice.sync()
+	with := alice.base
+	bob.sync()
+
+	bob.restore(without, "")
+	alice.sync()
+	alice.restore(with, "") // the same bytes come back before bob syncs
+	bob.sync()
+	if got := h.paths(bob); got != "a.txt x" {
+		t.Fatalf("head = %q", got)
+	}
+}
+
+// The running daemon must not publish a deploy as the user's changes before the
+// pin is written.
+func TestDaemonDoesNotPushADeploy(t *testing.T) {
+	h := newLinkHub(t)
+	alice := h.box("alice")
+	alice.write("a.txt", "v1\n")
+	alice.sync()
+	v1 := alice.base
+	alice.write("a.txt", "v2\n")
+	alice.write("later", "l\n")
+	alice.sync()
+	head := h.head(alice.c)
+
+	if err := alice.deploy(v1); err != nil {
+		t.Fatal(err)
+	}
+	alice.sync() // the daemon, still holding the old base
+	if h.head(alice.c) != head {
+		t.Fatalf("head = %q", h.paths(alice))
+	}
+	// Re-mounting resumes from the deployed snapshot and takes the head again.
+	base, ok := Unpin(alice.root, "s", "")
+	if !ok || base != v1 {
+		t.Fatalf("Unpin = %q, %v", base, ok)
+	}
+	alice.base = base
+	alice.sync()
+	wantTree(t, tree(t, alice.root), map[string]string{"a.txt": "v2\n", "later": "l\n"})
+	if h.head(alice.c) != head {
+		t.Fatal("re-mount moved the head")
+	}
+}
