@@ -22,7 +22,9 @@ All notable changes to devbox. Newest first. Dates are release dates.
 - A restore no longer overwrites or deletes this box's ignored or secret files, including when the snapshot brings back an older `.devignore`. A restore that cannot be applied here (a file where a folder is needed, an unsafe path, unreadable ignore rules) is refused before the hub changes.
 - A whole-share restore removes links the snapshot lacks instead of leaving them on the hub. Links this box ignores, does not sync, or cannot see (behind a symlinked folder) are carried forward.
 - The CLI and the daemon now take turns on a mount (an OS lock on `.devbox/lock`), so one cannot overwrite the other's pending-file list or publish a half-restored tree. A waiting command says so and gives up after 5 minutes with next steps.
-- Restore and deploy fetch everything before removing anything, and leave unchanged files alone.
+- Restore and deploy fetch everything before removing anything, and leave unchanged files alone. If one still cannot finish, the tree is put back as it was.
+- A file that a restore removed and another box then brought back is no longer deleted again by the next sync.
+- A running daemon can no longer push a `deploy` to the hub before the pin takes effect. Re-mounting resumes from the deployed snapshot.
 - `devbox restore` runs the mount's `pre-push` and `post-push` hooks; a veto stops it.
 - A restore that would put a link over an empty folder or over a link this box does not sync, or whose snapshot holds one path as both file and folder, is refused before the hub changes.
 - On a mount prepared with `devbox links prepare-downgrade`, restore keeps a stub file beside each link.
