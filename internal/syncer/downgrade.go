@@ -60,11 +60,55 @@ func writeKeptStub(root, p string, content []byte) error {
 	return saveKeptStubs(root, m)
 }
 
-// keepNewStubs writes a stub only where nothing is yet.
-func keepNewStubs(root, p string, content []byte) {
-	if _, err := os.Lstat(diskPath(root, p)); os.IsNotExist(err) && !manifest.HasLinkParent(root, p) {
-		_ = writeKeptStub(root, p, content) // prepare-downgrade reports and repairs failures
+// repairStubs writes any stub a prepared mount is missing beside a link: from
+// the link itself when this box syncs it, else the hub's entry. Failures are
+// left for MissingStubs to report.
+func repairStubs(c *transport.Client, root string, entries []manifest.Entry, r linkRules) {
+	for _, e := range entries {
+		q, ok := manifest.LinkPath(e.Path)
+		if !ok || !filepath.IsLocal(filepath.FromSlash(e.Path)) || !manifest.IsLink(root, q) || manifest.HasLinkParent(root, q) {
+			continue
+		}
+		if _, err := os.Lstat(diskPath(root, e.Path)); !os.IsNotExist(err) {
+			continue
+		}
+		content, why := manifest.SyncedLink(root, q, r.ig, r.guard)
+		if why != "" {
+			want := map[string][]byte{}
+			if stubsFrom(c, root, []manifest.Entry{e}, r.guard, want) != nil {
+				continue
+			}
+			content = want[e.Path]
+		}
+		if content != nil {
+			_ = writeKeptStub(root, e.Path, content)
+		}
 	}
+}
+
+// MissingStubs names the stubs a prepared mount should have and does not: those
+// of synced links, and those devbox wrote before beside a link still there.
+func MissingStubs(root string, ig *ignore.Matcher, guard *secret.Guard) ([]string, error) {
+	list, err := manifest.ListLinks(root, ig, guard)
+	if err != nil {
+		return nil, err
+	}
+	want := keptStubs(root)
+	for _, l := range list.Synced {
+		want[l.Path+manifest.LinkSuffix] = ""
+	}
+	var missing []string
+	for p := range want {
+		q, ok := manifest.LinkPath(p)
+		if !ok || !filepath.IsLocal(filepath.FromSlash(p)) || !manifest.IsLink(root, q) || manifest.HasLinkParent(root, q) {
+			continue
+		}
+		if _, ok := readStub(root, p); !ok {
+			missing = append(missing, p)
+		}
+	}
+	sort.Strings(missing)
+	return missing, nil
 }
 
 // Downgrade reports one mount's preparation.
@@ -82,10 +126,6 @@ func PrepareDowngrade(c *transport.Client, root, share, subpath string, ig *igno
 	if err != nil {
 		return out, err
 	}
-	kept := keptStubs(root)
-	if err := saveKeptStubs(root, kept); err != nil {
-		return out, err
-	}
 	want := map[string][]byte{}
 	for _, l := range list.Synced {
 		content, why := manifest.SyncedLink(root, l.Path, ig, guard)
@@ -95,7 +135,7 @@ func PrepareDowngrade(c *transport.Client, root, share, subpath string, ig *igno
 		}
 		want[l.Path+manifest.LinkSuffix] = content
 	}
-	var hubErr error
+	// The hub and shadowed links are checked first: a refusal writes nothing.
 	if c != nil {
 		var links []string
 		for _, l := range list.Synced {
@@ -104,12 +144,28 @@ func PrepareDowngrade(c *transport.Client, root, share, subpath string, ig *igno
 		for _, l := range list.Skipped {
 			links = append(links, l.Path)
 		}
-		var over []string
-		over, hubErr = hubStubs(c, root, share, subpath, guard, want, links)
-		for _, q := range over {
-			out.Failed = append(out.Failed, q+": the hub holds files under this link, and the old release would write them into its target. "+
-				"next (recommended): rm "+q+" (the link only; keep any "+q+manifest.LinkSuffix+" beside it), then run this again")
+		over, err := hubStubs(c, root, share, subpath, guard, want, links)
+		if err != nil {
+			return out, err
 		}
+		for _, q := range over {
+			fix := "rm " + q + " (the link only)"
+			if content := want[q+manifest.LinkSuffix]; content != nil {
+				// Keep the link as its stub file, or removing it would delete it everywhere.
+				target, _ := manifest.DecodeLink(content)
+				fix = "printf 'devbox-symlink v1\\n%s\\n' '" + strings.ReplaceAll(target, "'", `'\''`) + "' > '" + q + manifest.LinkSuffix + "' && rm '" + q + "'"
+			}
+			out.Failed = append(out.Failed, q+": the hub holds files under this link, and the old release would write them into its target. "+
+				"next (recommended): "+fix+", then run this again")
+		}
+		if len(over) > 0 {
+			sort.Strings(out.Failed)
+			return out, nil
+		}
+	}
+	kept := keptStubs(root)
+	if err := saveKeptStubs(root, kept); err != nil {
+		return out, err
 	}
 	for p, content := range want {
 		if err := ensureStub(root, p, content); err != nil {
@@ -124,7 +180,7 @@ func PrepareDowngrade(c *transport.Client, root, share, subpath string, ig *igno
 	}
 	sort.Strings(out.Ready)
 	sort.Strings(out.Failed)
-	return out, hubErr
+	return out, nil
 }
 
 // hubStubs adds the head's link entries whose path here is a link without a

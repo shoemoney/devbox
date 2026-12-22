@@ -171,23 +171,26 @@ func publishCmd() *cobra.Command {
 				return fmt.Errorf("not joined — run: devbox join <hub> <token>")
 			}
 
+			// Unreadable settings stop here, before anything is created.
+			guard, err := loadGuard(dir)
+			if err != nil {
+				return err
+			}
+			s, err := config.LoadSettings(dir)
+			if err != nil {
+				return err
+			}
 			c := transport.New(d.Hub)
 			c.SetBearer(d.Bearer)
+			c.SetCompress(s.Transfer.Compress) // big initial upload — honor compress over WAN
 			var extraIgnore []string
-			if s, err := config.LoadSettings(dir); err == nil {
-				c.SetCompress(s.Transfer.Compress) // big initial upload — honor compress over WAN
-				if s.Sync.IgnoreDefaults {
-					extraIgnore = ignore.Defaults // don't upload node_modules/.git/… on publish
-				}
+			if s.Sync.IgnoreDefaults {
+				extraIgnore = ignore.Defaults // don't upload node_modules/.git/… on publish
 			}
 			if err := c.Publish(share); err != nil {
 				return err
 			}
 			ig, err := syncer.LoadIgnoreWith(root, extraIgnore)
-			if err != nil {
-				return err
-			}
-			guard, err := loadGuard(dir)
 			if err != nil {
 				return err
 			}
@@ -245,6 +248,10 @@ func mountCmd() *cobra.Command {
 			if d.Hub == "" || d.Bearer == "" {
 				return fmt.Errorf("not joined — run: devbox join <hub> <token>")
 			}
+			guard, err := loadGuard(dir) // before the directory or mount entry exists
+			if err != nil {
+				return err
+			}
 			if err := os.MkdirAll(local, 0o755); err != nil {
 				return err
 			}
@@ -257,10 +264,6 @@ func mountCmd() *cobra.Command {
 			c := transport.New(d.Hub)
 			c.SetBearer(d.Bearer)
 			ig, err := syncer.LoadIgnoreWith(local, exclude)
-			if err != nil {
-				return err
-			}
-			guard, err := loadGuard(dir)
 			if err != nil {
 				return err
 			}
