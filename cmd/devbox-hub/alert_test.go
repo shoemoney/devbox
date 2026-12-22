@@ -65,7 +65,18 @@ func TestAlertOptions(t *testing.T) {
 	if err := o.parse(); err == nil {
 		t.Fatal("unknown kind accepted")
 	}
-	o.ignoreKinds, o.webhooks = nil, []string{"hush"}
+	o.ignoreKinds = nil
+	for _, mb := range []uint64{1<<40 + 1, 1 << 44, 1<<64 - 1} {
+		o.diskMB = mb
+		if err := o.parse(); err == nil {
+			t.Fatalf("%d MiB accepted", mb)
+		}
+	}
+	o.diskMB, o.webhooks = 1<<40, []string{"hush"}
+	if err := o.parse(); err == nil {
+		t.Fatal("bad URL accepted")
+	}
+	o.diskMB = 1
 	if err := o.parse(); err == nil || strings.Contains(err.Error(), "hush") {
 		t.Fatal(err)
 	}

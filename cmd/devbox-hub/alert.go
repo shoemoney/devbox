@@ -23,6 +23,9 @@ import (
 // secret out of the process list.
 const alertEnv = "DEVBOX_ALERT_WEBHOOK"
 
+// maxDiskMB (1 EiB) keeps the threshold in bytes, and its margin, in range.
+const maxDiskMB = 1 << 40
+
 type alertOptions struct {
 	webhooks, ignoreDevices, ignoreKinds []string
 	format                               string
@@ -42,8 +45,8 @@ func (o *alertOptions) flags(cmd *cobra.Command) {
 }
 
 func (o *alertOptions) parse() error {
-	if o.offlineAfter <= 0 || o.diskMB == 0 {
-		return errors.New("--alert-offline-after and --alert-disk-free-mb must be positive. Options: 1) omit them to use 10m and 1024 (recommended); 2) give positive values")
+	if o.offlineAfter <= 0 || o.diskMB == 0 || o.diskMB > maxDiskMB {
+		return fmt.Errorf("--alert-offline-after must be positive and --alert-disk-free-mb between 1 and %d. Options: 1) omit them to use 10m and 1024 (recommended); 2) give values in range", uint64(maxDiskMB))
 	}
 	for _, k := range o.ignoreKinds {
 		if !slices.Contains(alert.Kinds, k) {

@@ -1163,8 +1163,5 @@ func resolveDeviceID(db *meta.DB, arg string) (string, error) {
 	case 1:
 		return matches[0], nil
 	}
-	for i, id := range matches {
-		matches[i] = id[:min(len(id), 12)]
-	}
 	return "", fmt.Errorf("ambiguous device %q matches %s", arg, strings.Join(matches, ", "))
 }
