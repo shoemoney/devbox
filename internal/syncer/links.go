@@ -362,9 +362,12 @@ func heldByLink(root, p string, local map[string]bool) (held, behind bool) {
 	if local[p] {
 		return false, false
 	}
-	// A link sits where the hub has a file, and is not being synced itself.
-	if manifest.IsLink(root, p) && !local[p+manifest.LinkSuffix] {
-		return true, false
+	// A link sits where the hub has a file, and is not being synced itself. A
+	// stub entry in the manifest is not enough: it may be a plain file from the
+	// hub lying beside a link this box does not sync.
+	if manifest.IsLink(root, p) {
+		_, why := manifest.SyncedLink(root, p, nil, nil)
+		return why != "" || !local[p+manifest.LinkSuffix], false
 	}
 	q, ok := manifest.LinkPath(p)
 	return ok && manifest.IsLink(root, q), false

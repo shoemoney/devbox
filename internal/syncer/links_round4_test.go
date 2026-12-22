@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/shoemoney/devbox/internal/manifest"
+	"github.com/shoemoney/devbox/internal/secret"
 )
 
 // A stub that goes missing on a prepared mount comes back on the next sync,
@@ -109,4 +110,70 @@ func TestConvertStubsStaysInsideTheMount(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(parent, "x")); !os.IsNotExist(err) {
 		t.Fatal("linked outside the mount")
 	}
+}
+
+// A box must not take a file it guards: its next push would scrub it from the
+// hub and so from every other box.
+func TestGuardedHubFileIsNeitherTakenNorScrubbed(t *testing.T) {
+	h := newLinkHub(t)
+	a, b := h.box("a"), h.box("b")
+	a.write("seed", "x")
+	a.sync()
+	b.syncGuard("private*")
+	a.write("private.txt", "A secret")
+	a.sync()
+	for range 3 {
+		b.syncGuard("private*")
+	}
+	b.wantGone("private.txt")
+	a.sync()
+	a.wantFile("private.txt", "A secret")
+}
+
+// A pull that cannot record its state must not apply anything: a deletion it
+// applied and forgot is pushed as the user's own once the head returns.
+func TestPullThatCannotRecordStateChangesNothing(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("needs a non-root user")
+	}
+	h := newLinkHub(t)
+	a, b := h.box("a"), h.box("b")
+	a.write("d/old", "old")
+	a.sync()
+	b.sync()
+	a.rm("d/old")
+	a.write("new", "new")
+	a.sync()
+	os.RemoveAll(diskPath(b.root, ".devbox"))
+	if err := os.Chmod(b.root, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(b.root, 0o755)
+	ig, _ := LoadIgnore(b.root)
+	guard, _ := secret.New(nil)
+	if _, err := Pull(b.c, b.root, "s", "", b.base, "b", 1, ig, guard, nil); err == nil {
+		t.Fatal("want an error")
+	}
+	b.wantFile("d/old", "old")
+}
+
+// A stub file that arrived from the hub does not make a local link at the same
+// path a synced one, so the hub's file there stays.
+func TestStubFileDoesNotStandInForAnUnsyncedLink(t *testing.T) {
+	h := newLinkHub(t)
+	a, off := h.box("a"), h.box("off")
+	off.plain = true
+	a.write("g", "hub file")
+	a.sync()
+	off.sync()
+	off.rm("g")
+	off.link("g", "elsewhere")
+	off.sync()
+	pushStubs(t, a, "x", "g")
+	off.sync()
+	off.sync()
+	if !off.headPaths()["g"] {
+		t.Fatal("the hub lost g")
+	}
+	off.wantLink("g", "elsewhere")
 }

@@ -113,6 +113,12 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 		return PullResult{Base: base, Vetoed: true}, nil
 	}
 
+	// Make sure what is skipped can be recorded before anything changes. A pull
+	// that applied deletions and then failed would later push them as ours.
+	if err := os.MkdirAll(filepath.Dir(withheldPath(root, share, subpath)), 0o700); err != nil {
+		return PullResult{}, err
+	}
+
 	bi, oi, ti := indexEntries(baseM), indexEntries(ours), indexEntries(theirs)
 	paths := make([]string, 0)
 	all := unionKeys(bi, oi, ti)
@@ -260,10 +266,15 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 			}
 		}
 
-		// A guarded path already on disk is invisible to the manifest, so it
-		// looks absent. Like an ignored one it is withheld, never overwritten.
-		if tOK && rules.guardedOnDisk(root, p) {
-			res.skip(w, ti, p)
+		// A guarded path is treated like an ignored one: withheld. One already
+		// on disk looks absent and must not be overwritten; writing a new one
+		// would let the next push scrub it from the hub for every box.
+		if tOK && guard != nil && guard.Blocked(p) {
+			if rules.guardedOnDisk(root, p) {
+				res.skip(w, ti, p)
+			} else {
+				w[p] = true
+			}
 			continue
 		}
 
