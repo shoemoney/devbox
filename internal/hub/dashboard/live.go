@@ -25,6 +25,7 @@ type Activity struct {
 	Mode               string `json:"mode,omitempty"`
 	Actor              string `json:"actor,omitempty"`
 	EnrollID           string `json:"enroll_id,omitempty"`
+	RestoredFrom       string `json:"restored_from,omitempty"`
 	ID                 int64  `json:"id"`
 	TS                 int64  `json:"ts"`
 	Type               string `json:"type"`
