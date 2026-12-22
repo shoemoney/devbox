@@ -439,6 +439,7 @@ probes the host-network API, so it must be replaced for tailnet-only mode.
 | `devbox pause` / `resume` | Pause or resume daemon sync |
 | `devbox status --json` | Inspect device and mount status |
 | `devbox doctor --json` | Diagnose config, connection, and filesystem issues |
+| `devbox upgrade [--check] [--version vX.Y.Z] [--rollback]` | Install a checksum-verified release, or go back ([details](#upgrading)) |
 | `devbox log <share>` | List snapshots |
 | `devbox log <share> --files` | Count the files each snapshot added, changed or deleted |
 | `devbox log <share> --path <file>` | Find when a file changed or was deleted, with the command to restore it |
@@ -791,6 +792,93 @@ gated upgrade flow: migration check on a copy, isolated auth smoke, backup,
 binary replacement, live verification, and rollback on failure. Review its host
 settings before running it. For embedded mode, preserve the Tailscale directory
 and the hub service's `--tailscale` arguments during upgrades.
+
+### Upgrading
+
+```sh
+devbox upgrade --check                 # is there a newer release?
+devbox upgrade                         # verify, confirm, swap, restart the service
+devbox upgrade --rollback              # back to the binary it replaced
+devbox-hub upgrade --data ./hub-data   # same for the hub; prints the backup command first
+```
+
+The download must match the release's `SHA256SUMS` (a release without that file
+is refused). `SHA256SUMS` comes from the same host as the binary, so it protects
+against a corrupted or truncated download, not against a compromised release
+host: releases are not signed. Nothing downloaded runs until you confirm.
+**Confirming also runs the downloaded binary** (to read its version and, for the
+hub, which databases it opens) before it replaces anything. Downloads use HTTPS,
+except from loopback. The old binary stays beside the new one as `.previous`, and
+a `.lock` file there keeps two upgrades apart. Older releases are installed only
+with `--version`. `--release-url` or `DEVBOX_RELEASE_URL` points at a mirror, and
+`--yes` skips the question. Nothing upgrades on its own; `devbox doctor` only
+tells you, and `[update] disable_check = true` in `config.toml` stops that.
+
+The installed background service is restarted and checked, and the old binary is
+restored if it does not come back; a failed `--rollback` likewise puts back the
+binary you were running. The client is reported as verified only when the daemon
+says it runs the new version (never on Windows, which has no control socket). For the hub that means the service stops,
+keeps restarting, or its own endpoint answers wrongly. A hub that runs steadily
+but cannot be asked (tailnet only, or a dashboard that does not trust loopback)
+stays in place and is reported as unverified. Without a service, restart it
+yourself (`devbox stop`, then `devbox start`). A system-level hub unit needs root
+to restart, and under `sudo` the command prints how to restart your own user
+service. A hub with no installed service needs `--data`, so that the right
+database is checked and backed up. The hub upgrade takes the data directory's
+serve lock: if a hub it cannot stop (run by hand, another user's, or a system
+unit without root) is using it, the upgrade refuses and tells you to stop it.
+
+**Containers:** do not run `upgrade` inside one. Rebuild the image with the new
+release; a recreated container would otherwise bring the old binary back.
+
+On Windows the running `.exe` is renamed aside before the new one takes its
+name. If the machine dies exactly in between, restore it from the install
+directory (`%LOCALAPPDATA%\Programs\devbox` unless you chose `-BinDir`):
+
+```powershell
+copy "$env:LOCALAPPDATA\Programs\devbox\devbox.exe.previous" "$env:LOCALAPPDATA\Programs\devbox\devbox.exe"
+```
+
+or rerun `install.ps1`.
+
+Releases up to v2.6.3 have no `upgrade` command. To come back after going to
+one, run the kept copy of the newer binary, which puts itself back:
+
+```sh
+/usr/local/bin/devbox.previous upgrade --rollback     # your install directory
+```
+
+On Windows a `.previous` file cannot be run directly: copy it over
+`devbox.exe` as above. Or rerun the installer (`install.sh`, `install.ps1`),
+which is also how a box that is on v2.6.3 today gets its first `upgrade`.
+
+Going below v2.7.0 (`--version` or `--rollback`) asks you to run
+`devbox links prepare-downgrade` first, and to confirm.
+
+Hub databases only migrate forward. Before each swap `devbox-hub upgrade` stops
+the service it manages and saves `devbox-hub.db.pre-upgrade-*` beside the
+database. If the new hub migrated the database, fails its health check and has
+accepted nothing, the binary and that copy are restored together and the
+migrated database is kept as `devbox-hub.db.newer-*`. If it accepted anything
+(a push, device, invite, member or revocation), nothing is reverted: the new
+binary and database stay and the command lists your choices. Remove old copies
+when you no longer need them.
+
+**Take a full backup first** (`devbox-hub backup`). The `.pre-upgrade-*` copy is
+the database alone: it cannot bring back file contents that `gc` removed later.
+
+A later `devbox-hub upgrade --rollback` does not restore data: it refuses when
+the database is newer than the previous binary can open. To go back anyway, stop
+the hub and use [`devbox-hub restore`](#-backups-and-restore) with a backup taken
+before the upgrade, into a new directory; a restore keeps the backup's database
+version. Point the hub's `--data` there and roll back. Changes made since that
+backup are lost. Only if you have no such backup, put the
+`devbox-hub.db.pre-upgrade-*` copy in place of `devbox-hub.db` and delete its
+`-wal` and `-shm` files; snapshots whose contents `gc` has since removed will be
+incomplete (`devbox-hub fsck` shows them).
+
+`devbox-hub device ls` shows the version and platform each box reports for
+itself, updated at most once a minute.
 
 ## 💾 Backups and restore
 

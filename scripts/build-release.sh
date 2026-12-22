@@ -29,6 +29,9 @@ for bin in "${BINS[@]}"; do
   done
 done
 
+# Lets `devbox upgrade` learn a moving release's version without running anything.
+printf '%s\n' "$VERSION" > dist/VERSION
+
 # Generate checksums.
 echo "Generating dist/SHA256SUMS"
 (

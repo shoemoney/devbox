@@ -68,6 +68,7 @@ func main() {
 		setupCmd(),
 		versionCmd(),
 		mcpCmd(),
+		upgradeCmd(),
 	)
 	// First run: on a bare `devbox` (no subcommand) on a terminal, offer the setup
 	// wizard if this machine isn't joined yet and the user hasn't opted out.
@@ -1181,6 +1182,8 @@ func doctorCmd() *cobra.Command {
 					check(true, false, "disk space", fmt.Sprintf("%s has %d MiB free", p, free>>20))
 				}
 			}
+
+			checkUpdate(cmd.Context(), dir, check)
 
 			if failed {
 				if !asJSON {

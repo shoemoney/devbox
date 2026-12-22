@@ -92,6 +92,7 @@ func (s *Server) RevokeDevice(id string) error {
 	if err := s.db.Revoke(id); err != nil {
 		return err
 	}
+	s.clients.Delete(id)
 	for done := range s.streams[id] {
 		close(done)
 	}

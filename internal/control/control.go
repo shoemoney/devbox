@@ -27,8 +27,10 @@ func SockPath(dir string) string { return filepath.Join(dir, SockName) }
 
 // State is the running daemon's live snapshot returned by GET /state.
 type State struct {
-	Paused bool         `json:"paused"`
-	Mounts []MountState `json:"mounts"`
+	// Version is the daemon's build; "" from daemons that predate it.
+	Version string       `json:"version,omitempty"`
+	Paused  bool         `json:"paused"`
+	Mounts  []MountState `json:"mounts"`
 }
 
 // MountState is one mount's live view: its config plus the snapshot the daemon
@@ -54,6 +56,9 @@ type Daemon interface {
 	PauseFor(dur time.Duration) // pause, then auto-resume after dur
 	Resume()                    // clear pause + catch up all mounts
 }
+
+// Version is the running build, reported in State. The command sets it.
+var Version string
 
 // ErrNotRunning is returned by the client helpers when the control socket is
 // absent or unreachable — i.e. the daemon isn't running — so callers can fall
