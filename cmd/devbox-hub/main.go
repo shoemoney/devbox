@@ -9,8 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"io/fs"
 	"net"
 	"net/http"
 	"os"
@@ -67,6 +65,7 @@ func main() {
 		principalCmd(),
 		gcCmd(),
 		backupCmd(),
+		restoreCmd(),
 		deviceCmd(),
 		fsckCmd(),
 		shareCmd(),
@@ -100,6 +99,7 @@ func serveCmd() *cobra.Command {
 	var gcKeep int
 	var tailnet tailnetOptions
 	var alerts alertOptions
+	var bk *serveBackup
 	cmd := &cobra.Command{
 		Use:   "serve",
 		Short: "🚀 run the hub server",
@@ -129,6 +129,15 @@ func serveCmd() *cobra.Command {
 					return err
 				}
 			}
+			if err := bk.validate(data, tailnet.StateDir, tailnet.Enabled, cmd.OutOrStdout()); err != nil {
+				return err
+			}
+			// Before the database is opened: a restore may be writing it.
+			releaseServe, err := serveLock(data)
+			if err != nil {
+				return err
+			}
+			defer releaseServe()
 			db, err := openDB(data)
 			if err != nil {
 				return err
@@ -204,6 +213,11 @@ func serveCmd() *cobra.Command {
 			}
 
 			alerts.start(ctx, srv, d, db, data, cmd.ErrOrStderr(), !dashFiles)
+			stopBackups, err := bk.start(ctx, srv, data, tailnet.StateDir, out)
+			if err != nil {
+				return err
+			}
+			defer stopBackups()
 
 			// Optional in-process periodic GC: the same mark-and-sweep as the
 			// `gc` subcommand, run on a timer so the hub self-maintains — and, when
@@ -312,6 +326,7 @@ func serveCmd() *cobra.Command {
 	cmd.Flags().StringVar(&metricsToken, "metrics-token", "", "require this token to access /metrics (empty = open)")
 	cmd.Flags().BoolVar(&accessLog, "access-log", false, "log one line per request to stderr (method, path, status, bytes, addr, duration)")
 	alerts.flags(cmd)
+	bk = addServeBackupFlags(cmd)
 	return cmd
 }
 
@@ -785,76 +800,6 @@ func randHex(n int) (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(b), nil
-}
-
-func backupCmd() *cobra.Command {
-	var data string
-	cmd := &cobra.Command{
-		Use:   "backup <dir>",
-		Short: "💾 snapshot the DB + blobs to a directory",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			destDir := args[0]
-			if err := os.MkdirAll(destDir, 0o700); err != nil {
-				return err
-			}
-			db, err := openDB(data)
-			if err != nil {
-				return err
-			}
-			defer db.Close()
-			// Hold the data lock across BOTH the DB snapshot and the blob copy so a
-			// concurrent gc sweep can't delete a blob the snapshot references mid-copy,
-			// leaving an internally-inconsistent backup (a dangling ref you'd only
-			// discover on restore). DB-first then blobs is the correct order.
-			release, lerr := dataLock(data)
-			if lerr != nil {
-				return lerr
-			}
-			defer release()
-			if err := db.BackupTo(filepath.Join(destDir, "devbox-hub.db")); err != nil {
-				return err
-			}
-			// ponytail: blobs are a plain recursive copy; rsync/incremental is the upgrade path
-			srcBlobs := filepath.Join(data, "blobs")
-			dstBlobs := filepath.Join(destDir, "blobs")
-			var filesCopied, bytesCopied int64
-			walkErr := filepath.WalkDir(srcBlobs, func(path string, d fs.DirEntry, err error) error {
-				if err != nil {
-					return err
-				}
-				rel, _ := filepath.Rel(srcBlobs, path)
-				dst := filepath.Join(dstBlobs, rel)
-				if d.IsDir() {
-					return os.MkdirAll(dst, 0o700)
-				}
-				in, err := os.Open(path)
-				if err != nil {
-					return err
-				}
-				defer in.Close()
-				out, err := os.Create(dst)
-				if err != nil {
-					return err
-				}
-				defer out.Close()
-				n, err := io.Copy(out, in)
-				if err != nil {
-					return err
-				}
-				filesCopied++
-				bytesCopied += n
-				return nil
-			})
-			if walkErr != nil && !errors.Is(walkErr, os.ErrNotExist) {
-				return walkErr
-			}
-			fmt.Fprintf(cmd.OutOrStdout(), "✅ backup: db + %d blobs (%d bytes) → %s\n", filesCopied, bytesCopied, destDir)
-			return nil
-		},
-	}
-	cmd.Flags().StringVar(&data, "data", "./devbox-hub-data", "hub data directory")
-	return cmd
 }
 
 // danglingEntry is a snapshot that references at least one missing blob.

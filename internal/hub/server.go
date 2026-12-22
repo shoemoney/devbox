@@ -65,6 +65,7 @@ type Server struct {
 	headMu       sync.Mutex // the last manifest read for alert subpaths
 	headID       string
 	headFiles    []manifest.Entry
+	extraMetrics []func(io.Writer)
 
 	// Prometheus counters (monotonic). bytesIn/Out are the WAN signal now the hub
 	// is internet-reachable; pushes/conflicts show sync churn. Exposed at /metrics.
@@ -854,6 +855,9 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(w, "# HELP %s %s\n", c.name, c.help)
 		fmt.Fprintf(w, "# TYPE %s counter\n", c.name)
 		fmt.Fprintf(w, "%s %s\n", c.name, strconv.FormatInt(c.val, 10))
+	}
+	for _, fn := range s.extraMetrics {
+		fn(w)
 	}
 }
 
