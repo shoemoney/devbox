@@ -2,7 +2,6 @@ package syncer
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"io"
 	"math/rand"
@@ -378,89 +377,6 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 	return res, nil
 }
 
-// Restore rewrites the local tree to match an older snapshot, then pushes it as a
-// new head — so a restore is itself a reversible snapshot, never a history rewrite.
-//
-// With onlyPath set, just that one file is brought back to its snapshot content
-// (the rest of the tree is untouched). Otherwise the whole mounted subtree is made
-// to match the snapshot: every snapshot entry is written and any local path the
-// snapshot doesn't contain is deleted. A bad onlyPath (not in the snapshot) errors
-// without touching the tree.
-func Restore(c *transport.Client, root, share, subpath, snapshot, onlyPath, host string, now int64, ig *ignore.Matcher, guard *secret.Guard, hk *hooks.Runner) (Result, error) {
-	// A link may be named as it appears on disk.
-	if onlyPath != "" {
-		full, err := fetchManifest(c, snapshot)
-		if err != nil {
-			return Result{}, err
-		}
-		idx := indexEntries(filterStrip(full, subpath))
-		if _, ok := idx[onlyPath]; !ok {
-			if _, ok := idx[onlyPath+manifest.LinkSuffix]; ok {
-				onlyPath += manifest.LinkSuffix
-			}
-		}
-	}
-	// Never lose a byte, even on a deliberate revert: capture any uncommitted local
-	// edit this restore would overwrite or delete, then drop it back as a .conflict
-	// copy once the snapshot is applied (a clean restore — no uncommitted edits —
-	// captures nothing and reproduces the snapshot exactly).
-	endangered, err := captureUncommitted(c, root, share, subpath, snapshot, onlyPath, ig, guard)
-	if err != nil {
-		return Result{}, err
-	}
-	if _, err := applySnapshot(c, root, subpath, snapshot, onlyPath, ig, guard); err != nil {
-		// Part of the snapshot may be in place: the captured edits must survive.
-		// (A preflight refusal changed nothing, so it needs no copies.)
-		if errors.Is(err, errRefused) {
-			endangered = nil
-		}
-		for path, data := range endangered {
-			if _, cerr := writeConflictCopy(root, path, data, host, now); cerr != nil {
-				return Result{}, errors.Join(err, cerr)
-			}
-		}
-		return Result{}, err
-	}
-	if err := clearRestoredWithheld(c, root, share, subpath, snapshot, onlyPath); err != nil {
-		return Result{}, err
-	}
-	for path, data := range endangered {
-		if _, err := writeConflictCopy(root, path, data, host, now); err != nil {
-			return Result{}, err
-		}
-	}
-	head, err := c.Head(share)
-	if err != nil {
-		return Result{}, err
-	}
-	return Push(c, root, share, subpath, ig, guard, head, hk)
-}
-
-// clearRestoredWithheld drops pending markers for paths the restore actually
-// wrote, so the following push publishes the restored bytes instead of carrying
-// the hub's entry forward. Markers for paths still not matching stay.
-func clearRestoredWithheld(c *transport.Client, root, share, subpath, snapshot, onlyPath string) error {
-	unlock := lockWithheld(root, share, subpath)
-	defer unlock()
-	w, err := loadWithheld(root, share, subpath)
-	if err != nil || len(w) == 0 {
-		return err
-	}
-	full, err := fetchManifest(c, snapshot)
-	if err != nil {
-		return err
-	}
-	for _, e := range filterStrip(full, subpath).Entries {
-		if !w[e.Path] || (onlyPath != "" && e.Path != onlyPath) {
-			continue
-		}
-		if cur, ok, err := manifest.BuildFile(root, e.Path); err == nil && ok && manifest.SameContent(cur, e) {
-			delete(w, e.Path)
-		}
-	}
-	return w.save(root, share, subpath)
-}
-
 // DeployResult summarizes pinning a mount to a snapshot.
 type DeployResult struct {
 	Snapshot string // the snapshot now applied (== its manifest blob hash)
@@ -473,7 +389,7 @@ type DeployResult struct {
 // exactly as-is on the hub and history is untouched. The caller pins the mount
 // (config.Mount.Pinned) so the daemon won't live-advance it back to head.
 func Deploy(c *transport.Client, root, subpath, snapshot string, ig *ignore.Matcher, guard *secret.Guard) (DeployResult, error) {
-	n, err := applySnapshot(c, root, subpath, snapshot, "", ig, guard)
+	n, err := applySnapshot(c, root, subpath, snapshot, "", ig, guard, nil)
 	if err != nil {
 		return DeployResult{}, err
 	}
@@ -484,8 +400,9 @@ func Deploy(c *transport.Client, root, subpath, snapshot string, ig *ignore.Matc
 // to subpath): writes every entry and, when onlyPath is empty, deletes any local
 // path the snapshot doesn't contain. With onlyPath set, only that one entry is
 // written (no deletes). Returns the number of entries written. A bad onlyPath
-// (not in the snapshot) errors without touching the tree.
-func applySnapshot(c *transport.Client, root, subpath, snapshot, onlyPath string, ig *ignore.Matcher, guard *secret.Guard) (int, error) {
+// (not in the snapshot) errors without touching the tree. Entries matched by
+// skip (may be nil) are neither written nor checked.
+func applySnapshot(c *transport.Client, root, subpath, snapshot, onlyPath string, ig *ignore.Matcher, guard *secret.Guard, skip func(string) bool) (int, error) {
 	full, err := fetchManifest(c, snapshot)
 	if err != nil {
 		return 0, err
@@ -495,6 +412,20 @@ func applySnapshot(c *transport.Client, root, subpath, snapshot, onlyPath string
 	rules := linkRules{ig, guard}
 	if _, ok := idx[onlyPath]; onlyPath != "" && !ok {
 		return 0, fmt.Errorf("path %q not in snapshot %s", onlyPath, snapshot)
+	}
+	if skip != nil {
+		var kept []manifest.Entry
+		for _, e := range target.Entries {
+			if skip(e.Path) {
+				delete(idx, e.Path)
+				continue
+			}
+			kept = append(kept, e)
+		}
+		target.Entries = kept
+		if onlyPath != "" && skip(onlyPath) {
+			return 0, nil
+		}
 	}
 	if err := rules.preflight(root, idx, onlyPath); err != nil {
 		return 0, err
@@ -893,65 +824,6 @@ func writeConflictCopy(root, relPath string, data []byte, host string, ts int64)
 		return "", err
 	}
 	return cp, nil
-}
-
-// captureUncommitted reads the on-disk bytes of any local file an explicit restore
-// is about to LOSE: one whose content differs from BOTH the snapshot being restored
-// AND the current hub head. A file equal to the snapshot isn't changing; a file
-// equal to head is safe in history. Everything else is an uncommitted local edit
-// (or a file new since head) that restore would silently overwrite or delete — so
-// grab its bytes now and (after restore applies) drop them as a .conflict copy.
-// Honors onlyPath. Same ignore/secret filtering as the apply, so we never touch a
-// .devignore'd or guarded file.
-func captureUncommitted(c *transport.Client, root, share, subpath, snapshot, onlyPath string, ig *ignore.Matcher, guard *secret.Guard) (map[string][]byte, error) {
-	tgt, err := fetchManifest(c, snapshot)
-	if err != nil {
-		return nil, err
-	}
-	target := indexEntries(filterStrip(tgt, subpath))
-	headIdx := map[string]manifest.Entry{}
-	head, err := c.Head(share)
-	if err != nil {
-		return nil, err
-	}
-	if head != "" {
-		hm, err := fetchManifest(c, head)
-		if err != nil {
-			return nil, err
-		}
-		headIdx = indexEntries(filterStrip(hm, subpath))
-	}
-	local, _, err := manifest.Build(root, ig, guard)
-	if err != nil {
-		return nil, err
-	}
-	out := map[string][]byte{}
-	for _, oe := range local.Entries {
-		if onlyPath != "" && oe.Path != onlyPath {
-			continue
-		}
-		if te, ok := target[oe.Path]; ok && manifest.SameContent(oe, te) {
-			continue // unchanged by the restore
-		}
-		if he, ok := headIdx[oe.Path]; ok && manifest.SameContent(oe, he) {
-			continue // committed content, recoverable from history
-		}
-		dst, err := safeJoin(root, oe.Path)
-		if err != nil {
-			continue
-		}
-		data, isLink := linkStub(root, oe.Path)
-		if info, serr := os.Lstat(dst); serr == nil && info.Mode().IsRegular() {
-			data, err = os.ReadFile(dst)
-		} else if !isLink {
-			continue
-		}
-		if err != nil {
-			continue // already gone / unreadable; nothing to preserve
-		}
-		out[oe.Path] = data
-	}
-	return out, nil
 }
 
 // atomicWrite writes data to path via a temp file + rename (atomic on POSIX and

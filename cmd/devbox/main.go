@@ -503,9 +503,9 @@ func restoreCmd() *cobra.Command {
 			if d.Hub == "" || d.Bearer == "" {
 				return fmt.Errorf("not joined — run: devbox join <hub> <token>")
 			}
-			m, ok := findMount(d.Mounts, share)
-			if !ok {
-				return fmt.Errorf("no mount for share %q — mount it first", share)
+			m, err := findRestoreMount(d.Mounts, share)
+			if err != nil {
+				return err
 			}
 
 			c := transport.New(d.Hub)
@@ -519,17 +519,14 @@ func restoreCmd() *cobra.Command {
 				return err
 			}
 			host, _ := os.Hostname()
-			res, err := syncer.Restore(c, m.Local, share, m.Subpath, snapshot, onlyPath, host, time.Now().UnixNano(), ig, guard, nil)
-			if err != nil {
-				return err
-			}
-
 			st, err := config.LoadState(dir)
 			if err != nil {
 				return err
 			}
-			st[share+"\x00"+m.Subpath+"\x00"+m.Local] = res.Snapshot
-			if err := config.SaveState(dir, st); err != nil {
+			// The state file is left alone: the next sync merges from this base.
+			base := st[share+"\x00"+m.Subpath+"\x00"+m.Local]
+			res, err := syncer.Restore(c, m.Local, share, m.Subpath, base, snapshot, onlyPath, host, time.Now().UnixNano(), ig, guard, nil)
+			if err != nil {
 				return err
 			}
 
@@ -539,6 +536,9 @@ func restoreCmd() *cobra.Command {
 				what = share + "/" + onlyPath
 			}
 			fmt.Fprintf(out, "↩️  restored %s -> snapshot %s\n", what, short(res.Snapshot))
+			for _, p := range res.Kept {
+				fmt.Fprintf(out, "   %s: restored on the hub; your local file was left alone (ignored or secret on this box)\n", p)
+			}
 			return nil
 		},
 	}

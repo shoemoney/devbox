@@ -65,7 +65,7 @@ func TestRestoreWholeTree(t *testing.T) {
 	}
 
 	// Restore v1.
-	res, err := Restore(c, root, "proj", "", snap1.Snapshot, "", "host", 1, ig, guard, nil)
+	res, err := Restore(c, root, "proj", "", "", snap1.Snapshot, "", "host", 1, ig, guard, nil)
 	if err != nil {
 		t.Fatalf("restore: %v", err)
 	}
@@ -133,7 +133,7 @@ func TestRestorePreservesUncommittedEdit(t *testing.T) {
 	// Uncommitted local edit: v3 on disk, never pushed (head is still v2).
 	writeFile(t, root, "main.go", "v3 UNCOMMITTED\n")
 
-	if _, err := Restore(c, root, "proj", "", snap1.Snapshot, "", "host", 1, ig, guard, nil); err != nil {
+	if _, err := Restore(c, root, "proj", "", "", snap1.Snapshot, "", "host", 1, ig, guard, nil); err != nil {
 		t.Fatalf("restore: %v", err)
 	}
 
@@ -190,7 +190,7 @@ func TestRestoreSinglePath(t *testing.T) {
 	}
 
 	// Restore only a.txt to v1; b.txt must keep its v2 content.
-	if _, err := Restore(c, root, "proj", "", snap1.Snapshot, "a.txt", "host", 1, ig, guard, nil); err != nil {
+	if _, err := Restore(c, root, "proj", "", "", snap1.Snapshot, "a.txt", "host", 1, ig, guard, nil); err != nil {
 		t.Fatalf("restore a.txt: %v", err)
 	}
 	if got := readFile(t, root, "a.txt"); got != "a-v1\n" {
@@ -201,7 +201,7 @@ func TestRestoreSinglePath(t *testing.T) {
 	}
 
 	// A path not in the snapshot is rejected without writing anything.
-	if _, err := Restore(c, root, "proj", "", snap1.Snapshot, "ghost.txt", "host", 1, ig, guard, nil); err == nil {
+	if _, err := Restore(c, root, "proj", "", "", snap1.Snapshot, "ghost.txt", "host", 1, ig, guard, nil); err == nil {
 		t.Fatal("restoring a path absent from the snapshot should error")
 	}
 }

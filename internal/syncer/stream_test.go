@@ -424,7 +424,7 @@ func TestRestoreClearsPendingForRestoredPath(t *testing.T) {
 	if err := (withheld{"file.txt": true}).save(src, "s", ""); err != nil {
 		t.Fatal(err)
 	}
-	res, err := Restore(c, src, "s", "", s0.Snapshot, "", "source", 1, nil, nil, nil)
+	res, err := Restore(c, src, "s", "", "", s0.Snapshot, "", "source", 1, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -10,6 +10,9 @@ All notable changes to devbox. Newest first. Dates are release dates.
 - `devbox-hub token --hub <url>` prints the same one-line install, join and background-service command the dashboard shows. Without `--hub` it still prints the bare token.
 - Resource budget harness (`scripts/perf-budget.sh`, method in `docs/resource-budget-method.md`) with blob and watcher benchmarks.
 ### Fixed
+- `devbox restore` on a box that is behind no longer undoes other boxes' work. It used to push the box's whole tree on top of the current head, which reverted or deleted their newer changes. A single-path restore now changes only that path; a whole-share restore is built from the current head. Your other unsynced edits are no longer pushed by the restore; the next sync sends them.
+- A restore that raced another push used to be silently dropped. It is now recomputed on the new head.
+- A restore no longer overwrites this box's ignored or secret files, and is refused on a read-only mount.
 - A directory replaced by a symlink no longer stalls its mount (every push was refused as a mass delete), and hub files are no longer written through it to wherever it points. Files behind a link stay on the hub and return when the link is removed; to delete them everywhere, delete the directory, let it sync, then create the link.
 - A symlink pointing at a looping or unreadable directory no longer aborts the sync.
 - `devbox restore` keeps your uncommitted edits as conflict copies even when the restore itself fails partway.

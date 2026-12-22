@@ -597,7 +597,7 @@ func TestLinkRestoreAndDeploy(t *testing.T) {
 	guard, _ := secret.New(nil)
 
 	// An uncommitted retarget survives a restore as a conflict link.
-	if _, err := Restore(a.c, a.root, "s", "", v1, "", "a", 7, ig, guard, nil); err != nil {
+	if _, err := Restore(a.c, a.root, "s", "", "", v1, "", "a", 7, ig, guard, nil); err != nil {
 		t.Fatal(err)
 	}
 	a.wantLink("l", "f")
@@ -614,7 +614,7 @@ func TestLinkRestoreAndDeploy(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.link("l", "d/x") // not committed
-	if _, err := Restore(a.c, a.root, "s", "", v1, "l", "a", 8, ig, guard, nil); err != nil {
+	if _, err := Restore(a.c, a.root, "s", "", "", v1, "l", "a", 8, ig, guard, nil); err != nil {
 		t.Fatal(err)
 	}
 	a.wantLink("l", "f")

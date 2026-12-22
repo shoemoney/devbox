@@ -5,6 +5,7 @@ package manifest
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -18,6 +19,9 @@ import (
 	"github.com/shoemoney/devbox/internal/ignore"
 	"github.com/shoemoney/devbox/internal/secret"
 )
+
+// ErrChanged reports a file that was edited while a manifest was being built.
+var ErrChanged = errors.New("file changed while hashing")
 
 // Entry is one regular file in a manifest (or a symlink stub, see links.go). Path is forward-slash, relative to root.
 type Entry struct {
@@ -183,7 +187,7 @@ func BuildWithSources(root string, ig *ignore.Matcher, guard *secret.Guard) (Man
 				return serr
 			}
 			if !sameIdentity(info, after) {
-				return fmt.Errorf("file changed while hashing: %s", rel)
+				return fmt.Errorf("%w: %s", ErrChanged, rel)
 			}
 		}
 		next[rel] = cachedFile{info: info, chunks: cs, scanned: started}

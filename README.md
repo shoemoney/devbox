@@ -447,6 +447,12 @@ probes the host-network API, so it must be replaced for tailnet-only mode.
 | `devbox invite revoke <token>` | Revoke a pending invite before it is redeemed |
 | `devbox members <share>` | List memberships |
 
+`devbox restore` adds a new snapshot on top of the current one, so it can be
+undone and is safe on a box that is behind. With a path, only that path changes.
+Without one, the mounted tree matches the snapshot; bytes that exist nowhere in
+history are kept as `.conflict-*` copies. Files this box ignores are not
+overwritten on disk. Read-only mounts cannot restore: use `devbox deploy`.
+
 Hub administration includes `token`, `readonly`, `revoke`, `member`, `principal`,
 `share ls`, `device ls`, `backup`, `fsck`, and `gc`. Run `<command> --help` for
 arguments. Memberships support viewer, editor, admin, and owner roles; this

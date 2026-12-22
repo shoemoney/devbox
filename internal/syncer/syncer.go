@@ -29,6 +29,7 @@ type Result struct {
 	Files    int      // files in the manifest
 	Conflict bool     // hub rejected the push: device is behind head (pull + reconcile)
 	Vetoed   bool     // a pre-push hook aborted the push
+	Kept     []string // restore only: changed on the hub, local copy left alone (ignored or secret here)
 }
 
 // Push builds a manifest of root (filtered by ig + guard), uploads any blobs the
