@@ -46,6 +46,12 @@ type PullResult struct {
 //
 // Never destroys a byte: every losing local edit becomes a conflict copy.
 func Pull(c *transport.Client, root, share, subpath, base, host string, now int64, ig *ignore.Matcher, guard *secret.Guard, hk *hooks.Runner) (result PullResult, retErr error) {
+	// One real folder for the whole call: a mount symlink pointed elsewhere
+	// halfway must not have one folder read and another one changed.
+	root, err := manifest.RealRoot(root)
+	if err != nil {
+		return PullResult{}, err
+	}
 	var w withheld
 	var unlock func() // set while the mount lock is held
 	// finishLock saves the withheld list and gives up the lock, once.
@@ -520,6 +526,12 @@ type DeployResult struct {
 // Bytes that are in neither the snapshot, the share's head nor base (the
 // snapshot this mount last had, "" if unknown) are kept as conflict copies.
 func Deploy(c *transport.Client, root, share, subpath, base, snapshot, host string, now int64, ig *ignore.Matcher, guard *secret.Guard) (DeployResult, error) {
+	// One real folder for the whole call: a mount symlink pointed elsewhere
+	// halfway must not have one folder read and another one changed.
+	root, err := manifest.RealRoot(root)
+	if err != nil {
+		return DeployResult{}, err
+	}
 	full, err := fetchManifest(c, snapshot)
 	if err != nil {
 		return DeployResult{}, err
@@ -873,6 +885,10 @@ func ConflictBackoff(attempt int) time.Duration {
 // the merged local state; retries if the hub advanced underneath. Returns the new
 // base snapshot and the pull result.
 func Sync(c *transport.Client, root, share, subpath, base, host string, now int64, ig *ignore.Matcher, guard *secret.Guard, hk *hooks.Runner) (string, PullResult, error) {
+	root, err := manifest.RealRoot(root)
+	if err != nil {
+		return base, PullResult{}, err
+	}
 	saved := base // Pull needs the base the caller really holds, also on retry
 	for attempt := 0; attempt < MaxConflictRetries; attempt++ {
 		pr, err := Pull(c, root, share, subpath, saved, host, now, ig, guard, hk)

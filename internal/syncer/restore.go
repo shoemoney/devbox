@@ -39,6 +39,12 @@ import (
 // Nothing else on this box is pushed or pulled. The next sync does that, merging
 // from the unchanged base. A bad onlyPath errors without changing anything.
 func Restore(c *transport.Client, root, share, subpath, base, snapshot, onlyPath, host string, now int64, ig *ignore.Matcher, guard *secret.Guard, hk *hooks.Runner) (Result, error) {
+	// One real folder for the whole call: a mount symlink pointed elsewhere
+	// halfway must not have one folder read and another one changed.
+	root, err := manifest.RealRoot(root)
+	if err != nil {
+		return Result{}, err
+	}
 	for attempt := 0; ; attempt++ {
 		res, err := restoreOnce(c, root, share, subpath, base, snapshot, onlyPath, host, now, ig, guard, hk)
 		// The head moved past what the pre-push hook saw: ask it again.

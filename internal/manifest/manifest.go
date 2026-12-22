@@ -8,8 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -92,12 +94,23 @@ func RealRoot(root string) (string, error) {
 
 // Forget releases a mount's hash metadata when its daemon worker stops.
 func Forget(root string) {
-	root, err := RealRoot(root)
-	if err != nil {
-		return
+	gone := []string{}
+	if real, err := RealRoot(root); err == nil {
+		gone = append(gone, real)
+	} else { // its folder is gone, so its real name is too: drop every folder that is
+		caches.Lock()
+		roots := slices.Collect(maps.Keys(caches.roots))
+		caches.Unlock()
+		for _, r := range roots {
+			if _, err := os.Stat(r); err != nil {
+				gone = append(gone, r)
+			}
+		}
 	}
 	caches.Lock()
-	delete(caches.roots, root)
+	for _, r := range gone {
+		delete(caches.roots, r)
+	}
 	caches.Unlock()
 }
 

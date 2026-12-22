@@ -40,6 +40,12 @@ type Result struct {
 // so a partial mount can push without dropping the rest of the share.
 // parent is the device's last-known head ("" if none).
 func Push(c *transport.Client, root, share, subpath string, ig *ignore.Matcher, guard *secret.Guard, parent string, hk *hooks.Runner) (Result, error) {
+	// One real folder for the whole call: a mount symlink pointed elsewhere
+	// halfway must not have one folder read and another one changed.
+	root, err := manifest.RealRoot(root)
+	if err != nil {
+		return Result{}, err
+	}
 	// Read the tree while no other process is rewriting it.
 	unlock, err := lockMount(root)
 	if err != nil {

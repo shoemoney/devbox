@@ -4,7 +4,7 @@ All notable changes to devbox. Newest first. Dates are release dates.
 
 ## [Unreleased]
 ### Fixed
-- **A mount whose own folder is a symlink no longer deletes its files from the hub.** Such a mount looked empty: a read-write box deleted the share's files for everyone, and on a read-only box deletions never arrived. In 2.6.3 and earlier too. A mount folder that points nowhere (for example an unmounted drive) is now an error instead of an empty mount.
+- **A mount whose own folder is a symlink no longer deletes its files from the hub.** Such a mount looked empty: a read-write box deleted the share's files for everyone, and on a read-only box deletions never arrived. In 2.6.3 and earlier too. A mount folder that points nowhere (for example an unmounted drive) is now an error instead of an empty mount. Pointing the symlink elsewhere during a sync is safe too: each sync stays with the folder it started in.
 
 ## [2.7.1] — 2026-12-22
 ### Fixed
