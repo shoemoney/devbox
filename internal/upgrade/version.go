@@ -51,6 +51,13 @@ func Compare(a, b string) (int, bool) {
 	return cmp.Or(cmp.Compare(x.phase, y.phase), cmp.Compare(x.commits, y.commits), cmp.Compare(x.suffix, y.suffix)), true
 }
 
+// IsDevelopment reports a build that cannot be placed among releases: not a
+// version at all, or one with a suffix that is not "commits after a tag".
+func IsDevelopment(s string) bool {
+	v, ok := parseVersion(s)
+	return !ok || v.phase == 0
+}
+
 // IsRelease reports whether s is a plain vMAJOR.MINOR.PATCH.
 func IsRelease(s string) bool {
 	v, ok := parseVersion(s)

@@ -4,7 +4,7 @@ All notable changes to devbox. Newest first. Dates are release dates.
 
 ## [Unreleased]
 ### Added
-- `devbox upgrade` and `devbox-hub upgrade` replace the running binary with a release asset after checking its SHA-256 (a release without `SHA256SUMS` is refused), keep the old one as `.previous`, restart the installed background service and roll back by themselves if it does not come back. `--check`, `--version vX.Y.Z`, `--release-url`, `--rollback`, `--yes` and `--json`. Nothing upgrades on its own.
+- `devbox upgrade` and `devbox-hub upgrade` replace the running binary with a release asset after checking its SHA-256 (a release without `SHA256SUMS` is refused), keep the old one as `.previous`, restart the installed background service and roll back by themselves if it does not come back. Nothing downloaded runs before you confirm, and the hub saves its database before each swap so a failed upgrade restores both. `--check`, `--version vX.Y.Z`, `--release-url`, `--rollback`, `--yes` and `--json`. Nothing upgrades on its own.
 - The hub shows what each box runs: `devbox-hub device ls` (and `--json`) and `GET /api/clients` carry `client_version`, `client_os`, `client_arch` and `update_available`. Boxes on 2.6.3 or older show as unknown. The hub database moves to schema version 10.
 - `devbox doctor` warns when a newer release exists; turn it off with `[update] disable_check = true` in `config.toml`.
 - `devbox-hub version --schema` prints the newest database version that build opens.

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -24,22 +25,39 @@ func newHubUpgrade(t *testing.T) (*hubUpgrade, string) {
 	}
 	db.Close()
 	return &hubUpgrade{data: data, dataSet: true, goos: "linux", systemDir: t.TempDir(), userDir: t.TempDir(),
+		run:  func(string, ...string) ([]byte, error) { return []byte("inactive\n"), errors.New("exit 3") },
 		wait: 300 * time.Millisecond, settle: time.Millisecond}, data
+}
+
+// restart runs the service part of an upgrade without a binary swap.
+func (h *hubUpgrade) restart(ctx context.Context, target, want string) (string, error) {
+	c, err := h.begin(ctx, target, upgrade.Previous{Version: "v1.0.0", Schema: meta.SchemaVersion()})
+	if err != nil {
+		return "", err
+	}
+	defer c.Close()
+	return c.Start(ctx, want)
 }
 
 func TestHubRollbackRefusesNewerSchema(t *testing.T) {
 	h, _ := newHubUpgrade(t)
-	if err := h.allowPrevious(upgrade.Previous{Schema: meta.SchemaVersion()}); err != nil {
+	if err := h.schemaFits("/x/devbox-hub", meta.SchemaVersion()); err != nil {
 		t.Fatal(err)
 	}
 	for _, schema := range []int{0, meta.SchemaVersion() - 1} {
-		err := h.allowPrevious(upgrade.Previous{Schema: schema})
-		if err == nil || !strings.Contains(err.Error(), "Options:") || !strings.Contains(err.Error(), "restore the backup") {
+		err := h.schemaFits("/x/devbox-hub", schema)
+		if err == nil || !strings.Contains(err.Error(), "Options:") || !strings.Contains(err.Error(), "pre-upgrade") {
 			t.Fatal(schema, err)
 		}
 	}
-	h.data = t.TempDir() // wrong --data must not wave a rollback through
-	if err := h.allowPrevious(upgrade.Previous{Schema: meta.SchemaVersion()}); err == nil || !strings.Contains(err.Error(), "--data") {
+	// A hub that never started has no database: rollback is allowed.
+	h.data = t.TempDir()
+	if err := h.schemaFits("/x/devbox-hub", meta.SchemaVersion()); err != nil {
+		t.Fatal(err)
+	}
+	// A guessed location does not wave anything through.
+	h.data, h.dataSet = filepath.Join(t.TempDir(), "absent"), false
+	if err := h.schemaFits("/x/devbox-hub", meta.SchemaVersion()); err == nil || !strings.Contains(err.Error(), "--data") {
 		t.Fatal(err)
 	}
 }
@@ -47,12 +65,45 @@ func TestHubRollbackRefusesNewerSchema(t *testing.T) {
 func TestHubDataComesFromUnit(t *testing.T) {
 	h, _ := newHubUpgrade(t)
 	h.data, h.dataSet = "./devbox-hub-data", false
-	os.WriteFile(filepath.Join(h.systemDir, "devbox-hub.service"), []byte("[Service]\nWorkingDirectory=/srv\nExecStart=/srv/devbox-hub serve --data \\\n  hubdata --listen 0.0.0.0:8088\n"), 0o600)
-	if got := h.database(); got != filepath.Join("/srv", "hubdata", "devbox-hub.db") {
-		t.Fatal(got)
+	unit := filepath.Join(h.systemDir, "devbox-hub.service")
+	os.WriteFile(unit, []byte("[Service]\nWorkingDirectory=/srv\nExecStart=@/srv/devbox-hub hub serve --data \\\n  hubdata --listen 0.0.0.0:8088\n"), 0o600)
+	got, err := h.database("/srv/devbox-hub")
+	if err != nil || got != filepath.Join("/srv", "hubdata", "devbox-hub.db") {
+		t.Fatal(got, err)
 	}
-	if !strings.Contains(h.advice(), "devbox-hub backup") {
-		t.Fatal(h.advice())
+	if !strings.Contains(h.advice("/srv/devbox-hub"), "devbox-hub backup") {
+		t.Fatal(h.advice("/srv/devbox-hub"))
+	}
+	// Drop-ins override the unit.
+	os.MkdirAll(unit+".d", 0o700)
+	os.WriteFile(filepath.Join(unit+".d", "x.conf"), []byte("[Service]\nExecStart=\nExecStart=/srv/devbox-hub serve --data=/var/hub\n"), 0o600)
+	if got, err := h.database("/srv/devbox-hub"); err != nil || got != filepath.Join("/var/hub", "devbox-hub.db") {
+		t.Fatal(got, err)
+	}
+	// Two inactive candidates that disagree are refused.
+	os.WriteFile(filepath.Join(h.userDir, "devbox-hub.service"), []byte("[Service]\nExecStart=/srv/devbox-hub serve --data /other\n"), 0o600)
+	if _, err := h.database("/srv/devbox-hub"); err == nil || !strings.Contains(err.Error(), "disagree") {
+		t.Fatal(err)
+	}
+	// The running one wins over a leftover, and --data may not contradict it.
+	h.run = func(_ string, args ...string) ([]byte, error) {
+		if args[0] == "--user" {
+			return []byte("inactive"), errors.New("exit 3")
+		}
+		return []byte("active"), nil
+	}
+	if got, err := h.database("/srv/devbox-hub"); err != nil || got != filepath.Join("/var/hub", "devbox-hub.db") {
+		t.Fatal(got, err)
+	}
+	h.data, h.dataSet = "/other", true
+	if _, err := h.database("/srv/devbox-hub"); err == nil || !strings.Contains(err.Error(), "running service") {
+		t.Fatal(err)
+	}
+	// Specifiers only systemd can expand are not guessed at.
+	h.dataSet = false
+	os.WriteFile(filepath.Join(unit+".d", "x.conf"), []byte("[Service]\nExecStart=\nExecStart=/srv/devbox-hub serve --data %h/hub\n"), 0o600)
+	if _, err := h.database("/srv/devbox-hub"); err == nil || !strings.Contains(err.Error(), "--data") {
+		t.Fatal(err)
 	}
 }
 
@@ -60,21 +111,22 @@ func TestHubRestart(t *testing.T) {
 	reply := "ok v2.0.0\n"
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte(reply)) }))
 	defer ts.Close()
-	h, _ := newHubUpgrade(t)
+	h, data := newHubUpgrade(t)
 	var calls []string
 	h.run = func(name string, args ...string) ([]byte, error) {
 		calls = append(calls, name+" "+strings.Join(args, " "))
-		return nil, nil
+		return []byte("active\n"), nil
 	}
 	exe := filepath.Join(t.TempDir(), "devbox-hub")
 	os.WriteFile(exe, nil, 0o700)
-	unit := "[Service]\nExecStart=\"" + exe + "\" serve --listen " + strings.TrimPrefix(ts.URL, "http://") + "\n"
+	unit := "[Service]\nExecStart=\"" + exe + "\" serve --data " + data + " --listen " + strings.TrimPrefix(ts.URL, "http://") + "\n"
 	os.WriteFile(filepath.Join(h.userDir, "devbox-hub.service"), []byte(unit), 0o600)
 
 	if note, err := h.restart(context.Background(), exe, "v2.0.0"); err != nil || !strings.Contains(note, "healthy") {
 		t.Fatal(note, err, calls)
 	}
-	if !strings.Contains(strings.Join(calls, "\n"), "systemctl --user restart devbox-hub.service") {
+	all := strings.Join(calls, "\n")
+	if !strings.Contains(all, "systemctl --user stop devbox-hub.service") || !strings.Contains(all, "systemctl --user start devbox-hub.service") {
 		t.Fatal(calls)
 	}
 	reply = "ok v1.0.0\n" // the old process still answering
@@ -84,12 +136,38 @@ func TestHubRestart(t *testing.T) {
 	if note, err := h.restart(context.Background(), "/other/devbox-hub", "v2.0.0"); err != nil || !strings.Contains(note, "Restart the hub") {
 		t.Fatal(note, err)
 	}
+	// Tailnet only, with a local dashboard: that is a real endpoint.
+	dash := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte(`{"hub":{"version":"v2.0.0"}}`)) }))
+	defer dash.Close()
+	os.WriteFile(filepath.Join(h.userDir, "devbox-hub.service"), []byte("[Service]\nExecStart="+exe+" serve --data "+data+" --tailscale --dashboard --dashboard-addr "+strings.TrimPrefix(dash.URL, "http://")+"\n"), 0o600)
+	if note, err := h.restart(context.Background(), exe, "v2.0.0"); err != nil || !strings.Contains(note, "healthy") {
+		t.Fatal(note, err)
+	}
 	// A system unit without root: tell, do not try.
 	os.Remove(filepath.Join(h.userDir, "devbox-hub.service"))
 	os.WriteFile(filepath.Join(h.systemDir, "devbox-hub.service"), []byte(unit), 0o600)
 	calls = nil
-	if note, err := h.restart(context.Background(), exe, "v2.0.0"); err != nil || !strings.Contains(note, "sudo systemctl restart") || len(calls) != 1 {
-		t.Fatal(note, err, calls)
+	note, err := h.restart(context.Background(), exe, "v2.0.0")
+	if err != nil || !strings.Contains(note, "sudo systemctl restart") {
+		t.Fatal(note, err)
+	}
+	for _, c := range calls {
+		if strings.Contains(c, " stop ") || strings.Contains(c, " start ") {
+			t.Fatal(calls)
+		}
+	}
+}
+
+func TestHubUnderSudoNamesTheUsersService(t *testing.T) {
+	h, data := newHubUpgrade(t)
+	home := t.TempDir()
+	h.root, h.sudo = true, &upgrade.Invoker{Name: "ada", UID: "1001", Home: home}
+	dir := filepath.Join(home, ".config", "systemd", "user")
+	os.MkdirAll(dir, 0o700)
+	os.WriteFile(filepath.Join(dir, "devbox-hub.service"), []byte("[Service]\nExecStart=/opt/devbox-hub serve --data "+data+"\n"), 0o600)
+	note, err := h.restart(context.Background(), "/opt/devbox-hub", "v2.0.0")
+	if err != nil || !strings.Contains(note, "sudo -u ada XDG_RUNTIME_DIR=/run/user/1001 systemctl --user restart devbox-hub.service") || !strings.Contains(note, "unverified") {
+		t.Fatal(note, err)
 	}
 }
 

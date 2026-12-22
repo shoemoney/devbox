@@ -9,6 +9,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -39,6 +40,7 @@ type clientService struct {
 	daemonPid            func() int  // 0 when no daemon runs
 	answers              func() bool // the control socket replies
 	wait, settle         time.Duration
+	sudo                 *upgrade.Invoker
 }
 
 func hostService() (clientService, error) {
@@ -69,6 +71,7 @@ func hostService() (clientService, error) {
 			return err == nil
 		},
 		wait: 30 * time.Second, settle: 3 * time.Second,
+		sudo: upgrade.SudoInvoker(),
 	}, nil
 }
 
@@ -116,12 +119,12 @@ func (s clientService) find(exe string) (found installedService, reason string) 
 			}
 			unit = string(out)
 			active = strings.HasPrefix(strings.TrimSpace(unit), "Running")
-			restart = [][]string{{"powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "Stop-ScheduledTask -TaskName " + servicePS(name) + "; Start-ScheduledTask -TaskName " + servicePS(name)}}
+			restart = [][]string{{"powershell.exe", "-NoProfile", "-NonInteractive", "-Command", windowsRestart(name)}}
 		default:
 			continue
 		}
 		switch {
-		case !unitRuns(unit, exe):
+		case !unitRuns(unit, exe, s.goos):
 			reason = fmt.Sprintf("The service %s starts a different binary, so it was not restarted. Run devbox service install to point it at %s.", name, exe)
 		case !active:
 			reason = fmt.Sprintf("The service %s is installed but not running; it starts on the new version next time.", name)
@@ -138,11 +141,11 @@ func (s clientService) powershell(script string) ([]byte, error) {
 
 // unitRuns reports whether a unit, plist or task starts exe, directly or
 // through a symlink.
-func unitRuns(unit, exe string) bool {
+func unitRuns(unit, exe, goos string) bool {
 	for _, field := range strings.FieldsFunc(unit, func(r rune) bool { return r == '\n' || r == '\r' || r == '"' || r == '<' || r == '>' || r == '=' }) {
 		for _, p := range []string{field, strings.TrimSuffix(field, " start")} {
 			p = strings.NewReplacer(`%%`, `%`, `$$`, `$`, `&amp;`, `&`, `&#39;`, `'`, `\\`, `\`).Replace(strings.TrimSpace(p))
-			if p == exe || runtime.GOOS == "windows" && strings.EqualFold(p, exe) {
+			if p == exe || goos == "windows" && strings.EqualFold(p, exe) {
 				return true
 			}
 			if resolved, err := filepath.EvalSymlinks(p); err == nil && filepath.IsAbs(p) && resolved == exe {
@@ -153,8 +156,61 @@ func unitRuns(unit, exe string) bool {
 	return false
 }
 
+// windowsRestart waits for the task to stop before starting it: Stop returns at
+// once, and Task Scheduler drops a start while the old instance still runs.
+func windowsRestart(name string) string {
+	n := servicePS(name)
+	return `$ErrorActionPreference='Stop'; Stop-ScheduledTask -TaskName ` + n +
+		`; $until=(Get-Date).AddSeconds(30); while ((Get-ScheduledTask -TaskName ` + n + `).State -eq 'Running') { if ((Get-Date) -gt $until) { throw 'the task did not stop' }; Start-Sleep -Milliseconds 250 }` +
+		`; Start-ScheduledTask -TaskName ` + n
+}
+
+// windowsProcesses lists other processes running a binary named like exe.
+func (s clientService) windowsProcesses(exe string) (map[int]bool, bool) {
+	base := exe[strings.LastIndexAny(exe, `\/`)+1:]
+	base = strings.TrimSuffix(base, ".exe")
+	out, err := s.powershell(fmt.Sprintf(`Get-Process -Name %s -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne %d } | ForEach-Object { $_.Id }; exit 0`, servicePS(base), os.Getpid()))
+	if err != nil {
+		return nil, false
+	}
+	pids := map[int]bool{}
+	for _, f := range strings.Fields(string(out)) {
+		if pid, err := strconv.Atoi(f); err == nil {
+			pids[pid] = true
+		}
+	}
+	return pids, true
+}
+
+// underSudo names the commands for the person behind sudo, whose session and
+// services this process cannot see.
+func (s clientService) underSudo() string {
+	u := s.sudo
+	dir := filepath.Join(u.Home, ".config", "devbox")
+	var cmds []string
+	for _, name := range []string{serviceName(dir), "devbox"} {
+		switch s.goos {
+		case "linux":
+			if _, err := os.Stat(filepath.Join(u.Home, ".config", "systemd", "user", name+".service")); err == nil {
+				cmds = append(cmds, fmt.Sprintf("sudo -u %s XDG_RUNTIME_DIR=/run/user/%s systemctl --user restart %s.service", u.Name, u.UID, name))
+			}
+		case "darwin":
+			if _, err := os.Stat(filepath.Join(u.Home, "Library", "LaunchAgents", "ai.shoemoney."+name+".plist")); err == nil {
+				cmds = append(cmds, fmt.Sprintf("sudo -u %s launchctl kickstart -k gui/%s/ai.shoemoney.%s", u.Name, u.UID, name))
+			}
+		}
+	}
+	if len(cmds) == 0 {
+		cmds = []string{fmt.Sprintf("sudo -u %s devbox stop, then start it again as %s", u.Name, u.Name)}
+	}
+	return fmt.Sprintf("Installed, not restarted and unverified: sudo cannot see %s's session. Run:\n  %s", u.Name, strings.Join(cmds, "\n  "))
+}
+
 // restart restarts the daemon's service and waits for the new process to answer.
 func (s clientService) restart(ctx context.Context, exe string) (string, error) {
+	if s.sudo != nil {
+		return s.underSudo(), nil
+	}
 	svc, reason := s.find(exe)
 	if svc.name == "" {
 		if s.daemonPid() > 0 {
@@ -163,15 +219,33 @@ func (s clientService) restart(ctx context.Context, exe string) (string, error) 
 		return reason, nil
 	}
 	old := s.daemonPid()
+	var before map[int]bool
+	listed := false
+	if s.goos == "windows" {
+		before, listed = s.windowsProcesses(exe)
+	}
 	for _, c := range svc.restart {
 		if out, err := s.run(c[0], c[1:]...); err != nil {
 			return "", fmt.Errorf("restart %s: %w: %s", svc.name, err, strings.TrimSpace(string(out)))
 		}
 	}
 	healthy := func() (int, bool) {
-		if s.goos == "windows" { // no control socket or pid probe there: ask the task
+		if s.goos == "windows" { // no control socket there: a running task with a new process
 			out, err := s.powershell(`(Get-ScheduledTask -TaskName ` + servicePS(svc.name) + `).State`)
-			return 0, err == nil && strings.TrimSpace(string(out)) == "Running"
+			if err != nil || strings.TrimSpace(string(out)) != "Running" {
+				return 0, false
+			}
+			if !listed {
+				return 0, true
+			}
+			now, ok := s.windowsProcesses(exe)
+			newest := 0
+			for pid := range now {
+				if !before[pid] {
+					newest = max(newest, pid)
+				}
+			}
+			return newest, ok && newest > 0
 		}
 		pid := s.daemonPid()
 		return pid, pid > 0 && pid != old && s.answers()
@@ -183,6 +257,9 @@ func (s clientService) restart(ctx context.Context, exe string) (string, error) 
 			// A crash loop can answer once; require the same process to stay up.
 			time.Sleep(s.settle)
 			if again, still := healthy(); still && again == pid {
+				if s.goos == "windows" && !listed {
+					return fmt.Sprintf("Task %s restarted; health is unverified (processes cannot be listed). Check with devbox status.", svc.name), nil
+				}
 				return fmt.Sprintf("Service %s restarted and answering.", svc.name), nil
 			}
 		}

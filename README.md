@@ -738,21 +738,33 @@ devbox upgrade --rollback              # back to the binary it replaced
 devbox-hub upgrade --data ./hub-data   # same for the hub; prints the backup command first
 ```
 
-The new binary must match the release's `SHA256SUMS` (a release without that
-file is refused) and must run before it replaces anything. Downloads use HTTPS,
-except from loopback. The old binary stays beside the new one as `.previous`.
-The installed background service is restarted and checked; if it does not come
-back, the old binary is restored. Without a service, restart it yourself
-(`devbox stop`, then `devbox start`). A system-level hub unit needs root to
-restart. Older releases are installed only with `--version`. `--release-url` or
+The download must match the release's `SHA256SUMS` (a release without that file
+is refused). `SHA256SUMS` comes from the same host as the binary, so it protects
+against a corrupted or truncated download, not against a compromised release
+host: releases are not signed. Nothing downloaded runs until you confirm; it
+must then run and report a version before it replaces anything. Downloads use
+HTTPS, except from loopback. The old binary stays beside the new one as
+`.previous`, and a `.lock` file there keeps two upgrades apart. The installed
+background service is restarted and checked; if it does not come back, the old
+binary is restored. When the check is not possible (a tailnet-only hub without a
+local dashboard, say) the command says health is unverified. Without a service,
+restart it yourself (`devbox stop`, then `devbox start`). A system-level hub unit
+needs root to restart, and under `sudo` the command prints how to restart your
+own user service. Older releases are installed only with `--version`. `--release-url` or
 `DEVBOX_RELEASE_URL` points at a mirror, and `--yes` skips the question.
 Nothing upgrades on its own; `devbox doctor` only tells you, and
 `[update] disable_check = true` in `config.toml` stops that. A Docker hub is
 upgraded by rebuilding the image.
 
-Hub databases only migrate forward. `devbox-hub upgrade --rollback` refuses when
+Hub databases only migrate forward. Before each swap `devbox-hub upgrade` stops
+the service it manages and saves `devbox-hub.db.pre-upgrade-*` beside the
+database. If the new hub migrated the database and then fails its health check,
+the binary and that backup are restored together; the migrated database is kept
+as `devbox-hub.db.newer-*`. Remove old copies when you no longer need them.
+
+A later `devbox-hub upgrade --rollback` does not restore data: it refuses when
 the database is newer than the previous binary can open. To go back anyway, stop
-the hub, restore the backup taken before the upgrade over `devbox-hub.db`
+the hub, keep a copy of the database, restore a backup over `devbox-hub.db`
 (delete its `-wal` and `-shm` files), then roll back. Changes made since that
 backup are lost.
 

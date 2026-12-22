@@ -103,7 +103,7 @@ func (h *harness) untouched(t *testing.T) {
 	t.Helper()
 	h.holds(t, h.target, h.app.Current)
 	entries, _ := os.ReadDir(filepath.Dir(h.target))
-	if len(entries) != 1 {
+	if len(entries) != 1 && !(len(entries) == 2 && entries[1].Name() == filepath.Base(h.target)+".lock") {
 		t.Fatalf("left files behind: %v", entries)
 	}
 }
@@ -197,7 +197,7 @@ func TestFailedRestartRollsBack(t *testing.T) {
 		t.Fatalf("restarts = %s", got)
 	}
 
-	h.app.AllowPrevious = func(Previous) error { return errors.New("schema too new") }
+	h.app.Begin = func(context.Context, string, Previous) (Change, error) { return stuck{h.app, h.target}, nil }
 	_, err = h.run("", "--yes", "--release-url", url)
 	if err == nil || !strings.Contains(err.Error(), "Not rolled back") {
 		t.Fatal(err)
@@ -271,7 +271,7 @@ func TestConfirmation(t *testing.T) {
 	}
 	h.untouched(t)
 	// With advice (the hub), Enter cancels.
-	h.app.Advice = func() string { return "BACK UP FIRST" }
+	h.app.Advice = func(string) string { return "BACK UP FIRST" }
 	if out, err := h.run("\n", "--release-url", url); err != nil || !strings.Contains(out, "BACK UP FIRST") {
 		t.Fatal(out, err)
 	}
@@ -295,3 +295,18 @@ func TestUnwritableDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// stuck is a change whose data cannot be restored.
+type stuck struct {
+	a      App
+	target string
+}
+
+func (s stuck) Start(ctx context.Context, v string) (string, error) {
+	return s.a.Restart(ctx, s.target, v)
+}
+func (stuck) Revert(context.Context) (string, error) {
+	return "", errors.New("schema too new")
+}
+func (stuck) Abort(context.Context) {}
+func (stuck) Close()                {}

@@ -179,11 +179,40 @@ func FileSHA256(path string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// Staged is a verified binary waiting beside its target.
-type Staged struct{ Path, Version string }
+// Staged is a checksum-verified binary waiting beside its target. Version is
+// empty until Probe runs it, which callers do only after the user agreed.
+type Staged struct {
+	Path, Version string
+	Schema        int // set by a hub's AllowStaged
+}
+
+// Probe runs the staged binary to learn its version.
+func (s *Staged) Probe(ctx context.Context, program string) (err error) {
+	s.Version, err = BinaryVersion(ctx, s.Path, program)
+	return err
+}
 
 // Remove discards the staged file (a no-op once installed).
 func (s Staged) Remove() { _ = os.Remove(s.Path) }
+
+// writeError explains a directory this user cannot write.
+func writeError(target string, err error) error {
+	if errors.Is(err, fs.ErrPermission) || errors.Is(err, syscall.EROFS) {
+		return fmt.Errorf("cannot write to %s: %w\nOptions: [1 recommended] rerun this command with sudo (Windows: an elevated terminal); [2] reinstall into a directory you own (install.sh --bin-dir ~/.local/bin); [3] keep the current version", filepath.Dir(target), err)
+	}
+	return err
+}
+
+var errBusy = errors.New("another upgrade of this binary is running")
+
+// Lock serializes upgrades and rollbacks of one binary.
+func Lock(target string) (func(), error) {
+	release, err := lockFile(target + ".lock")
+	if errors.Is(err, errBusy) {
+		return nil, fmt.Errorf("%w\nOptions: [1 recommended] wait for it to finish, then retry; [2] keep the current version", err)
+	}
+	return release, writeError(target, err)
+}
 
 func tempBinary(target, goos string) (*os.File, error) {
 	pattern := ".devbox-upgrade-*"
@@ -191,10 +220,7 @@ func tempBinary(target, goos string) (*os.File, error) {
 		pattern += ".exe"
 	}
 	f, err := os.CreateTemp(filepath.Dir(target), pattern)
-	if errors.Is(err, fs.ErrPermission) || errors.Is(err, syscall.EROFS) {
-		return nil, fmt.Errorf("cannot write to %s: %w\nOptions: [1 recommended] rerun this command with sudo (Windows: an elevated terminal); [2] reinstall into a directory you own (install.sh --bin-dir ~/.local/bin); [3] keep the current version", filepath.Dir(target), err)
-	}
-	return f, err
+	return f, writeError(target, err)
 }
 
 // fill writes r into a new temp file beside target, giving it target's mode.
@@ -257,8 +283,8 @@ func BinaryVersion(ctx context.Context, path, program string) (string, error) {
 	return f[1], nil
 }
 
-// Stage downloads the asset beside target, verifies its checksum and only then
-// runs it to learn its version.
+// Stage downloads the asset beside target and verifies its checksum. It does
+// not run it.
 func (s Source) Stage(ctx context.Context, target string) (Staged, error) {
 	want, err := s.Checksum(ctx)
 	if err != nil {
@@ -278,10 +304,6 @@ func (s Source) Stage(ctx context.Context, target string) (Staged, error) {
 		st.Remove()
 		return Staged{}, fmt.Errorf("checksum mismatch for %s (expected %s, got %s), refusing to install", s.Asset(), want, got)
 	}
-	if st.Version, err = BinaryVersion(ctx, path, s.Program); err != nil {
-		st.Remove()
-		return Staged{}, err
-	}
 	return st, nil
 }
 
@@ -297,32 +319,47 @@ func PreviousPath(target string) string { return target + ".previous" }
 
 func previousMeta(target string) string { return PreviousPath(target) + ".json" }
 
-// ReadPrevious reports what --rollback would restore.
+// ReadPrevious reports what --rollback would restore. The record beside the
+// binary is advisory: what the binary can do is asked of the binary.
 func ReadPrevious(target string) (Previous, error) {
 	var p Previous
 	if _, err := os.Stat(PreviousPath(target)); err != nil {
 		return p, fmt.Errorf("no previous version to roll back to (%w)\nOptions: [1 recommended] install a chosen release with upgrade --version vX.Y.Z; [2] keep the current version", err)
 	}
-	b, err := os.ReadFile(previousMeta(target))
-	if errors.Is(err, fs.ErrNotExist) {
-		return p, nil
+	if b, err := os.ReadFile(previousMeta(target)); err == nil {
+		_ = json.Unmarshal(b, &p)
 	}
-	if err != nil {
-		return p, err
-	}
-	return p, json.Unmarshal(b, &p)
+	return p, nil
 }
 
 // Install moves staged over target, keeping the old binary as .previous.
 func Install(goos, target, staged string, old Previous) error {
+	// Drop the old record first, so it can never describe another binary.
+	_ = os.Remove(previousMeta(target))
 	if err := swap(goos, target, staged); err != nil {
 		return err
 	}
-	b, _ := json.Marshal(old)
-	if err := os.WriteFile(previousMeta(target), b, 0o644); err != nil {
-		return fmt.Errorf("installed, but could not record the previous version: %w", err)
-	}
+	writePrevious(target, old)
 	return nil
+}
+
+func writePrevious(target string, p Previous) {
+	b, _ := json.Marshal(p)
+	f, err := os.CreateTemp(filepath.Dir(target), ".devbox-previous-*")
+	if err != nil {
+		return
+	}
+	_, err = f.Write(b)
+	_ = f.Chmod(0o644)
+	if e := f.Close(); err == nil {
+		err = e
+	}
+	if err == nil {
+		err = os.Rename(f.Name(), previousMeta(target))
+	}
+	if err != nil {
+		_ = os.Remove(f.Name())
+	}
 }
 
 func swap(goos, target, staged string) error {
@@ -351,8 +388,7 @@ func swap(goos, target, staged string) error {
 		return nil
 	}
 	// Elsewhere copy the old binary out, so target never disappears.
-	tmp := prev + ".tmp"
-	_ = os.Remove(tmp)
+	tmp := fmt.Sprintf("%s.tmp-%d-%d", prev, os.Getpid(), time.Now().UnixNano())
 	if err := os.Link(target, tmp); err != nil {
 		f, err := os.Open(target)
 		if err != nil {
@@ -372,8 +408,8 @@ func swap(goos, target, staged string) error {
 	return os.Rename(staged, target)
 }
 
-// StagePrevious copies .previous to a temp file and checks that it still runs.
-func StagePrevious(ctx context.Context, goos, target, program string) (Staged, error) {
+// StagePrevious copies .previous to a temp file.
+func StagePrevious(goos, target string) (Staged, error) {
 	f, err := os.Open(PreviousPath(target))
 	if err != nil {
 		return Staged{}, err
@@ -383,12 +419,7 @@ func StagePrevious(ctx context.Context, goos, target, program string) (Staged, e
 	if err != nil {
 		return Staged{}, err
 	}
-	st := Staged{Path: path}
-	if st.Version, err = BinaryVersion(ctx, path, program); err != nil {
-		st.Remove()
-		return Staged{}, err
-	}
-	return st, nil
+	return Staged{Path: path}, nil
 }
 
 // Executable is the running binary with symlinks resolved.

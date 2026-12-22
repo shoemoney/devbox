@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"runtime"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -23,18 +25,53 @@ type App struct {
 
 	// Restart restarts the installed background service on the given version and
 	// verifies it. An error means it did not come back. The note says what
-	// happened, or how to restart by hand.
+	// happened, or how to restart by hand. Used when Begin is nil.
 	Restart func(ctx context.Context, target, version string) (note string, err error)
+	// Begin brackets the swap for programs that must stop their service and save
+	// data first. old describes the binary being replaced.
+	Begin func(ctx context.Context, target string, old Previous) (Change, error)
 	// Advice is printed before the confirmation; when set, the default is No.
-	Advice func() string
-	// AllowStaged vetoes installing a downloaded binary.
-	AllowStaged func(ctx context.Context, st Staged) error
-	// AllowPrevious vetoes restoring the previous binary.
-	AllowPrevious func(p Previous) error
+	Advice func(target string) string
+	// AllowStaged vetoes installing a downloaded binary; explicit means the user
+	// named the version.
+	AllowStaged func(ctx context.Context, target string, st *Staged, explicit bool) error
+	// AllowPrevious vetoes a manual rollback to the previous binary.
+	AllowPrevious func(ctx context.Context, target string, st *Staged) error
 
 	// Test seams; zero values mean the real executable and terminal.
 	Target string
 	TTY    func() bool
+}
+
+// Change is one binary replacement in progress.
+type Change interface {
+	// Start runs after a swap: start the service on version and verify it.
+	Start(ctx context.Context, version string) (note string, err error)
+	// Revert runs after a failed Start, before the old binary goes back: stop the
+	// service and restore data. The note says what was restored.
+	Revert(ctx context.Context) (note string, err error)
+	// Abort restarts what Begin stopped when nothing was swapped.
+	Abort(ctx context.Context)
+	Close()
+}
+
+type restartOnly struct {
+	a      App
+	target string
+}
+
+func (r restartOnly) Start(ctx context.Context, v string) (string, error) {
+	return r.a.Restart(ctx, r.target, v)
+}
+func (restartOnly) Revert(context.Context) (string, error) { return "", nil }
+func (restartOnly) Abort(context.Context)                  {}
+func (restartOnly) Close()                                 {}
+
+func (a App) begin(ctx context.Context, target string) (Change, error) {
+	if a.Begin == nil {
+		return restartOnly{a, target}, nil
+	}
+	return a.Begin(ctx, target, Previous{Version: a.Current, Schema: a.Schema})
 }
 
 type result struct {
@@ -114,6 +151,13 @@ func (a App) run(cmd *cobra.Command, f flags) (result, error) {
 			return r, err
 		}
 	}
+	if !f.check {
+		release, err := Lock(target)
+		if err != nil {
+			return r, err
+		}
+		defer release()
+	}
 	if f.rollback {
 		return a.rollback(ctx, cmd, f, target, out)
 	}
@@ -169,35 +213,67 @@ func (a App) run(cmd *cobra.Command, f flags) (result, error) {
 		return r, err
 	}
 	defer st.Remove()
-	r.Latest = st.Version
-	if f.version != "" {
-		if c, ok := Compare(st.Version, f.version); !ok || c != 0 {
-			return r, fmt.Errorf("asked for %s but the release holds %s, refusing to install", f.version, st.Version)
-		}
-	} else if c, ok := Compare(st.Version, a.Current); st.Version == a.Current || ok && c <= 0 {
-		r.UpdateAvailable = false
-		return done("up-to-date", newerNote(a.Program, a.Current, st.Version, c))
+	say("🔐 checksum verified: %s", src.Asset())
+	// Nothing downloaded runs before this answer.
+	to := f.version
+	if to == "" && known {
+		to = latest
 	}
-	say("🔐 checksum verified: %s %s", a.Program, st.Version)
-	if a.AllowStaged != nil {
-		if err := a.AllowStaged(ctx, st); err != nil {
-			return r, err
-		}
+	if to == "" {
+		to = "this download (the release does not state its version)"
 	}
-	if ok, err := a.confirm(cmd, f, out, fmt.Sprintf("replace %s %s with %s", a.Program, a.Current, st.Version)); err != nil {
+	if ok, err := a.confirm(cmd, f, out, target, fmt.Sprintf("replace %s %s with %s", a.Program, a.Current, to)); err != nil {
 		return r, err
 	} else if !ok {
 		return done("cancelled", "Nothing changed.")
 	}
+	if err := st.Probe(ctx, a.Program); err != nil {
+		return r, err
+	}
+	r.Latest = st.Version
+	if _, ok := parseVersion(st.Version); !ok {
+		return r, fmt.Errorf("the new binary reports %q, which is not a version that can be compared, refusing to install", st.Version)
+	}
+	switch c, ok := Compare(st.Version, a.Current); {
+	case f.version != "":
+		if c, _ := Compare(st.Version, f.version); c != 0 {
+			return r, fmt.Errorf("asked for %s but the release holds %s, refusing to install", f.version, st.Version)
+		}
+	case st.Version == a.Current || ok && c <= 0:
+		r.UpdateAvailable = false
+		return done("up-to-date", newerNote(a.Program, a.Current, st.Version, c))
+	case known && st.Version != latest:
+		return r, fmt.Errorf("the release says it is %s but the binary reports %s, refusing to install", latest, st.Version)
+	}
+	if a.AllowStaged != nil {
+		if err := a.AllowStaged(ctx, target, &st, f.version != ""); err != nil {
+			return r, err
+		}
+	}
+
+	defer holdSignals()()
+	ch, err := a.begin(ctx, target)
+	if err != nil {
+		return r, err
+	}
+	defer ch.Close()
 	if err := Install(runtime.GOOS, target, st.Path, Previous{Version: a.Current, Schema: a.Schema}); err != nil {
+		ch.Abort(ctx)
 		return r, err
 	}
 	say("✅ installed %s (previous kept at %s)", st.Version, PreviousPath(target))
-	note, err := a.Restart(ctx, target, st.Version)
+	note, err := ch.Start(ctx, st.Version)
 	if err != nil {
-		return r, a.undo(ctx, target, st.Version, err)
+		return r, a.undo(ctx, ch, target, st, err)
 	}
 	return done("upgraded", note)
+}
+
+// holdSignals keeps an interrupt from leaving a service stopped half way.
+func holdSignals() func() {
+	signals := []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP}
+	signal.Ignore(signals...)
+	return func() { signal.Reset(signals...) }
 }
 
 func newerNote(program, current, latest string, c int) string {
@@ -208,33 +284,29 @@ func newerNote(program, current, latest string, c int) string {
 }
 
 // undo restores the previous binary after the service failed to come back.
-func (a App) undo(ctx context.Context, target, failed string, cause error) error {
-	manual := fmt.Sprintf("the service did not come back on %s: %v", failed, cause)
-	if a.AllowPrevious != nil {
-		p, err := ReadPrevious(target)
-		if err == nil {
-			err = a.AllowPrevious(p)
-		}
-		if err != nil {
-			return fmt.Errorf("%s\nNot rolled back automatically: %w", manual, err)
-		}
+func (a App) undo(ctx context.Context, ch Change, target string, failed Staged, cause error) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
+	defer cancel()
+	manual := fmt.Sprintf("the service did not come back on %s: %v", failed.Version, cause)
+	restored, err := ch.Revert(ctx)
+	if err != nil {
+		return fmt.Errorf("%s\nNot rolled back automatically: %w", manual, err)
 	}
-	st, err := StagePrevious(ctx, runtime.GOOS, target, a.Program)
+	st, err := StagePrevious(runtime.GOOS, target)
 	if err == nil {
 		defer st.Remove()
 		err = swap(runtime.GOOS, target, st.Path)
 	}
 	if err != nil {
-		return fmt.Errorf("%s\nROLLBACK FAILED: %w\nOptions: [1 recommended] copy %s over %s and restart the service; [2] reinstall with install.sh", manual, err, PreviousPath(target), target)
+		return fmt.Errorf("%s\n%s\nROLLBACK FAILED: %w\nOptions: [1 recommended] copy %s over %s and restart the service; [2] reinstall with install.sh", manual, restored, err, PreviousPath(target), target)
 	}
 	// .previous now holds the failed build; keep its record truthful.
-	b, _ := json.Marshal(Previous{Version: failed})
-	_ = os.WriteFile(previousMeta(target), b, 0o644)
-	note, rerr := a.Restart(ctx, target, st.Version)
+	writePrevious(target, Previous{Version: failed.Version, Schema: failed.Schema})
+	note, rerr := ch.Start(ctx, a.Current)
 	if rerr != nil {
-		return fmt.Errorf("%s\nrolled back to %s, but the service still does not answer: %w\nOptions: [1 recommended] check the service logs; [2] run %s in the foreground to see the error", manual, st.Version, rerr, a.Program)
+		return fmt.Errorf("%s\nrolled back to %s, but the service still does not answer: %w\n%s\nOptions: [1 recommended] check the service logs; [2] run %s in the foreground to see the error", manual, a.Current, rerr, restored, a.Program)
 	}
-	return fmt.Errorf("%s\nrolled back to %s automatically. %s\nOptions: [1 recommended] check the service logs before retrying; [2] keep %s", manual, st.Version, note, st.Version)
+	return fmt.Errorf("%s\nrolled back to %s automatically. %s %s\nOptions: [1 recommended] check the service logs before retrying; [2] keep %s", manual, a.Current, restored, note, a.Current)
 }
 
 func (a App) rollback(ctx context.Context, cmd *cobra.Command, f flags, target string, out io.Writer) (result, error) {
@@ -243,29 +315,43 @@ func (a App) rollback(ctx context.Context, cmd *cobra.Command, f flags, target s
 	if err != nil {
 		return r, err
 	}
-	if a.AllowPrevious != nil {
-		if err := a.AllowPrevious(p); err != nil {
-			return r, err
-		}
-	}
-	st, err := StagePrevious(ctx, runtime.GOOS, target, a.Program)
+	st, err := StagePrevious(runtime.GOOS, target)
 	if err != nil {
 		return r, err
 	}
 	defer st.Remove()
-	r.Latest = st.Version
-	if ok, err := a.confirm(cmd, f, out, fmt.Sprintf("roll %s back from %s to %s", a.Program, a.Current, st.Version)); err != nil {
+	to := p.Version
+	if to == "" {
+		to = "the previous binary"
+	}
+	if ok, err := a.confirm(cmd, f, out, target, fmt.Sprintf("roll %s back from %s to %s", a.Program, a.Current, to)); err != nil {
 		return r, err
 	} else if !ok {
 		r.Action, r.Note = "cancelled", "Nothing changed."
 		fmt.Fprintln(out, r.Note)
 		return r, nil
 	}
+	if err := st.Probe(ctx, a.Program); err != nil {
+		return r, err
+	}
+	r.Latest = st.Version
+	if a.AllowPrevious != nil {
+		if err := a.AllowPrevious(ctx, target, &st); err != nil {
+			return r, err
+		}
+	}
+	defer holdSignals()()
+	ch, err := a.begin(ctx, target)
+	if err != nil {
+		return r, err
+	}
+	defer ch.Close()
 	if err := Install(runtime.GOOS, target, st.Path, Previous{Version: a.Current, Schema: a.Schema}); err != nil {
+		ch.Abort(ctx)
 		return r, err
 	}
 	fmt.Fprintf(out, "↩️  restored %s\n", st.Version)
-	note, err := a.Restart(ctx, target, st.Version)
+	note, err := ch.Start(ctx, st.Version)
 	if err != nil {
 		return r, fmt.Errorf("restored %s, but the service did not come back: %w\nOptions: [1 recommended] check the service logs; [2] %s upgrade --rollback to return to %s", st.Version, err, a.Program, a.Current)
 	}
@@ -274,9 +360,11 @@ func (a App) rollback(ctx context.Context, cmd *cobra.Command, f flags, target s
 	return r, nil
 }
 
-func (a App) confirm(cmd *cobra.Command, f flags, out io.Writer, what string) (bool, error) {
+func (a App) confirm(cmd *cobra.Command, f flags, out io.Writer, target, what string) (bool, error) {
+	advice := ""
 	if a.Advice != nil {
-		fmt.Fprintln(out, a.Advice())
+		advice = a.Advice(target)
+		fmt.Fprintln(out, advice)
 	}
 	if f.yes {
 		return true, nil
@@ -291,7 +379,7 @@ func (a App) confirm(cmd *cobra.Command, f flags, out io.Writer, what string) (b
 	noPrompt := func() error {
 		extra := ""
 		if a.Advice != nil {
-			extra = "\n" + a.Advice()
+			extra = "\n" + advice
 		}
 		return fmt.Errorf("confirmation needed to %s, and there is no prompt here%s\nOptions: [1 recommended] rerun in a terminal; [2] add --yes; [3] keep the current version", what, extra)
 	}
