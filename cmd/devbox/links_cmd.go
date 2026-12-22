@@ -137,38 +137,13 @@ func prepareDowngradeCmd() *cobra.Command {
 			if pid, running := runningPid(dir); running {
 				return fmt.Errorf("the daemon is running (pid %d); nothing was changed\nnext (recommended): devbox stop, then run this again\nor leave this version installed", pid)
 			}
-			d, err := config.LoadDaemon(dir)
+			all, err := prepareMounts(dir, undo)
 			if err != nil {
 				return err
 			}
-			scan, err := newLinkScan(dir)
-			if err != nil {
-				return err
-			}
-			all := []mountDowngrade{}
 			failed := false
-			for _, m := range d.Mounts {
-				md := mountDowngrade{Share: m.Share, Local: m.Local}
-				ig, err := scan.ignore(m)
-				if err == nil && undo {
-					var kept []string
-					md.Removed, kept, err = syncer.UndoDowngrade(m.Local, ig, scan.guard)
-					for _, p := range kept {
-						md.Failed = append(md.Failed, p+": changed since it was written, so it was kept. next (recommended): compare it with the link, then delete the one you do not want")
-					}
-				} else if err == nil {
-					var c *transport.Client
-					if !m.Pinned {
-						c = transport.New(m.Hub)
-						c.SetBearer(d.Bearer)
-					}
-					md.Downgrade, err = syncer.PrepareDowngrade(c, m.Local, m.Share, m.Subpath, ig, scan.guard)
-				}
-				if err != nil {
-					md.Error = err.Error()
-				}
-				failed = failed || md.Error != "" || len(md.Failed) > 0
-				all = append(all, md)
+			for _, m := range all {
+				failed = failed || m.Error != "" || len(m.Failed) > 0
 			}
 			out := cmd.OutOrStdout()
 			if asJSON {
@@ -208,4 +183,65 @@ func prepareDowngradeCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&asJSON, "json", false, "emit machine-readable JSON")
 	cmd.Flags().BoolVar(&undo, "undo", false, "remove the stub files again (staying on this version)")
 	return cmd
+}
+
+// prepareMounts writes (or with undo removes) the stub files of every mount.
+func prepareMounts(dir string, undo bool) ([]mountDowngrade, error) {
+	d, err := config.LoadDaemon(dir)
+	if err != nil {
+		return nil, err
+	}
+	scan, err := newLinkScan(dir)
+	if err != nil {
+		return nil, err
+	}
+	all := []mountDowngrade{}
+	for _, m := range d.Mounts {
+		md := mountDowngrade{Share: m.Share, Local: m.Local}
+		ig, err := scan.ignore(m)
+		if err == nil && undo {
+			var kept []string
+			md.Removed, kept, err = syncer.UndoDowngrade(m.Local, ig, scan.guard)
+			for _, p := range kept {
+				md.Failed = append(md.Failed, p+": changed since it was written, so it was kept. next (recommended): compare it with the link, then delete the one you do not want")
+			}
+		} else if err == nil {
+			var c *transport.Client
+			if !m.Pinned {
+				c = transport.New(m.Hub)
+				c.SetBearer(d.Bearer)
+			}
+			md.Downgrade, err = syncer.PrepareDowngrade(c, m.Local, m.Share, m.Subpath, ig, scan.guard)
+		}
+		if err != nil {
+			md.Error = err.Error()
+		}
+		all = append(all, md)
+	}
+	return all, nil
+}
+
+// unpreparedMounts names the mounts whose links an old daemon would delete.
+func unpreparedMounts() (left []string, _ error) {
+	dir, err := config.Dir()
+	if err != nil {
+		return nil, err
+	}
+	d, err := config.LoadDaemon(dir)
+	if err != nil || len(d.Mounts) == 0 {
+		return nil, err
+	}
+	scan, err := newLinkScan(dir)
+	if err != nil {
+		return nil, err
+	}
+	for _, m := range d.Mounts {
+		if syncer.KeepsStubs(m.Local) {
+			if missing, err := scan.missingStubs(m); err == nil && len(missing) == 0 {
+				continue
+			}
+		}
+		left = append(left, m.Local)
+	}
+	return left, nil
 }

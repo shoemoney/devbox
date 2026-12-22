@@ -184,14 +184,10 @@ func publishCmd() *cobra.Command {
 			c := transport.New(d.Hub)
 			c.SetBearer(d.Bearer)
 			c.SetCompress(s.Transfer.Compress) // big initial upload — honor compress over WAN
-			var extraIgnore []string
-			if s.Sync.IgnoreDefaults {
-				extraIgnore = ignore.Defaults // don't upload node_modules/.git/… on publish
-			}
 			if err := c.Publish(share); err != nil {
 				return err
 			}
-			ig, err := syncer.LoadIgnoreWith(root, extraIgnore)
+			ig, err := syncer.LoadIgnoreWith(root, ignore.WithDefaults(nil, s.Sync.IgnoreDefaults))
 			if err != nil {
 				return err
 			}
@@ -264,7 +260,11 @@ func mountCmd() *cobra.Command {
 
 			c := transport.New(d.Hub)
 			c.SetBearer(d.Bearer)
-			ig, err := syncer.LoadIgnoreWith(local, exclude)
+			excludes, err := mountExcludes(dir, exclude)
+			if err != nil {
+				return err
+			}
+			ig, err := syncer.LoadIgnoreWith(local, excludes)
 			if err != nil {
 				return err
 			}
@@ -286,7 +286,7 @@ func mountCmd() *cobra.Command {
 				newBase = pr.Base
 			} else {
 				g := &daemon.Guard{Dir: dir, Host: host, Secret: guard, Logf: func(f string, a ...any) { fmt.Fprintf(cmd.ErrOrStderr(), f+"\n", a...) }}
-				newBase, pr, err = g.Sync(c, config.Mount{Share: share, Subpath: subpath, Local: local, Hub: d.Hub}, st[key], time.Now().UnixNano(), exclude, nil)
+				newBase, pr, err = g.Sync(c, config.Mount{Share: share, Subpath: subpath, Local: local, Hub: d.Hub}, st[key], time.Now().UnixNano(), excludes, nil)
 			}
 			if err != nil {
 				return err
@@ -315,6 +315,15 @@ func mountCmd() *cobra.Command {
 // loadGuard builds the secret guard with the user's extra_patterns from config.toml,
 // so CLI upload paths block the same secrets the daemon does. Missing settings → defaults;
 // unreadable settings fail, as in the daemon, so no opt-out is silently lost.
+// mountExcludes is what this box ignores in a mount beyond .devignore.
+func mountExcludes(dir string, exclude []string) ([]string, error) {
+	s, err := config.LoadSettings(dir)
+	if err != nil {
+		return nil, fmt.Errorf("reading %s: %w\nnext (recommended): fix config.toml and retry", filepath.Join(dir, "config.toml"), err)
+	}
+	return ignore.WithDefaults(exclude, s.Sync.IgnoreDefaults), nil
+}
+
 func loadGuard(dir string) (*secret.Guard, error) {
 	s, err := config.LoadSettings(dir)
 	if err != nil {
@@ -530,7 +539,11 @@ func restoreCmd() *cobra.Command {
 
 			c := transport.New(d.Hub)
 			c.SetBearer(d.Bearer)
-			ig, err := syncer.LoadIgnoreWith(m.Local, m.Exclude)
+			excludes, err := mountExcludes(dir, m.Exclude)
+			if err != nil {
+				return err
+			}
+			ig, err := syncer.LoadIgnoreWith(m.Local, excludes)
 			if err != nil {
 				return err
 			}
@@ -766,7 +779,11 @@ func deployCmd() *cobra.Command {
 
 			c := transport.New(d.Hub)
 			c.SetBearer(d.Bearer)
-			ig, err := syncer.LoadIgnoreWith(m.Local, m.Exclude)
+			excludes, err := mountExcludes(dir, m.Exclude)
+			if err != nil {
+				return err
+			}
+			ig, err := syncer.LoadIgnoreWith(m.Local, excludes)
 			if err != nil {
 				return err
 			}

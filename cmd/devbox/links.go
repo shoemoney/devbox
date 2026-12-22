@@ -34,11 +34,7 @@ func (s linkScan) ignore(m config.Mount) (*ignore.Matcher, error) {
 	if _, err := os.Stat(m.Local); err != nil {
 		return nil, err
 	}
-	excludes := append([]string{}, m.Exclude...)
-	if s.defaults {
-		excludes = append(excludes, ignore.Defaults...)
-	}
-	return syncer.LoadIgnoreWith(m.Local, excludes)
+	return syncer.LoadIgnoreWith(m.Local, ignore.WithDefaults(m.Exclude, s.defaults))
 }
 
 // list applies the same settings and filters as the daemon.
@@ -193,6 +189,8 @@ func printUnwritten(out io.Writer, root string, guard *secret.Guard, skipped []s
 	for _, p := range skipped {
 		q, stub := manifest.LinkPath(p)
 		switch {
+		case ignore.CheckPath(p) != nil:
+			fmt.Fprintf(out, "⚠️  not written (%v)\n     next (recommended): rename or remove it on the box that added it\n     or leave it: it stays on the hub and no box writes it\n", ignore.CheckPath(p))
 		case guard != nil && (guard.Blocked(p) || (stub && guard.Blocked(q))):
 			fmt.Fprintf(out, "⚠️  not written (the secret guard protects it): %s\n     next (recommended): leave your file as it is; it stays on this box only\n     or move it aside and run the command again\n", p)
 		case manifest.HasLinkParent(root, p) || manifest.IsLink(root, p) || (stub && manifest.IsLink(root, q)):

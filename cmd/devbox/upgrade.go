@@ -28,14 +28,14 @@ func init() {
 func upgradeCmd() *cobra.Command { return upgrade.Command(clientApp(hostService)) }
 
 func clientApp(host func() (clientService, error)) upgrade.App {
-	return upgrade.App{Program: "devbox", Current: version, Caution: linksCaution,
-		Begin: func(_ context.Context, target string, _ upgrade.Previous) (upgrade.Change, error) {
+	return upgrade.App{Program: "devbox", Current: version, Caution: linksCaution, Gate: linksGate(),
+		Begin: func(_ context.Context, target string, old upgrade.Previous) (upgrade.Change, error) {
 			s, err := host()
 			if err != nil {
 				return &clientChange{reason: "Installed. Restart the daemon yourself: devbox stop, then devbox start (" + err.Error() + ")"}, nil
 			}
 			// Find the service now: after a failed start it no longer looks alive.
-			c := &clientChange{s: s, target: target}
+			c := &clientChange{s: s, target: target, old: old.Version}
 			switch {
 			case s.sudo != nil:
 				c.reason = s.underSudo()
@@ -46,9 +46,39 @@ func clientApp(host func() (clientService, error)) upgrade.App {
 		}}
 }
 
-// linksCaution guards a downgrade below the first release that syncs symlinks.
+// predatesLinks reports a release without symlink sync. Its daemon reads a
+// synced link as a deleted file.
+func predatesLinks(v string) bool {
+	c, ok := upgrade.Compare(v, "v2.7.0")
+	return ok && c < 0
+}
+
+const discardLinks = "discard-links-everywhere"
+
+// linksGate refuses such a release until every mount is prepared.
+func linksGate() *upgrade.Gate {
+	return &upgrade.Gate{Flag: discardLinks,
+		Usage: "install a release without symlink sync on unprepared mounts: synced links are DELETED from every box",
+		Refuse: func(to string) error {
+			if !predatesLinks(to) {
+				return nil
+			}
+			left, err := unpreparedMounts()
+			if err == nil && len(left) == 0 {
+				return nil
+			}
+			why := "not prepared: " + strings.Join(left, ", ")
+			if err != nil {
+				why = "could not check the mounts: " + err.Error()
+			}
+			return fmt.Errorf("%s predates symlink sync: its next sync would delete synced links from every box; nothing was changed (%s)\n"+
+				"Options: [1 recommended] devbox stop, then devbox links prepare-downgrade, then run this again; [2] keep the current version; [3] add --%s (the links are deleted from every box)", to, why, discardLinks)
+		}}
+}
+
+// linksCaution warns about a downgrade below the first release that syncs symlinks.
 func linksCaution(to string) string {
-	if c, ok := upgrade.Compare(to, "v2.7.0"); !ok || c >= 0 {
+	if !predatesLinks(to) {
 		return ""
 	}
 	return "⚠️  " + to + " predates symlink sync. Run `devbox links prepare-downgrade` first, or links may be damaged."
@@ -59,6 +89,9 @@ type clientChange struct {
 	target string
 	svc    installedService
 	reason string
+	old    string // the version being replaced
+	ran    bool   // a daemon with symlink sync was started
+	stuck  error  // why the old daemon must not be started
 }
 
 func (c *clientChange) Start(ctx context.Context, want string) (string, error) {
@@ -68,11 +101,77 @@ func (c *clientChange) Start(ctx context.Context, want string) (string, error) {
 		}
 		return c.reason, nil
 	}
+	if !predatesLinks(want) {
+		c.ran = true
+	} else if c.stuck != nil {
+		return "", fmt.Errorf("the daemon was left stopped, because starting %s now could delete your links on every box: %w\n"+
+			"Run, in this order: devbox links prepare-downgrade, then devbox start (or reinstall the newer release)", want, c.stuck)
+	}
 	return c.s.restartService(ctx, c.svc, c.target, want)
 }
-func (*clientChange) Revert(context.Context) (string, error) { return "", nil }
-func (*clientChange) Abort(context.Context)                  {}
-func (*clientChange) Close()                                 {}
+
+// Revert runs after the new daemon failed, before the old binary goes back. If
+// that one predates symlink sync and a newer daemon ran, stop the service and
+// prepare the mounts, so the old daemon finds stubs and not links.
+func (c *clientChange) Revert(context.Context) (string, error) {
+	if !c.ran || !predatesLinks(c.old) || c.svc.name == "" {
+		return "", nil
+	}
+	if c.stuck = c.s.stopService(&c.svc); c.stuck == nil {
+		c.stuck = prepareForOldDaemon()
+	}
+	if c.stuck != nil {
+		return "The new daemon was stopped; the mounts could not be prepared.", nil
+	}
+	return "The new daemon was stopped and every mount prepared for the old release.", nil
+}
+
+// stopService stops svc and waits for its daemon to exit.
+func (s clientService) stopService(svc *installedService) error {
+	var stop []string
+	switch s.goos {
+	case "linux":
+		stop = []string{"systemctl", "--user", "stop", svc.name + ".service"}
+	case "darwin":
+		label := "ai.shoemoney." + svc.name
+		stop = []string{"launchctl", "bootout", "gui/" + s.uid + "/" + label}
+		// Unloaded now, so starting it again loads it first.
+		svc.restart = append([][]string{{"launchctl", "bootstrap", "gui/" + s.uid, filepath.Join(s.home, "Library", "LaunchAgents", label+".plist")}}, svc.restart...)
+	default:
+		stop = []string{"powershell.exe", "-NoProfile", "-NonInteractive", "-Command", `Stop-ScheduledTask -TaskName ` + servicePS(svc.name)}
+	}
+	if out, err := s.run(stop[0], stop[1:]...); err != nil {
+		return fmt.Errorf("could not stop %s: %w: %s", svc.name, err, strings.TrimSpace(string(out)))
+	}
+	for deadline := time.Now().Add(s.wait); s.goos != "windows" && s.daemonPid() > 0; time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			return errors.New("the daemon did not exit after stopping " + svc.name)
+		}
+	}
+	return nil
+}
+
+func prepareForOldDaemon() error {
+	dir, err := config.Dir()
+	if err != nil {
+		return err
+	}
+	all, err := prepareMounts(dir, false)
+	if err != nil {
+		return err
+	}
+	for _, m := range all {
+		if m.Error != "" {
+			return fmt.Errorf("%s: %s", m.Local, m.Error)
+		}
+		if len(m.Failed) > 0 {
+			return fmt.Errorf("%s: %s", m.Local, strings.Join(m.Failed, "; "))
+		}
+	}
+	return nil
+}
+func (*clientChange) Abort(context.Context) {}
+func (*clientChange) Close()                {}
 
 // clientService is what restarting the background daemon needs from the host.
 type clientService struct {
