@@ -37,6 +37,22 @@ assert.equal(openProblems(null).length,0);
 assert.equal(endText({recovered:true}),"Recovered");
 assert.equal(endText({recovered:false}),"Ended, no longer reported");
 assert.equal(endText({}),"Ended");
+// whatever a path holds, the shell must get it back as one literal argument
+const run=require("child_process").execFileSync;
+for(const v of ["plain/a.txt","with space.md","it's","say \"hi\"","$(touch pwned)","a\x60id\x60b","x;y|z&w","~/x","*?[a]","-n","<file>",""])
+  assert.equal(run("sh",["-c","printf %s "+shq(v)]).toString(),v);
+for(const v of ["a\nb","a\rb","a\tb","a\u001b[2J","a\u007f","a\u0085b"]) assert.equal(shq(v),null);
+assert.equal(logCmd("proj","my file"),"devbox log proj --path 'my file'");
+assert.equal(logCmd("proj",""),"devbox log proj --files");
+assert.equal(logCmd("proj","a\nb"),null);
+// newest first: n was pushed after the share was restored back to a, so b and c are on a dead branch
+const es=[{id:"n",parent:"a"},{id:"c",parent:"b"},{id:"b",parent:"a"},{id:"a",parent:"z"},{id:"z",parent:""}];
+assert.deepEqual(sinceTarget(es,"c","a"),["c","b"]);
+assert.deepEqual(sinceTarget(es,"n","z"),["n","a"]);
+assert.deepEqual(sinceTarget(es,"n","n"),[]);
+assert.equal(sinceTarget(es,"n","b"),null);
+assert.equal(sinceTarget(es,"a","c"),null);
+assert.equal(sinceTarget(es,"n","missing"),null);
 `
 	f := filepath.Join(t.TempDir(), "v27.js")
 	if err := os.WriteFile(f, []byte(script), 0o600); err != nil {

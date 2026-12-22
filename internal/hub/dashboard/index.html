@@ -367,7 +367,7 @@ html.present .hbtn.pr span{display:inline}
 .pill.ok{color:var(--ok);border-color:rgba(57,255,20,.6);background:#020f04}
 .pill.bad{color:var(--alarm);border-color:rgba(255,61,134,.65);background:#14030b}
 .pill.warn{color:var(--warn);border-color:rgba(255,92,192,.65);background:#12020d}
-.kv{display:grid;grid-template-columns:1fr;gap:0;margin-top:10px}
+.kv{display:grid;grid-template-columns:minmax(0,1fr);gap:0;margin-top:10px}
 .kv>div{flex-wrap:wrap;display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-top:1px solid var(--edge);font-size:var(--t-body);align-items:baseline}
 .kv dt{color:var(--ink3);flex:none;font:600 var(--t-label) var(--mono)}
 .kv dd{flex:1 1 9ch;text-align:right;min-width:0;overflow-wrap:break-word;font-variant-numeric:tabular-nums;font-weight:600}
@@ -547,6 +547,7 @@ html.present .hbtn.pr span{display:inline}
 .asg .ctl{grid-column:1/-1;display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px}
 .asg .opts{grid-column:1/-1;margin-top:8px}
 .asg[data-state=removed]{opacity:.6}
+@media (max-width:379px){.asg{grid-template-columns:auto minmax(0,1fr)}.asg .an{white-space:normal;overflow-wrap:anywhere}.asg .ar{grid-column:2;grid-row:auto;justify-content:flex-start;max-width:none}.asg .ap{grid-column:2}}
 .asg .ctl .seg button{padding:0 12px}.asg .ctl .btn.sm{padding:0 14px}
 .pill i.d{display:inline-block;width:9px;height:9px;border-radius:50%;background:currentColor;margin-right:8px;animation:beat 1.5s ease-in-out infinite}
 .pill.sync{color:var(--up);border-color:rgba(0,255,156,.6);background:#01100a}
@@ -657,10 +658,12 @@ html.present .hbtn.pr span{display:inline}
   .tabs a{flex-direction:row;gap:10px;min-height:52px;padding:0 20px;font-size:var(--t-label)}
   .tabs a[aria-current=page]::after{top:auto;bottom:-13px;left:18%;right:18%}
   .tabs a svg{width:22px;height:22px}
-  #v-front{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(400px,1fr);gap:18px;align-items:start}
+  #v-front{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(400px,1fr);grid-template-rows:auto auto auto 1fr;gap:18px;align-items:start}
   #v-front>*{margin:0!important}
-  #v-front .hero{grid-column:1;grid-row:1/4;height:calc(100dvh - 130px);min-height:max(560px,var(--map-min,0px))}
-  #v-front .side{grid-column:2}
+  #v-front .hero{grid-column:1;grid-row:1/5;height:calc(100dvh - 130px);min-height:max(560px,var(--map-min,0px))}
+  #v-front .side,#v-front #alertTop{grid-column:2}
+  .tabs a{padding:0 12px;gap:8px}
+  .tabs a .badge{position:static;flex:none}
   #v-front .stats{grid-column:2;grid-template-columns:repeat(2,1fr)}
   .strip{display:none}
   .hero{min-height:max(560px,var(--map-min,0px))}
@@ -673,6 +676,9 @@ html.present .hbtn.pr span{display:inline}
   .addhero .plus svg{width:56px;height:56px}
   .sheet.wide{width:min(720px,100vw)}
 }
+@media (min-width:1000px) and (max-width:1199px){
+  .top .tabs a svg{display:none}
+}
 @media (min-width:1000px) and (max-width:1499px){
   .brand{flex-shrink:0}
   .top #tourBtn span:not(.sr),html.present .top #presentBtn span{display:none}
@@ -683,7 +689,7 @@ html.present .hbtn.pr span{display:inline}
   .brand small{display:block}
 }
 @media (min-width:1600px){
-  .kv{grid-template-columns:1fr 1fr;column-gap:24px}
+  .kv{grid-template-columns:minmax(0,1fr) minmax(0,1fr);column-gap:24px}
   html{font-size:17px}
   html:not(.present) #v-front{grid-template-columns:minmax(0,1.6fr) minmax(480px,1fr)}
 }
@@ -698,6 +704,8 @@ html.present .hero-foot{height:auto;min-height:128px}
 html.present .now .nf{font-size:1.25rem}
 html.present #v-front{grid-template-rows:auto auto;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr)}
 html.present #app:has(#v-front:not([hidden])){padding-bottom:0}
+html.present #v-front:has(#alertTop:not([hidden])){grid-template-rows:auto auto 1fr}
+html.present #v-front:has(#alertTop:not([hidden])) .hero{grid-row:1/4}
 html.present #v-front .hero{grid-row:1/3;height:calc(100dvh - 120px);background-color:#000502}
 html.present #v-front .crow{grid-template-areas:"st nm rts";min-height:52px;padding:5px 14px}
 html.present #v-front .crow .sub{display:none}
@@ -750,7 +758,8 @@ button.snap:active{transform:scale(.99)}
 .hhead h3{font:800 var(--t-h3) var(--mono);overflow-wrap:anywhere}
 .hhead h3:focus{outline:none}
 .cmdrow{display:flex;flex-wrap:wrap;gap:8px;align-items:stretch;margin-top:8px}
-.cmdrow .cmd{flex:1 1 200px;min-width:0;display:flex;align-items:center}
+.cmdrow .cmd{flex:1 1 200px;min-width:0;word-break:normal;white-space:pre-wrap}
+.cmd .w{display:inline-block;max-width:100%;overflow-wrap:anywhere}
 .cmdrow .btn{flex:0 0 auto}
 .upd{margin-top:12px;padding:12px 14px;border-radius:var(--r1);border:1px solid rgba(198,255,61,.6);background:#0a1202;box-shadow:0 0 22px -10px rgba(198,255,61,.8)}
 .upd b{color:var(--share-transfer);font:800 var(--t-body) var(--mono);display:flex;gap:10px;align-items:center}
@@ -762,7 +771,7 @@ button.snap:active{transform:scale(.99)}
 .abar:active{transform:scale(.99)}
 .abar svg.i{flex:none;color:var(--up)}
 .abar .tx{flex:1;min-width:0}
-.abar .tx small{display:block;color:var(--ink2);font:500 var(--t-label)/1.3 var(--ui);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.abar .tx small{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;overflow-wrap:anywhere;color:var(--ink2);font:500 var(--t-label)/1.3 var(--ui)}
 .abar.bad{border-color:rgba(255,61,134,.75);background:#14030b;color:var(--alarm);box-shadow:0 0 26px -8px rgba(255,61,134,.8)}
 .abar.bad svg.i{color:var(--alarm)}
 .abar.bad:hover{border-color:var(--alarm);box-shadow:0 0 30px -6px rgba(255,61,134,.9)}
@@ -775,7 +784,8 @@ button.snap:active{transform:scale(.99)}
 .alert span{color:var(--ink2);font-size:var(--t-label)}
 .alert .btn{align-self:flex-start}
 .sub-h{font:800 var(--t-h3) var(--mono)}
-.kv{grid-template-columns:minmax(0,1fr)}
+.sheet .sb .confirm-opts{position:sticky;bottom:-22px;z-index:4;background:#010806;padding:8px 0 22px;margin-bottom:-22px;border-top:1px solid var(--edge)}
+@media (max-width:379px){.confirm-opts .opt{min-height:52px;padding:8px 12px}.confirm-opts .opt small{display:none}}
 .kv dd small{display:block;color:var(--ink3);font:500 var(--t-label) var(--ui)}
 </style>
 </head>
@@ -878,7 +888,6 @@ button.snap:active{transform:scale(.99)}
     <div class="stat"><b id="sSn">0</b><span>snapshots</span></div>
     <div class="stat"><b id="sBy">0 B</b><span>stored · up <span id="sUp">0s</span></span></div>
   </div>
-  <div id="alertQuiet" hidden></div>
 </section>
 
 <!-- ============ SETUP: boxes ============ -->
@@ -3044,7 +3053,7 @@ function relText(kind,ts,pre,post){ const sec=(Date.now()-ts)/1000; return (pre|
 function relAttr(kind,ts,pre,post){ return {"data-rel":kind+"|"+ts+"|"+(pre||"")+"|"+(post||"")}; }
 function kvRow(label,val,cls,extra){ return h("div",null,h("dt",{text:label}),h("dd",Object.assign({class:cls||"",text:val},extra||{}))); }
 function updateCard(el,c){
-  const sig=[nameOf(c.id),c.connected,c.revoked,c.remote_address,c.connected_since,c.last_seen,c.bytes_up,c.bytes_down,JSON.stringify(assignmentsOn(c.id)),c.principal,c.up_bps,c.down_bps,S.admin,c.ver,c.os,c.arch,c.upd,c.peer_bytes_in,c.peer_bytes_out].join("|");
+  const sig=[nameOf(c.id),c.connected,c.revoked,c.remote_address,c.connected_since,c.last_seen,c.bytes_up,c.bytes_down,JSON.stringify(assignmentsOn(c.id)),c.principal,c.up_bps,c.down_bps,S.admin,c.ver,c.os,c.arch,c.upd,hubVer(),c.peer_bytes_in,c.peer_bytes_out].join("|");
   if(el._sig===sig) return; el._sig=sig;
   el.className="card"+(c.connected?" on":"")+(c.revoked?" rv":""); el.style.setProperty("--bx",boxCSS(c.id)); clear(el);
   const state=c.revoked?["Revoked","bad"]:c.connected?["Connected","ok"]:["Offline",""];
@@ -3389,7 +3398,7 @@ function refreshDrawerTop(){
   const D=drawer; if(!D) return; const c=S.clients.get(D.id); const E=D.els;
   if(!c){ D.api.setTitle("Unknown box"); clear(E.status); E.status.append(h("span",{class:"pill warn",text:"Not in this hub's list"})); return; }
   D.api.setTitle(nameOf(c.id)); renderBoxShares(D,false);
-  const vSig=[c.hasVer,c.ver,c.os,c.arch,c.upd,c.revoked].join("|");
+  const vSig=[c.hasVer,c.ver,c.os,c.arch,c.upd,c.revoked,hubVer()].join("|");
   if(E._v!==vSig){ E._v=vSig; clear(E.ver); if(c.hasVer) E.ver.append(h("dl",{class:"kv"},...versionRows(c))); if(c.upd&&!c.revoked) E.ver.append(updateNote(c)); E.ver.hidden=!c.hasVer; }
   const stSig=[c.connected,c.revoked,c.remote_address,c.connected_since,S.base].join("|");
   if(E._st!==stSig){ E._st=stSig; clear(E.status);
@@ -4516,7 +4525,7 @@ function startStream(){
   if(DEMO){ setConn("demo"); fake.start(); return; }
   clearTimeout(recTimer); if(es){ try{es.close();}catch(_){} es=null; }
   try{ es=new EventSource("/api/events"); }catch(e){ return scheduleReconnect(); }
-  es.onopen=()=>{ const was=hadDrop; S.net={state:"ok",attempt:0,nextAt:0}; setConn("live"); clearInterval(netTick); netTick=0; mark("banner"); S.reachable=true; if(was){ hadDrop=false; loadAll().catch(()=>{}); if(S.base==="log") fetchLog(); } };
+  es.onopen=()=>{ loadAlerts(); const was=hadDrop; S.net={state:"ok",attempt:0,nextAt:0}; setConn("live"); clearInterval(netTick); netTick=0; mark("banner"); S.reachable=true; if(was){ hadDrop=false; loadAll().catch(()=>{}); if(S.base==="log") fetchLog(); } };
   es.onmessage=m=>{ try{ enqueue(JSON.parse(m.data)); }catch(_){} };
   es.onerror=()=>{ try{es.close();}catch(_){} es=null; scheduleReconnect(); };
 }
@@ -4536,7 +4545,7 @@ const data={
     },9000); }
 };
 window.addEventListener("online",()=>{ if(S.net.state!=="ok") data.retryNow(); });
-document.addEventListener("visibilitychange",()=>{ if(!document.hidden){ mark("hero","clients","feed","stats","setup","banner"); if(!DEMO&&S.net.state==="ok"&&Date.now()-(S.lastLoad||0)>20000) loadAll().catch(()=>{}); else if(S.net.state!=="ok") data.retryNow(); } });
+document.addEventListener("visibilitychange",()=>{ if(!document.hidden){ loadAlerts(); mark("hero","clients","feed","stats","setup","banner"); if(!DEMO&&S.net.state==="ok"&&Date.now()-(S.lastLoad||0)>20000) loadAll().catch(()=>{}); else if(S.net.state!=="ok") data.retryNow(); } });
 
 /* ---- fake hub for ?demo=1 (and the add-a-box mock for ?mockenroll=) ---------------- */
 const fake=(function(){
@@ -4678,7 +4687,7 @@ const fake=(function(){
   }
   function alertsFetch(){
     if(qs.get("oldhub")==="1") return new Response("404 page not found",{status:404});
-    const k=qs.get("alerts"), now=Date.now(), c=R.clients.find(x=>!x.connected&&!x.revoked)||R.clients[0]||{id:"x",name:"studio-mac"}, d=R.clients[1]||c;
+    const k=qs.get("alerts"), now=R.started, c=R.clients[5]||R.clients[0]||{id:"x",name:"studio-mac"}, d=R.clients[1]||c;
     const al=(kind,dev,message,since,extra)=>Object.assign({id:kind+":"+(dev?dev.id:"hub"),kind,device:dev?dev.id:"",device_name:dev?dev.name:"",share:"",subpath:"",message,since,resolved_at:0,muted:false,notified:true},extra||{});
     const none=k==="none";
     return J({enabled:true,webhooks:k==="nohook"?0:1,current:none?[]:[al("offline",c,"has been offline for more than 10m",now-42*60000),al("mount",d,qs.get("hidden")==="1"?"cannot sync studio: permission denied (file names hidden)":"cannot sync studio: open <mount>/a.txt: permission denied",now-9*60000,{share:"studio"}),al("disk",d,"is low on disk space (900 MiB free)",now-3*3600000,{muted:true})],
@@ -4693,7 +4702,7 @@ const fake=(function(){
     if(MOCKSHARES&&isShareApi(p)){ let body={}; try{ body=JSON.parse(opts.body||"{}")||{}; }catch(_){} const r=msFetch(p,m,body); if(r) return r; }
     if(p==="/api/state"&&DEMO){
       const on=R.clients.filter(c=>c.connected&&!c.revoked).length;
-      return J({live:{ts:0,bytes_up:Math.round(R.up),bytes_down:Math.round(R.down),up_bps:0,down_bps:0},rate_history:[],log_errors:0,hub:{version:"v0.9-demo",uptime_s:Math.floor((Date.now()-R.started)/1000)+5400},totals:{devices:R.clients.length,online:on,shares:SHARES.length,snapshots:ri(900,1200),chunks:48211,bytes:Math.round(R.up+R.down+7.4e9)},devices:R.clients.map(c=>({id:c.id,name:c.name,last_seen:c.last_seen,online:c.connected,principal:c.principal,revoked:c.revoked})),shares:SHARES.map((n,i)=>({name:n,head:"abc",snapshots:20+i,members:3,acl_mode:"acl",updated_at:0})),history:[]});
+      return J({live:{ts:0,bytes_up:Math.round(R.up),bytes_down:Math.round(R.down),up_bps:0,down_bps:0},rate_history:[],log_errors:0,hub:{version:"v2.7.1",uptime_s:Math.floor((Date.now()-R.started)/1000)+5400},totals:{devices:R.clients.length,online:on,shares:SHARES.length,snapshots:ri(900,1200),chunks:48211,bytes:Math.round(R.up+R.down+7.4e9)},devices:R.clients.map(c=>({id:c.id,name:c.name,last_seen:c.last_seen,online:c.connected,principal:c.principal,revoked:c.revoked})),shares:SHARES.map((n,i)=>({name:n,head:"abc",snapshots:20+i,members:3,acl_mode:"acl",updated_at:0})),history:[]});
     }
     if(p==="/api/clients"&&m==="GET"&&DEMO) return J(rowsOut());
     if(p.startsWith("/api/clients/")&&m==="DELETE"){
@@ -4731,6 +4740,14 @@ function alertText(a){ const m=String(a.message||""); if(a.device_name) return a
 function openProblems(list){ return (Array.isArray(list)?list:[]).filter(a=>a&&!a.muted); }
 /* only an explicit recovered:true may claim recovery; an older hub does not say */
 function endText(a){ return a.recovered===true?"Recovered":a.recovered===false?"Ended, no longer reported":"Ended"; }
+/* copyable commands: every value is one literal POSIX shell word; a control character means no command at all */
+function shq(v){ v=String(v); if(/[\u0000-\u001f\u007f-\u009f]/.test(v)) return null; return /^[A-Za-z0-9._\/:@%+=,-]+$/.test(v)?v:"'"+v.replace(/'/g,"'\\''")+"'"; }
+function logCmd(share,path){ const n=shq(share), p=path?shq(path):""; return n===null||p===null?null:"devbox log "+n+(path?" --path "+p:" --files"); }
+/* the snapshots between the head and the target, following parents (list order lies after a restore).
+   null when the target is not an ancestor of the head, or the chain is not loaded */
+function sinceTarget(entries,head,target){ const by=new Map(entries.map(e=>[e.id,e])), out=[];
+  for(let id=head;id!==target;){ const e=by.get(id); if(!e||out.length>=entries.length) return null; out.push(id); id=e.parent; }
+  return out; }
 /*v27-pure-end*/
 const UPGRADE_CMD="devbox upgrade";
 const whenText=s=>s?dayTime(s*1000)+" · "+ago(s*1000):"unknown time";
@@ -4746,7 +4763,8 @@ async function hget(path){
   }catch(_){ return {ok:false,status:0,err:"Could not reach the hub. Check that it is running, then try again."}; }
 }
 function cmdRow(cmd,label){
-  const box=h("div",{class:"cmd",text:cmd});
+  if(cmd===null) return h("div",{class:"note warn",text:"No command is offered: the name contains control characters, which are not safe to paste into a terminal."});
+  const box=h("div",{class:"cmd"},...cmd.split(/( )/).map(w=>w===" "||!w?w:h("span",{class:"w",text:w})));
   const b=h("button",{class:"btn sm",type:"button","aria-label":"Copy "+(label||"command"),on:{click:async()=>{
     const ok=await copyText(cmd);
     if(ok) toast("Copied: "+cmd,"ok"); else { selectNode(box); toast("Copy is blocked here. The command is selected: press Ctrl or ⌘ with C.","bad",{ms:8000}); }
@@ -4755,8 +4773,9 @@ function cmdRow(cmd,label){
 }
 
 /* ---- versions ---- */
+const hubVer=()=>{ const v=(S.hub&&S.hub.version)||""; return /^v?\d+\.\d+\.\d+$/.test(v)?v:""; };
 function updateNote(c){
-  return h("div",{class:"upd"},h("b",null,icon("up"),"Update available"),h("p",{text:"Run this on "+nameOf(c.id)+". It checks the download and can be undone with devbox upgrade --rollback."}),cmdRow(UPGRADE_CMD,"upgrade command"));
+  return h("div",{class:"upd"},h("b",null,icon("up"),hubVer()?"Update available: "+hubVer()+" or newer":"Update available"),h("p",{text:"Run this on "+nameOf(c.id)+". It installs the newest release, checks the download and can be undone with devbox upgrade --rollback."}),cmdRow(UPGRADE_CMD,"upgrade command"));
 }
 function versionRows(c){
   if(!c.hasVer) return [];
@@ -4773,13 +4792,15 @@ routeHooks.openHistory=function(name){
   if(S.sh.supported===null) loadShares(); loadAdminFlag();
   const api=openSheet($("#histHost"),{title:"History: "+name,cls:"wide",onClose:()=>{ hist=null; closeOverlayRoute(); }});
   const D=hist={name,api,view:"timeline",entries:[],next:"",head:"",loading:true,busy:false,err:"",old:false,paths:new Map(),gen:0};
-  D.search=h("div"); D.content=h("div",{class:"hhead","aria-live":"polite"});
+  D.search=h("div"); D.content=h("div",{class:"hhead"}); D.details=new Map();
   const pf=pickField({label:"Find a file by its path",free:true,tour:"h-search",placeholder:"Type part of a path, like docs/plan.md",
     items:()=>Array.from(D.paths.keys()).sort().slice(0,200).map(p=>({value:p,label:p})),
     onPick:(v,it)=>{ if(it) showPath(D,v); }});
   D.pf=pf;
   const find=()=>{ const v=pf.get().trim().replace(/^\/+/,""); if(!v){ toast("Type a file path first, or pick one from the list.","bad"); pf.input.focus(); return; } pf.input.blur(); showPath(D,v); };
-  pf.input.addEventListener("keydown",e=>{ if(e.key==="Enter"&&pf.input.getAttribute("aria-expanded")!=="true"){ e.preventDefault(); find(); } });
+  pf.el.addEventListener("keydown",e=>{ if(e.key!=="Enter"||e.target!==pf.input) return;
+    if(pf.input.getAttribute("aria-expanded")==="true"&&$("[role=option]",pf.el)) return;   // the picker takes the highlighted suggestion
+    e.preventDefault(); e.stopPropagation(); find(); },true);
   D.search.append(pf.el,h("button",{class:"btn",type:"button",style:"margin-top:8px;width:100%",on:{click:find}},icon("search"),"Find this file's history"));
   D.intro=h("p",{class:"hintro","data-wiz-heading":"1",tabindex:"-1",text:"Open a snapshot to see what changed, or find one file."});
   api.body.append(D.intro,D.search,D.content);
@@ -4792,7 +4813,8 @@ async function seedPaths(D){
 }
 async function loadHistory(D,more){
   const gen=more?D.gen:++D.gen;
-  D.loading=!more; D.busy=!!more; D.err=""; if(!more){ D.entries=[]; D.next=""; D.view="timeline"; } renderHistory(D);
+  D.loading=!more; D.busy=!!more; D.err=""; if(!more){ D.entries=[]; D.next=""; D.view="timeline"; D.details.clear(); renderHistory(D); } else paging(D);
+  const had=D.entries.length;
   const q=new URLSearchParams({limit:"30"}); if(more&&D.next) q.set("cursor",D.next);
   const r=await hget(hapi(D.name)+"/history?"+q);
   if(hist!==D||gen!==D.gen) return;
@@ -4800,7 +4822,26 @@ async function loadHistory(D,more){
   if(!r.ok){ D.old=!!r.old; D.err=r.err||" "; D.status=r.status; }
   else { D.head=str(r.j.head); D.next=str(r.j.next_cursor); D.entries=D.entries.concat(Array.isArray(r.j.entries)?r.j.entries:[]);
     if(!more) D.entries.slice(0,4).filter(e=>!e.pruned).forEach(async e=>{ const x=await hget(hapi(D.name)+"/history/"+e.id); if(x.ok) for(const f of x.j.files||[]) D.paths.set(f.path,1); }); }
-  renderHistory(D);
+  if(!more) return renderHistory(D);
+  if(D.view!=="timeline") return;   // an open snapshot or search is never replaced by a page arriving
+  renderHistory(D); const rows=$$(".tl button.snap",D.content); pageFocus(D,rows[had]||$("[data-page]",D.content));
+}
+/* the paging button stays focusable while it works, so focus has nowhere to fall */
+function paging(D){ const b=$("[data-page]",D.content); if(b){ b.setAttribute("aria-disabled","true"); b.lastChild.textContent="Loading…"; } }
+function pageFocus(D,el){ if(el&&overlays.at(-1)===D.api&&(document.activeElement===document.body||D.api.el.contains(document.activeElement))){ el.focus({preventScroll:true}); el.scrollIntoView({block:"nearest"}); } }
+async function jumpToCurrent(D){
+  while(D.next&&!D.entries.some(e=>e.id===D.head)){ const n=D.entries.length; await loadHistory(D,true); if(hist!==D||D.view!=="timeline"||D.entries.length===n) return; }
+  const li=$(".tl li.cur",D.content); if(li){ li.scrollIntoView({block:"center"}); $("button",li).focus({preventScroll:true}); } else toast("The current snapshot is no longer in the history list.","bad");
+}
+/* paths of this snapshot that nothing between it and the head touched, so restoring them would change nothing.
+   Unknown (too far back, superseded, pruned) keeps the button: the hub then answers "nothing to change". */
+async function unchangedSince(D,j){
+  const chain=sinceTarget(D.entries,D.head,j.snapshot.id), all=(j.files||[]).filter(f=>f.change!=="deleted").map(f=>f.path);
+  if(j.snapshot.id===D.head) return new Set(all);
+  if(!chain||!chain.length||chain.length>20) return new Set();
+  const between=await Promise.all(chain.map(async id=>{ if(!D.details.has(id)){ const x=await hget(hapi(D.name)+"/history/"+id); if(!x.ok||x.j.truncated||x.j.names_hidden) return null; D.details.set(id,x.j.files||[]); } return D.details.get(id); }));
+  if(between.includes(null)) return new Set();
+  const touched=new Set(between.flat().map(f=>f.path)); return new Set(all.filter(p=>!touched.has(p)));
 }
 const backToTimeline=D=>h("button",{class:"btn sm",type:"button",style:"align-self:flex-start",on:{click:()=>{ D.view="timeline"; renderHistory(D); }}},icon("back"),"All snapshots");
 function focusHead(D){ const t=$("[data-hfocus]",D.content); if(t&&overlays.at(-1)===D.api){ t.focus({preventScroll:true}); t.scrollIntoView({block:"nearest"}); } }
@@ -4811,29 +4852,31 @@ function renderHistory(D){
   if(D.view==="snap") return renderSnap(D,c);
   if(D.view==="path") return renderPath(D,c);
   if(D.loading){ c.append(h("div",{class:"note",role:"status",text:"Reading snapshots…"}),h("div",{class:"skel"}),h("div",{class:"skel"}),h("div",{class:"skel"})); return; }
-  if(D.old){ c.append(optionsBlock("History needs a hub update","This hub is running an older version without share history. Update it, or use devbox log "+D.name+" on a box.",[
+  if(D.old){ c.append(optionsBlock("History needs a hub update","This hub is running an older version without share history. Update it, or run devbox log on a box.",[
     {label:"How to update the hub",icon:"help",rec:true,run:()=>updateHubModal()},{label:"Close",icon:"x",run:()=>D.api.close()}])); return; }
   if(D.err&&!D.entries.length){ const gone=D.status===404; c.append(optionsBlock(gone?"This share is not on the hub":"Could not load history",D.err,[
     gone?{label:"Back to shares",icon:"share",rec:true,run:()=>go("#/shares")}:{label:"Try again",icon:"live",rec:true,run:()=>loadHistory(D,false)},{label:"Close",icon:"x",run:()=>D.api.close()}])); return; }
   if(!D.entries.length){ c.append(optionsBlock("No snapshots yet","A snapshot appears the first time a box syncs a file into "+D.name+". Put a file in its folder on a box.",[
     {label:"Check again",icon:"live",rec:true,run:()=>loadHistory(D,false)},{label:"Close",icon:"x",run:()=>D.api.close()}])); return; }
-  if(D.head&&D.entries[0].id!==D.head) c.append(h("div",{class:"note ok",text:"Current is snapshot "+shortId(D.head)+", further down: the share was restored to an earlier point. It glows on the rail."}));
+  if(D.head&&D.entries[0].id!==D.head) c.append(h("div",{class:"note ok",text:"Current is snapshot "+shortId(D.head)+", further down: the share was restored to an earlier point. It glows on the rail."}),
+    h("button",{class:"btn sm",type:"button","data-jump":"1",on:{click:()=>jumpToCurrent(D)}},icon("down"),"Jump to current"));
   const ol=h("ol",{class:"tl","data-tour":"timeline","aria-label":"Snapshots, newest first"});
   D.entries.forEach((e,i)=>{ const cur=!!e.current||e.id===D.head;
     ol.append(h("li",{class:cur?"cur":"",style:"--i:"+Math.min(i%30,10)},h("button",{type:"button",class:"snap",on:{click:()=>showSnap(D,e.id)}},
       h("span",{class:"top1"},h("b",{text:whoText(e)}),cur?h("span",{class:"pill ok",text:"Current"}):null),
-      h("span",{class:"when",text:whenText(e.created_at)}),
+      h("span",{class:"when",text:whenText(e.created_at)+" · "+shortId(e.id)}),
       h("span",{class:"cnt",text:e.pruned?"Change counts unavailable: the old file list was cleaned up":countsText(e)+(e.bytes?" · "+fmtB(e.bytes):"")})))); });
   c.append(ol);
   if(D.err) c.append(h("div",{class:"note bad",role:"alert",text:D.err+" Tap Load older to try again."}));
-  if(D.next) c.append(h("button",{class:"btn",type:"button",disabled:D.busy,on:{click:()=>loadHistory(D,true)}},icon("down"),D.busy?"Loading…":"Load older snapshots"));
+  if(D.next) c.append(h("button",{class:"btn",type:"button","data-page":"1","aria-disabled":D.busy?"true":"false",on:{click:()=>{ if(!D.busy) loadHistory(D,true); }}},icon("down"),h("span",{text:D.busy?"Loading…":"Load older snapshots"})));
   else c.append(h("p",{style:"color:var(--ink3);text-align:center",text:"That is the whole history."}));
 }
 async function showSnap(D,id){
   D.view="snap"; D.snap=null; D.snapErr=null; D.snapId=id; renderHistory(D);
   const r=await hget(hapi(D.name)+"/history/"+encodeURIComponent(id));
   if(hist!==D||D.view!=="snap"||D.snapId!==id) return;
-  if(r.ok){ D.snap=r.j; D.head=str(r.j.head)||D.head; for(const f of r.j.files||[]) D.paths.set(f.path,1); } else D.snapErr=r;
+  if(r.ok){ D.head=str(r.j.head)||D.head; for(const f of r.j.files||[]) D.paths.set(f.path,1);
+    const same=await unchangedSince(D,r.j); if(hist!==D||D.view!=="snap"||D.snapId!==id) return; D.same=same; D.snap=r.j; } else D.snapErr=r;
   renderHistory(D); focusHead(D);
 }
 function restoreBtn(label,onGo,cls){
@@ -4851,9 +4894,9 @@ function renderSnap(D,c){
   c.append(h("div",{class:"snap"+(cur?" cur":"")},h("span",{class:"top1"},h("h3",{"data-hfocus":"1",tabindex:"-1",text:"Snapshot "+shortId(s.id)}),cur?h("span",{class:"pill ok",text:"Current"}):null),
     h("span",{class:"when",text:whoText(s)+" · "+whenText(s.created_at)}),h("span",{class:"cnt",text:countsText(j.counts||{})+((j.counts||{}).bytes?" · "+fmtB(j.counts.bytes):"")})));
   c.append(lockedNote()||"");
-  if(cur) c.append(h("div",{class:"note",text:"This is what every box has now, so there is nothing to restore. Open an older snapshot to go back."}));
-  else c.append(restoreBtn("Restore the whole share to this point",()=>confirmRestore(D,{snapshot:s.id,when:s.created_at,who:whoText(s)}),"pri"));
-  if(j.names_hidden){ c.append(namesHidden(D,"",s)); return; }
+  const whole=()=>cur?h("div",{class:"note",text:"This is what every box has now, so there is nothing to restore. Open an older snapshot to go back."})
+    :restoreBtn("Restore the whole share to this point",()=>confirmRestore(D,{snapshot:s.id,when:s.created_at,who:whoText(s)}));
+  if(j.names_hidden){ c.append(namesHidden(D,"",s),whole()); return; }
   const files=j.files||[];
   c.append(h("h3",{class:"sub-h",text:"Files changed"}));
   if(!files.length) c.append(h("div",{class:"note",text:"No files changed in this snapshot."}));
@@ -4862,21 +4905,23 @@ function renderSnap(D,c){
     ul.append(h("li",{class:"hfile"},h("span",{class:"fp",text:f.path}),
       h("span",{class:"meta"},h("span",{class:"chg "+f.change,text:f.change}),h("span",{text:(f.old_size?fmtB(f.old_size)+" to ":del?"was ":"")+fmtB(f.size)})),
       h("span",{class:"acts"},h("button",{class:"btn sm",type:"button",on:{click:()=>showPath(D,f.path)}},icon("search"),"File history"),
-        from?restoreBtn(del?"Bring it back":"Restore this version",()=>confirmRestore(D,{snapshot:from,path:f.path,when:s.created_at,who:whoText(s),before:del})):null))); }
+        from&&!(!del&&D.same.has(f.path))?restoreBtn(del?"Bring it back":"Restore this version",()=>confirmRestore(D,{snapshot:from,path:f.path,when:s.created_at,who:whoText(s),before:del})):null))); }
   c.append(ul);
   if(j.truncated) c.append(h("div",{class:"note warn",text:"Showing "+files.length+" of "+NF.format(j.file_count)+" changed files. Go to All snapshots and search by path to reach the others."}));
+  c.append(whole());
 }
 function namesHidden(D,path,s){
-  const wrap=h("div",{class:"hhead"},h("div",{class:"note warn"},h("b",{text:"File names are hidden on this hub."}),h("br"),"It was started with --dashboard-record-files=false. To look a file up, run this on a box:",cmdRow("devbox log "+D.name+" --path "+(path||"<file>"),"log command")));
-  if(s){ const inp=h("input",{type:"text",class:"confirm-in",autocomplete:"off",autocapitalize:"off",spellcheck:"false","aria-label":"File path to restore from this snapshot",placeholder:"path/to/file"});
-    wrap.append(h("div",{class:"fld"},h("label",{text:"Already know the path? Restore it from this snapshot"}),inp),
+  const wrap=h("div",{class:"hhead"},h("div",{class:"note warn"},h("b",{text:"File names are hidden on this hub."}),h("br"),"It was started with --dashboard-record-files=false. To look a file up, run this on a box:",cmdRow(logCmd(D.name,path),"log command")));
+  if(s){ const inp=h("input",{type:"text",id:"hidPath",class:"confirm-in",autocomplete:"off",autocapitalize:"off",spellcheck:"false","aria-label":"File path to restore from this snapshot",placeholder:"path/to/file"});
+    wrap.append(h("div",{class:"fld"},h("label",{for:"hidPath",text:"Already know the path? Restore it from this snapshot"}),inp),
       restoreBtn("Restore that file",()=>{ const p=inp.value.trim().replace(/^\/+/,""); if(!p){ toast("Type the file path first.","bad"); inp.focus(); return; } confirmRestore(D,{snapshot:s.id,path:p,when:s.created_at,who:whoText(s)}); })); }
   return wrap;
 }
 async function showPath(D,path,more){
   D.view="path";
   if(!more){ D.path=path; D.pd={events:[],next:"",searched:0,pruned:0,loading:true,err:null}; }
-  const pd=D.pd; pd.loading=true; pd.err=null; renderHistory(D);
+  const pd=D.pd; if(more&&pd.loading) return; const had=pd.events.length;
+  pd.loading=true; pd.err=null; if(more) paging(D); else renderHistory(D);
   const q=new URLSearchParams({path,limit:"100"}); if(more&&pd.next) q.set("cursor",pd.next);
   const r=await hget(hapi(D.name)+"/history?"+q);
   if(hist!==D||D.pd!==pd) return;
@@ -4885,16 +4930,19 @@ async function showPath(D,path,more){
   else { const j=r.j; pd.events=pd.events.concat(j.events||[]); pd.next=str(j.next_cursor); pd.searched+=num(j.searched); pd.pruned+=num(j.pruned);
     if(!more){ pd.exists=!!j.exists; pd.restore=j.restore||null; } else if(!pd.restore) pd.restore=j.restore||null;
     D.head=str(j.head)||D.head; if(pd.events.length) D.paths.set(path,1); }
-  renderHistory(D); if(!more) focusHead(D);
+  if(D.view!=="path") return;
+  renderHistory(D);
+  if(!more) return focusHead(D);
+  const rows=$$(".hfiles>li",D.content); pageFocus(D,(rows[had]&&$("button",rows[had]))||$("[data-page]",D.content)||$("[data-hfocus]",D.content));
 }
 function renderPath(D,c){
   const pd=D.pd, p=D.path;
   c.append(backToTimeline(D),h("h3",{"data-hfocus":"1",tabindex:"-1",text:p}));
-  if(pd.err){ if(pd.err.status===403){ c.append(namesHidden(D,p,null),optionsList([{label:"Browse snapshots instead",hint:"An admin can still restore a path they know.",icon:"log",rec:true,run:()=>{ D.view="timeline"; renderHistory(D); }}])); return; }
+  if(pd.err&&!pd.events.length){ if(pd.err.status===403){ c.append(namesHidden(D,p,null),optionsList([{label:"Browse snapshots instead",hint:"An admin can still restore a path they know.",icon:"log",rec:true,run:()=>{ D.view="timeline"; renderHistory(D); }}])); return; }
     c.append(optionsBlock("Could not search for that file",pd.err.err||"This hub cannot search by path yet.",[{label:"Try again",icon:"live",rec:true,run:()=>showPath(D,p)},{label:"All snapshots",icon:"back",run:()=>{ D.view="timeline"; renderHistory(D); }}])); return; }
   if(pd.loading&&!pd.events.length){ c.append(h("div",{class:"note",role:"status",text:"Searching snapshots…"}),h("div",{class:"skel"})); return; }
   if(!pd.events.length){
-    const opts=pd.next?[{label:"Keep searching older snapshots",icon:"search",rec:true,run:()=>showPath(D,p,true)},{label:"Try another path",icon:"file",run:()=>D.pf.input.focus()}]
+    const opts=pd.next?[{label:"Keep searching older snapshots",icon:"search",rec:true,run:()=>{ if(!pd.loading) showPath(D,p,true); }},{label:"Try another path",icon:"file",run:()=>D.pf.input.focus()}]
       :[{label:"Try another path",hint:"Pick from the suggestions to get the spelling right.",icon:"search",rec:true,run:()=>D.pf.input.focus()},{label:"All snapshots",icon:"back",run:()=>{ D.view="timeline"; renderHistory(D); }}];
     c.append(optionsBlock(pd.next?"Nothing yet":"No snapshot ever changed that path",(pd.next?"Searched "+pd.searched+" snapshots so far.":"Paths are relative to the share's top folder, and upper and lower case matter."),opts)); return; }
   c.append(h("div",{class:"note",text:(pd.exists?"This file is in the share now.":"This file is deleted right now.")+" "+plural(pd.events.length,"change")+" found in "+plural(pd.searched,"snapshot")+" searched."}));
@@ -4902,14 +4950,18 @@ function renderPath(D,c){
   const rec=pd.restore;
   if(rec) c.append(h("div",{class:"upd"},h("b",null,icon("log"),pd.exists?"The previous version":"The last copy before it was deleted"),
     restoreBtn(pd.exists?"Restore the previous version":"Bring this file back",()=>{ const e=pd.events.find(x=>x.restore&&x.restore.snapshot===rec.snapshot); confirmRestore(D,{snapshot:rec.snapshot,path:p,when:e&&e.created_at,who:e&&whoText(e)}); },"pri"),h("p",{text:"Recommended: undoes the latest change to this file only."})));
+  // the newest change on the head's own line of parents is the copy every box has now
+  const line=new Set(); { const by=new Map(D.entries.map(e=>[e.id,e])); for(let id=D.head;id&&!line.has(id);id=(by.get(id)||{}).parent) line.add(id); }
+  const now=pd.exists?pd.events.find(e=>line.has(e.id)):null;
   const ul=h("ul",{class:"hfiles"});
   for(const e of pd.events) ul.append(h("li",{class:"hfile"},h("span",{class:"meta"},h("span",{class:"chg "+e.change,text:e.change}),h("span",{text:whoText(e)}),e.current?h("span",{class:"pill ok",text:"Current"}):null),
     h("span",{class:"meta"},h("span",{text:whenText(e.created_at)}),h("span",{text:(e.change==="deleted"?"was ":"")+fmtB(e.size)})),
     h("span",{class:"acts"},h("button",{class:"btn sm",type:"button",on:{click:()=>showSnap(D,e.id)}},icon("file"),"Open snapshot"),
-      e.restore?restoreBtn(e.change==="deleted"?"Restore copy from before":"Restore this version",()=>confirmRestore(D,{snapshot:e.restore.snapshot,path:p,when:e.created_at,who:whoText(e),before:e.change==="deleted"})):null)));
+      e.restore&&!(e===now&&e.change!=="deleted")?restoreBtn(e.change==="deleted"?"Restore copy from before":"Restore this version",()=>confirmRestore(D,{snapshot:e.restore.snapshot,path:p,when:e.created_at,who:whoText(e),before:e.change==="deleted"})):null)));
   c.append(ul);
   if(pd.pruned) c.append(h("div",{class:"note warn",text:plural(pd.pruned,"older snapshot")+" could not be searched: cleaned up to save space."}));
-  if(pd.next) c.append(h("button",{class:"btn",type:"button",disabled:pd.loading,on:{click:()=>showPath(D,p,true)}},icon("down"),pd.loading?"Searching…":"Search older snapshots"));
+  if(pd.err) c.append(h("div",{class:"note bad",role:"alert",text:(pd.err.err||"That page could not be loaded.")+" The results above are kept. Tap Search older snapshots to try again."}));
+  if(pd.next) c.append(h("button",{class:"btn",type:"button","data-page":"1",on:{click:()=>showPath(D,p,true)}},icon("down"),h("span",{text:"Search older snapshots"})));
 }
 
 /* ---- restore: confirm (Cancel preselected), do it, say what happened and how to undo ---- */
@@ -4920,11 +4972,15 @@ function confirmRestore(D,t){
   const target=t.path?t.path+" in "+name:"the whole share "+name;
   const m=openModal({title:t.undo?"Undo the restore?":t.path?"Restore this file?":"Restore the whole share?"}); const body=m.body;
   const who=bx.length?"these "+plural(bx.length,"box")+": "+bx.map(b=>nameOf(b.device_id,b.device_name)).join(", "):"every box that has "+name;
+  const chain=t.path?null:sinceTarget(D.entries,D.head,t.snapshot), newer=chain?chain.length:null;
+  const kept=t.path||newer===0?"":(newer?plural(newer,"newer snapshot")+" "+(newer===1?"is":"are")+" superseded. ":"")+"Newer snapshots stay in history and can be restored again.";
   const step1=()=>{
     clear(body); m.setTitle(t.undo?"Undo the restore?":t.path?"Restore this file?":"Restore the whole share?");
     body.append(h("div",{class:"note"},h("b",{text:"Target: "+target}),h("br"),"Goes back to "+from+"."),
       h("div",{class:"note warn"},h("b",{text:"What changes on every box"}),h("br"),(t.path?"Only this file changes. ":"Changed and deleted files come back, and files added since are removed. ")+"This reaches "+who+". Offline or paused boxes get it when they are back. Edits a box has not synced yet are kept."),
-      optionsList([{label:"Cancel",hint:"Nothing changes.",icon:"x",rec:true,run:()=>m.close()},{label:t.path?"Restore "+basename(t.path):"Restore "+name,hint:"Sends it to every box now.",icon:"log",danger:true,run:()=>doIt()}]));
+      kept?h("div",{class:"note",text:kept}):null,
+      optionsList([{label:"Cancel",hint:"Nothing changes.",icon:"x",rec:true,run:()=>m.close()},{label:t.undo?"Undo the restore":t.path?"Restore "+basename(t.path):"Restore "+name,hint:"Sends it to every box now.",icon:"log",danger:true,run:()=>doIt()}]));
+    $(".opts",body).classList.add("confirm-opts");
     setTimeout(()=>{ const r=$(".opt.rec",body); r&&r.focus(); },30);
   };
   const done=()=>{ m.close(); if(hist===D) loadHistory(D,false); loadShares(true); };
@@ -4935,21 +4991,24 @@ function confirmRestore(D,t){
     if(r.locked){ m.close(true); return lockedModal("Restoring files"); }
     if(!r.ok) return fail(r);
     const j=r.j||{}; clear(body);
-    if(!j.changed){ m.setTitle("Nothing to change"); body.append(h("div",{class:"note ok",text:target+" already matches that version. No box was touched."}),optionsList([{label:"Back to history",icon:"log",rec:true,run:done}])); return; }
+    if(!j.changed){ m.setTitle("Nothing to change"); body.append(h("div",{class:"note ok",text:target.charAt(0).toUpperCase()+target.slice(1)+" already matches that version. No box was touched."}),optionsList([{label:"Back to history",icon:"log",rec:true,run:done}])); return; }
     m.setTitle("Restored");
     const counts=j.counts||{}, broughtBack=!!t.path&&counts.added>0&&!counts.modified&&!counts.deleted;
     body.append(h("div",{class:"note ok"},h("b",{text:"Restored "+target+"."}),h("br"),countsText(counts)+". Boxes pick it up in a few seconds."));
     const opts=[{label:"Done",hint:"Back to the history.",icon:"check",rec:true,run:done}];
-    if(broughtBack) body.append(h("div",{class:"note"},h("b",{text:"How to undo it"}),h("br"),"The file did not exist before, so delete "+t.path+" in the share folder on any box."));
+    if(broughtBack) body.append(h("div",{class:"note"},h("b",{text:"How to undo it"}),h("br"),"The file did not exist before, and a restore can only bring a version back, never remove one. So this undo is manual: delete "+t.path+" in the share folder on any box."));
     else if(j.previous_head){ body.append(h("div",{class:"note"},h("b",{text:"How to undo it"}),h("br"),"The state from just before is snapshot "+shortId(j.previous_head)+". Undo restores "+(t.path?"that copy of the file":"it")+", and asks you to confirm first."));
-      opts.push({label:"Undo this restore",hint:"Back to how it was a moment ago.",icon:"back",run:()=>{ m.close(true); if(hist===D) loadHistory(D,false); confirmRestore(D,{snapshot:j.previous_head,path:t.path,undo:true}); }}); }
+      opts.push({label:"Undo this restore",hint:"Back to how it was a moment ago.",icon:"back",run:async()=>{
+        let e=D.entries.find(x=>x.id===j.previous_head);
+        if(!e){ const x=await hget(hapi(name)+"/history/"+j.previous_head); e=x.ok?x.j.snapshot:null; }
+        m.close(true); if(hist===D) loadHistory(D,false); confirmRestore(D,{snapshot:j.previous_head,path:t.path,undo:true,when:e&&e.created_at,who:e&&whoText(e)}); }}); }
     body.append(optionsList(opts)); loadShares(true);
     setTimeout(()=>{ const x=$(".opt.rec",body); x&&x.focus(); },30);
   }
   function fail(r){
     clear(body); m.setTitle("Not restored");
     const unsure=!!r.net, msg=r.status===410?"Content needed for this restore was cleaned up. Pick a newer snapshot.":r.status===405?"This hub cannot restore from the dashboard yet. Use devbox restore on a box.":r.err;
-    body.append(h("div",{class:"note bad",role:"alert"},h("b",{text:unsure?"The hub did not answer, so check the timeline before trying again.":"Nothing was changed."}),h("br"),msg),
+    body.append(h("div",{class:"note bad",role:"alert"},...(unsure?[h("b",{text:"The hub did not answer. Check that it is running, then check the timeline before trying again."})]:[h("b",{text:"Nothing was changed."}),h("br"),msg])),
       optionsList([{label:"Reload the history",icon:"log",rec:true,run:done},{label:"Try again",icon:"live",run:step1},{label:"Close",icon:"x",run:()=>m.close()}]));
     setTimeout(()=>{ const x=$(".opt.rec",body); x&&x.focus(); },30);
   }
@@ -4969,14 +5028,15 @@ const alertSince=ms=>ms?dayTime(ms)+" · "+ago(ms):"";
 function renderAlerts(){
   const bad=openProblems(alertsOn()?AL.data.current:[]);
   const tab=$('.tabs a[data-nav="front"]'); let badge=$(".badge",tab);
-  if(bad.length){ if(!badge){ badge=h("span",{class:"badge alarm"}); tab.append(badge); } badge.textContent=String(bad.length); badge.setAttribute("aria-label",plural(bad.length,"problem")); }
+  if(bad.length){ if(!badge){ badge=h("span",{class:"badge alarm"}); tab.append(badge); } clear(badge); badge.append(h("span",{"aria-hidden":"true",text:String(bad.length)}),h("span",{class:"sr",text:" "+plural(bad.length,"sync problem")})); }
   else if(badge) badge.remove();
-  const top=$("#alertTop"), low=$("#alertQuiet");
-  const sig=JSON.stringify([alertsOn(),AL.data&&AL.data.enabled,AL.data&&AL.data.webhooks,bad.map(a=>[a.id,alertText(a)])]);
-  if(sig!==AL.sig){ AL.sig=sig; clear(top); clear(low); top.hidden=!bad.length; low.hidden=!alertsOn()||!!bad.length;
+  const top=$("#alertTop"), off=alertsOn()&&!AL.data.enabled;
+  const sig=JSON.stringify([alertsOn(),off,AL.data&&AL.data.webhooks,bad.map(a=>[a.id,alertText(a)])]);
+  if(sig!==AL.sig){ AL.sig=sig; clear(top); top.hidden=!alertsOn();
     const bar=(cls,ic,title,sub)=>h("button",{type:"button",class:"abar "+cls,"data-tour":"alerts",on:{click:()=>pushRoute("#/alerts")}},icon(ic),h("span",{class:"tx"},title,h("small",{text:sub})),icon("chev"));
-    if(bad.length) top.append(bar("bad","warn",plural(bad.length,"sync problem"),alertText(bad[0])));
-    else if(alertsOn()) low.append(bar("","bell","No sync problems",!AL.data.enabled?"Alerts are off on this hub":AL.data.webhooks?"Recent alerts":"Alerts are not sent anywhere yet")); }
+    if(off) top.append(bar("","bell","Sync problems are not being tracked","Alerts are off on this hub"));
+    else if(bad.length) top.append(bar("bad","warn",plural(bad.length,"sync problem"),alertText(bad[0])));
+    else if(alertsOn()) top.append(bar("","bell","No sync problems",AL.data.webhooks?"Recent alerts":"Alerts are not sent anywhere yet")); }
   if(AL.open) renderAlertSheet();
 }
 routeHooks.openAlerts=function(){
@@ -4984,30 +5044,41 @@ routeHooks.openAlerts=function(){
   AL.open={api,sig:""}; renderAlertSheet(); loadAlerts();
 };
 function webhookHelp(){
-  return h("div",{class:"note warn"},h("b",{text:"Nothing is sent yet. To get told when sync breaks:"}),h("br"),"1. Restart the hub with your Slack, ntfy or Uptime Kuma address:",cmdRow("devbox-hub serve --dashboard --alert-webhook <your-webhook-url>","serve command"),
-    h("div",{style:"margin-top:10px",text:"2. Then send a test message:"}),cmdRow("devbox-hub alert test --webhook <your-webhook-url>","test command"));
+  return h("div",{class:"note warn"},h("b",{text:"Nothing is sent yet. To get told when sync breaks:"}),h("br"),"Replace PASTE-YOUR-WEBHOOK-URL with your own address.",h("br"),"1. Restart the hub with your Slack, ntfy or Uptime Kuma address:",cmdRow("devbox-hub serve --dashboard --alert-webhook PASTE-YOUR-WEBHOOK-URL","serve command"),
+    h("div",{style:"margin-top:10px",text:"2. Then send a test message:"}),cmdRow("devbox-hub alert test --webhook PASTE-YOUR-WEBHOOK-URL","test command"));
 }
+const alertWhen=(a,done)=>(done?endText(a)+" · "+alertSince(a.resolved_at)+" · started "+dayTime(a.since):"Since "+alertSince(a.since))+(a.share?" · share "+a.share+(a.subpath?"/"+a.subpath:""):"")+(a.muted?" · muted, never sent":"");
 function alertItem(a,done){
-  const li=h("li",{class:"alert"+(done?" done":"")+(a.muted?" muted":"")},h("b",{text:alertText(a)}),
-    h("span",{text:(done?endText(a)+" "+alertSince(a.resolved_at)+" · started "+dayTime(a.since):"Since "+alertSince(a.since))+(a.share?" · share "+a.share+(a.subpath?"/"+a.subpath:""):"")+(a.muted?" · muted, never sent":"")}));
+  const when=h("span",{"data-at":done?"done":"now",text:alertWhen(a,done)}); when._a=a;
+  const li=h("li",{class:"alert"+(done?" done":"")+(a.muted?" muted":""),"data-k":a.id+"@"+a.since},h("b",{text:alertText(a)}),when);
   if(!done&&a.device&&S.clients.has(a.device)) li.append(h("button",{class:"btn sm",type:"button",on:{click:()=>openClient(a.device)}},icon("monitor"),"Open "+nameOf(a.device)));
   return li;
 }
 function renderAlertSheet(){
   const o=AL.open; if(!o) return; const b=o.api.body;
-  const sig=JSON.stringify([AL.old,AL.err,AL.data,Math.floor(Date.now()/60000)]); if(o.sig===sig) return; o.sig=sig; clear(b);
+  const sig=JSON.stringify([AL.old,AL.err,AL.data,((AL.data&&AL.data.current)||[]).map(a=>S.clients.has(a.device))]);   // the box list may arrive later
+  if(o.sig===sig){ for(const el of $$("[data-at]",b)) el.textContent=alertWhen(el._a,el.dataset.at==="done"); return; }
+  o.sig=sig;
+  const keys=()=>$$("button",b).map(x=>(x.closest("li")?x.closest("li").dataset.k:"")+"|"+(x.getAttribute("aria-label")||x.textContent));
+  const at=$$("button",b).indexOf(document.activeElement), key=at<0?null:keys()[at], y=b.scrollTop;
+  drawAlerts(o,b);
+  b.scrollTop=y; if(key!==null){ const i=keys().indexOf(key); ($$("button",b)[i]||o.api.el).focus({preventScroll:true}); }
+}
+function drawAlerts(o,b){
+  clear(b);
   if(AL.old){ b.append(optionsBlock("Alerts need a hub update","This hub is running an older version that does not track sync problems.",[{label:"How to update the hub",icon:"help",rec:true,run:()=>updateHubModal()},{label:"Close",icon:"x",run:()=>o.api.close()}])); return; }
   if(!AL.data){ b.append(AL.err?optionsBlock("Could not load alerts","Check that the hub is running.",[{label:"Try again",icon:"live",rec:true,run:()=>loadAlerts()},{label:"Close",icon:"x",run:()=>o.api.close()}]):h("div",{class:"skel"})); return; }
   const d=AL.data, cur=d.current||[], rec=d.recent||[];
   if(AL.err) b.append(h("div",{class:"note warn",text:"The hub did not answer the last check. This is the last list received."}));
-  if(!d.enabled){ b.append(h("div",{class:"note warn",text:"Alerts are not running on this hub."})); }
-  else if(!d.webhooks) b.append(webhookHelp());
+  if(!d.enabled){ b.append(h("div",{class:"note warn"},h("b",{text:"Problems are not being tracked on this hub."}),h("br"),"Alerts are not running, so this page cannot tell whether sync is healthy. Restart the hub with a current devbox-hub serve, or look at the activity log."),
+    optionsList([{label:"See the activity log",icon:"log",rec:true,run:()=>go("#/log")},{label:"Close",icon:"x",run:()=>o.api.close()}])); return; }
+  if(!d.webhooks) b.append(webhookHelp());
   else b.append(h("div",{class:"note ok",text:"Sending to "+plural(d.webhooks,"webhook")+". Addresses are never shown here."}));
   b.append(h("h3",{class:"sub-h",text:"Happening now"}), cur.length?h("ul",{class:"alist"},...cur.map(a=>alertItem(a,false))):h("div",{class:"note ok",text:"Nothing is wrong right now."}),
     h("h3",{class:"sub-h",text:"Recently ended"}), rec.length?h("ul",{class:"alist"},...rec.map(a=>alertItem(a,true))):h("div",{class:"note",text:"No recent alerts since the hub last started."}),
     optionsList([{label:"Close",icon:"check",rec:true,run:()=>o.api.close()},{label:"See the activity log",icon:"log",run:()=>go("#/log")}]));
 }
-function startAlerts(){ loadAlerts(); setInterval(loadAlerts,DEMO?4000:15000); }
+function startAlerts(){ loadAlerts(); if(!AL.timer) AL.timer=setInterval(loadAlerts,DEMO?4000:15000); }
 
 /* ---- boot ----------------------------------------------------------------------------- */
 renderers.view=function(){ if(S.base==="front") mark("hero","clients","feed","stats"); else if(S.base==="setup") mark("setup"); else mark("log"); mark("banner"); };
@@ -5038,10 +5109,11 @@ async function boot(){
   setConn(DEMO?"demo":"connecting");
   applyPresent(); setNowIdle();
   route(); hero.init().then(()=>atmos.init(),()=>atmos.init());
+  startAlerts();
   try{ await loadAll(); S.lastLoad=Date.now(); seedFeed(); loadShares(); loadAdminFlag(); }catch(e){
     if(e&&e.message==="unauthorized"){ S.loaded=true; mark("banner"); return; }
     S.loaded=true; hadDrop=true; S.reachable=false; scheduleReconnect(); mark("clients","feed","setup","stats","hero"); return; }
-  startStream(); startAlerts(); mark("hero","clients","feed","stats","setup","banner");
+  startStream(); loadAlerts(); mark("hero","clients","feed","stats","setup","banner");
   if(window.matchMedia) mqNarrow.addEventListener&&mqNarrow.addEventListener("change",()=>mark("clients","feed"));
 }
 if(document.readyState==="loading") document.addEventListener("DOMContentLoaded",boot); else boot();
