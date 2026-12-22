@@ -25,6 +25,7 @@ All notable changes to devbox. Newest first. Dates are release dates.
 - A whole-share restore removes links the snapshot lacks instead of leaving them on the hub. Links this box ignores, does not sync, or cannot see (behind a symlinked folder) are carried forward.
 - The CLI and the daemon now take turns on a mount (an OS lock on `.devbox/lock`), so one cannot overwrite the other's pending-file list or publish a half-restored tree. A waiting command says so and gives up after 5 minutes with next steps.
 - Restore and deploy fetch everything before removing anything, and leave unchanged files alone. If one still cannot finish, the tree is put back as it was.
+- A restore or deploy that is killed midway no longer loses staged uncommitted bytes or publishes the half-applied tree as your edits; the next sync cleans up after it.
 - A file that a restore removed and another box then brought back is no longer deleted again by the next sync.
 - A running daemon can no longer push a `deploy` to the hub before the pin takes effect. Re-mounting resumes from the deployed snapshot.
 - `devbox restore` runs the mount's `pre-push` and `post-push` hooks; a veto stops it.

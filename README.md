@@ -470,6 +470,9 @@ copies. Read-only mounts cannot restore: use `devbox deploy`. If a share is
 mounted more than once, run the command inside the folder you mean or pass
 `--mount <dir>`. The mount's `pre-push` hook runs first and can veto. The CLI and
 the daemon take turns on a mount, so a restore may wait for a sync to finish.
+A restore or deploy that fails puts the folder back as it was; one that is killed
+is cleaned up by the next sync, which does not publish the half-applied files as
+your edits.
 
 `devbox deploy` also keeps local bytes that exist nowhere in history as
 `.conflict-*` copies; an unsynced conflict copy is left where it is.
