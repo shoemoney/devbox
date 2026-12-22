@@ -31,7 +31,7 @@ func Unified(oldName, newName string, a, b []byte) (string, bool) {
 		tail++
 	}
 	mx, my := x[head:len(x)-tail], y[head:len(y)-tail]
-	if (len(mx)+1)*(len(my)+1) > maxCells {
+	if int64(len(mx)+1)*int64(len(my)+1) > maxCells {
 		return "", false
 	}
 	// Longest common subsequence of the changed middle, filled from the end.
