@@ -478,6 +478,10 @@ your edits.
 `devbox deploy` also keeps local bytes that exist nowhere in history as
 `.conflict-*` copies; an unsynced conflict copy is left where it is.
 
+The hub may not send a box anywhere it must not write. A path that is absolute,
+contains `..`, or names `.devbox` in any letter case is skipped and reported, the
+rest of the share syncs, and the hub refuses new pushes that add one.
+
 Hub administration includes `token`, `readonly`, `revoke`, `member`, `principal`,
 `share ls`, `device ls`, `backup`, `restore`, `fsck`, and `gc`. Run `<command> --help` for
 arguments. Memberships support viewer, editor, admin, and owner roles; this
@@ -952,8 +956,10 @@ On Windows a `.previous` file cannot be run directly: copy it over
 `devbox.exe` as above. Or rerun the installer (`install.sh`, `install.ps1`),
 which is also how a box that is on v2.6.3 today gets its first `upgrade`.
 
-Going below v2.7.0 (`--version` or `--rollback`) asks you to run
-`devbox links prepare-downgrade` first, and to confirm.
+Going below v2.7.0 (`--version` or `--rollback`) is refused, even with `--yes`,
+until every mount is prepared: `devbox stop`, then
+`devbox links prepare-downgrade`. `--discard-links-everywhere` installs anyway,
+and the old release then deletes your synced links from every box.
 
 Hub databases only migrate forward. Before each swap `devbox-hub upgrade` stops
 the service it manages and saves `devbox-hub.db.pre-upgrade-*` beside the
