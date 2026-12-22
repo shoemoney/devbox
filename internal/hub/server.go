@@ -49,6 +49,7 @@ type Server struct {
 	peerDiscoveryKey [32]byte
 	db               *meta.DB
 	store            blobstore.Store
+	dataLock         func() (func(), error) // held by restores; nil = none
 	broker           *broker
 	dash             *dashboard.Dashboard // optional live dashboard; nil = disabled (Emit is nil-safe)
 	publishMu        sync.Mutex           // serializes publish so the case-clash check + create is atomic
@@ -92,6 +93,7 @@ func (s *Server) WithDashboard(d *dashboard.Dashboard) *Server {
 	s.dash = d
 	if d != nil {
 		d.SetShareManifestReader(s.store.Get)
+		d.SetHistory(s.historyBackend())
 		d.SetAssignmentNotifier(func(device string) { s.broker.publish(proto.Event{Kind: "assignments", Device: device}) })
 	}
 	return s

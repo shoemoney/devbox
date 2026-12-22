@@ -15,13 +15,15 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/spf13/cobra"
+
+	"github.com/shoemoney/devbox/internal/history"
 )
 
 const mcpOutputLimit = 1 << 20
 const mcpStderrLimit = 64 << 10
 
 func mcpCmd() *cobra.Command {
-	var writes, destructive bool
+	var writes, destructive, content bool
 	var timeout time.Duration
 	cmd := &cobra.Command{
 		Use: "mcp", Short: "serve MCP tools over stdin/stdout (inspection only by default)", Args: cobra.NoArgs,
@@ -36,11 +38,12 @@ func mcpCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return newMCPServer(executable, writes, destructive, timeout).Run(cmd.Context(), &mcp.StdioTransport{})
+			return newMCPServer(executable, writes, destructive, content, timeout).Run(cmd.Context(), &mcp.StdioTransport{})
 		},
 	}
 	cmd.Flags().BoolVar(&writes, "allow-writes", false, "expose pause, resume, publish, and mount")
 	cmd.Flags().BoolVar(&destructive, "allow-destructive", false, "also expose restore, deploy, and unmount (requires --allow-writes)")
+	cmd.Flags().BoolVar(&content, "allow-content", false, "let devbox_diff return file contents, including of deleted files")
 	cmd.Flags().DurationVar(&timeout, "command-timeout", 2*time.Minute, "positive timeout for each tool command, including queue time")
 	return cmd
 }
@@ -50,6 +53,7 @@ type mcpArguments struct {
 	LocalDir string   `json:"local_dir"`
 	Snapshot string   `json:"snapshot"`
 	Path     string   `json:"path"`
+	Against  string   `json:"against"`
 	ReadOnly bool     `json:"read_only"`
 	Exclude  []string `json:"exclude"`
 	Duration string   `json:"duration"`
@@ -71,7 +75,7 @@ type mcpToolSpec struct {
 	write, destructive, idempotent, openWorld bool
 }
 
-func newMCPServer(executable string, writes, destructive bool, timeout time.Duration) *mcp.Server {
+func newMCPServer(executable string, writes, destructive, content bool, timeout time.Duration) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{Name: "devbox", Version: version}, nil)
 	// CLI config/state updates are atomic files, but not multi-process transactions.
 	// Serialize calls in this server to avoid two mutating children losing updates.
@@ -81,6 +85,8 @@ func newMCPServer(executable string, writes, destructive bool, timeout time.Dura
 		{name: "doctor", description: "Diagnose enrollment, hub connectivity, mounts, and watcher. Failed checks remain in data with isError=true.", idempotent: true, openWorld: true},
 		{name: "conflicts", description: "List conflict copies across configured mounts; never deletes files.", idempotent: true},
 		{name: "history", description: "Get the newest share snapshots, bounded by limit (default 20; maximum 100).", fields: []string{"share", "limit"}, required: []string{"share"}, idempotent: true, openWorld: true},
+		{name: "diff", description: "Show the files a snapshot changed (compared with the one before it, or with 'against'), with sizes. Names and sizes only, unless the server runs with --allow-content.", fields: []string{"share", "snapshot", "against"}, required: []string{"share", "snapshot"}, idempotent: true, openWorld: true},
+		{name: "path_history", description: "Find the snapshots that added, changed or deleted one file (newest 100), each with the exact devbox restore command; use it to find a deleted file.", fields: []string{"share", "path"}, required: []string{"share", "path"}, idempotent: true, openWorld: true},
 		{name: "members", description: "List share members and roles using the enrolled device's access.", fields: []string{"share"}, required: []string{"share"}, idempotent: true, openWorld: true},
 		{name: "pause", description: "Pause the running sync daemon. Optional positive duration auto-resumes it; omitted means until resume.", fields: []string{"duration"}, write: true, idempotent: false},
 		{name: "resume", description: "Resume the running sync daemon and catch up configured mounts.", write: true, idempotent: true, openWorld: true},
@@ -91,6 +97,10 @@ func newMCPServer(executable string, writes, destructive bool, timeout time.Dura
 		{name: "unmount", description: "Remove a share's mount configuration and sync state. Files remain on disk.", fields: []string{"share"}, required: []string{"share"}, write: true, destructive: true},
 	}
 	for _, spec := range specs {
+		if spec.name == "diff" && content {
+			spec.description = "Show the files a snapshot changed (compared with the one before it, or with 'against'), with sizes. Give path for a unified text diff of that file."
+			spec.fields = append(spec.fields, "path")
+		}
 		if spec.write && !writes {
 			continue
 		}
@@ -144,7 +154,10 @@ func mcpFieldSchema(field, tool string) map[string]any {
 		return map[string]any{"type": "array", "maxItems": 100, "items": map[string]any{"type": "string", "minLength": 1, "maxLength": 4096}, "description": "Device-local gitignore patterns layered over .devignore."}
 	case "local_dir":
 		return map[string]any{"type": "string", "minLength": 1, "maxLength": 4096, "description": "Absolute local directory path. Shell characters are literal; no expansion."}
-	case "snapshot":
+	case "snapshot", "against":
+		if tool == "diff" {
+			return map[string]any{"type": "string", "pattern": "^[a-f0-9]{8,64}$", "description": "Snapshot ID or unique prefix (8 or more characters). 'against' is the older side."}
+		}
 		return map[string]any{"type": "string", "pattern": "^[a-f0-9]{64}$", "description": "Full 64-character snapshot ID from devbox_history."}
 	case "duration":
 		return map[string]any{"type": "string", "minLength": 1, "maxLength": 128, "description": "Positive Go duration, e.g. 30m or 2h; omitted pauses until resume."}
@@ -191,7 +204,7 @@ func mcpCommandArgs(spec mcpToolSpec, raw json.RawMessage) ([]string, error) {
 	if err := json.Unmarshal(raw, &a); err != nil {
 		return nil, fmt.Errorf("invalid arguments: %w", err)
 	}
-	for k, v := range map[string]string{"share": a.Share, "local_dir": a.LocalDir, "snapshot": a.Snapshot, "path": a.Path, "duration": a.Duration} {
+	for k, v := range map[string]string{"share": a.Share, "local_dir": a.LocalDir, "snapshot": a.Snapshot, "against": a.Against, "path": a.Path, "duration": a.Duration} {
 		if _, ok := fields[k]; ok && (v == "" || len(v) > 4096 || strings.IndexFunc(v, unicode.IsControl) >= 0) {
 			return nil, fmt.Errorf("%s must be nonempty, at most 4096 bytes, and contain no control characters", k)
 		}
@@ -208,7 +221,13 @@ func mcpCommandArgs(spec mcpToolSpec, raw json.RawMessage) ([]string, error) {
 	if a.LocalDir != "" && !filepath.IsAbs(a.LocalDir) {
 		return nil, fmt.Errorf("local_dir must be an absolute path")
 	}
-	if a.Snapshot != "" && !mcpSnapshotPattern.MatchString(a.Snapshot) {
+	if spec.name == "diff" {
+		for _, id := range []string{a.Snapshot, a.Against} {
+			if id != "" && !history.ValidPrefix(id) {
+				return nil, fmt.Errorf("snapshot ids are 8 to 64 lowercase hex characters")
+			}
+		}
+	} else if a.Snapshot != "" && !mcpSnapshotPattern.MatchString(a.Snapshot) {
 		return nil, fmt.Errorf("snapshot must be a full lowercase 64-character hex ID")
 	}
 	if a.Path != "" && !mcpRelativePath(a.Path) {
@@ -229,7 +248,7 @@ func mcpCommandArgs(spec mcpToolSpec, raw json.RawMessage) ([]string, error) {
 		}
 	}
 	command := spec.name
-	if command == "history" {
+	if command == "history" || command == "path_history" {
 		command = "log"
 	}
 	args := []string{command}
@@ -245,6 +264,13 @@ func mcpCommandArgs(spec mcpToolSpec, raw json.RawMessage) ([]string, error) {
 			return nil, fmt.Errorf("limit must be between 1 and 100")
 		}
 		args = append(args, "--json", fmt.Sprintf("--limit=%d", limit))
+	case "diff":
+		args = append(args, "--json")
+		if a.Path != "" {
+			args = append(args, "--content="+a.Path)
+		}
+	case "path_history":
+		args = append(args, "--json", "--path="+a.Path)
 	case "pause":
 		if a.Duration != "" {
 			args = append(args, "--for="+a.Duration)
@@ -259,8 +285,14 @@ func mcpCommandArgs(spec mcpToolSpec, raw json.RawMessage) ([]string, error) {
 	}
 	args = append(args, "--")
 	switch spec.name {
-	case "history", "members", "unmount":
+	case "history", "path_history", "members", "unmount":
 		args = append(args, a.Share)
+	case "diff":
+		args = append(args, a.Share)
+		if a.Against != "" {
+			args = append(args, a.Against)
+		}
+		args = append(args, a.Snapshot)
 	case "publish":
 		args = append(args, a.LocalDir, a.Share)
 	case "mount":

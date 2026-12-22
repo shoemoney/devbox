@@ -145,6 +145,7 @@ func serveCmd() *cobra.Command {
 				return err
 			}
 			srv := hub.NewServer(db, store).SetVersion(version).SetMetricsToken(metricsToken)
+			srv.SetDataLock(func() (func(), error) { return dataLock(data) })
 			out := cmd.OutOrStdout()
 
 			// Optional live dashboard on its own address (localhost by default so it
