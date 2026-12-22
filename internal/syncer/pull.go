@@ -289,10 +289,15 @@ restart:
 			}
 		}
 
-		// A guarded path already on disk is invisible to the manifest, so it
-		// looks absent. Like an ignored one it is withheld, never overwritten.
-		if tOK && rules.guardedOnDisk(root, p) {
-			res.skip(w, ti, p)
+		// A guarded path is treated like an ignored one: withheld. One already
+		// on disk looks absent and must not be overwritten; writing a new one
+		// would let the next push scrub it from the hub for every box.
+		if tOK && guard != nil && guard.Blocked(p) {
+			if rules.guardedOnDisk(root, p) {
+				res.skip(w, ti, p)
+			} else {
+				w[p] = true
+			}
 			continue
 		}
 
@@ -479,10 +484,22 @@ func Deploy(c *transport.Client, root, share, subpath, base, snapshot, host stri
 	for _, e := range tracked {
 		paths[e.Path] = true
 	}
+	// A guarded path is withheld, as Pull does it: never written, or the next
+	// push from this box would scrub it from the hub for every box.
+	skip := map[string]bool{}
+	var guarded []string
 	for p := range target {
-		if guard == nil || !guard.Blocked(p) { // never copied, never overwritten
+		q, _ := manifest.LinkPath(p)
+		if guard != nil && (guard.Blocked(p) || (q != "" && guard.Blocked(q))) {
+			skip[p] = true
+			guarded = append(guarded, p)
+		} else {
 			paths[p] = true
 		}
+	}
+	sort.Strings(guarded)
+	if _, err := markWithheld(root, share, subpath, skip); err != nil {
+		return DeployResult{}, err
 	}
 	capture := func() (map[string]bool, error) {
 		return captureUncommitted(c, root, subpath, head, base, target, paths, guard)
@@ -501,7 +518,9 @@ func Deploy(c *transport.Client, root, share, subpath, base, snapshot, host stri
 		}
 		return stays
 	})
-	return applyKeeping(c, root, share, subpath, snapshot, "", host, now, ig, guard, tracked, nil, capture)
+	res, err := applyKeeping(c, root, share, subpath, snapshot, "", host, now, ig, guard, tracked, skip, capture)
+	res.Skipped = append(res.Skipped, guarded...)
+	return res, err
 }
 
 // applySnapshot rewrites root to match a snapshot's manifest (filtered+stripped

@@ -10,6 +10,7 @@ import (
 
 	"github.com/shoemoney/devbox/internal/hooks"
 	"github.com/shoemoney/devbox/internal/manifest"
+	"github.com/shoemoney/devbox/internal/secret"
 )
 
 // publish stores a hand-made snapshot holding the head's entries changed by edit.
@@ -162,5 +163,37 @@ func TestHooksRunWithTheMountUnlocked(t *testing.T) {
 	}
 	if b, err := os.ReadFile(diskPath(bob.root, ".devbox/held")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("hooks ran with the mount locked:\n%s", b)
+	}
+}
+
+// A deploy must not materialise a path this box guards: its next push would
+// scrub it from the hub for every box. (Found by the three-box model.)
+func TestDeployLeavesGuardedPathsOnTheHub(t *testing.T) {
+	h := newLinkHub(t)
+	alice, bob := h.box("alice"), h.box("bob")
+	blocking, err := secret.New([]string{"private.cfg"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	alice.write("a.txt", "v1\n")
+	alice.write("private.cfg", "alice\n")
+	alice.sync()
+	snap := alice.base
+
+	ig, _ := LoadIgnore(bob.root)
+	res, err := Deploy(bob.c, bob.root, "s", "", "", snap, "bob", 1, ig, blocking)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := tree(t, bob.root)["private.cfg"]; ok || strings.Join(res.Skipped, ",") != "private.cfg" {
+		t.Errorf("skipped %q, tree %q", res.Skipped, tree(t, bob.root))
+	}
+	bob.base = snap // re-mounted
+	alice.write("a.txt", "v2\n")
+	alice.sync()
+	bob.syncWith(blocking)
+	bob.syncWith(blocking)
+	if got := h.files()["private.cfg"]; got != "alice\n" {
+		t.Fatalf("head private.cfg = %q", got)
 	}
 }

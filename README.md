@@ -704,7 +704,8 @@ shared rules; optional `settings.sync.ignore_defaults` patterns apply last,
 just as for root-only shares. Neither can reopen an excluded parent directory.
 Secret filtering stays independent and case-insensitive. A guarded file that
 already exists here is never overwritten, moved aside or uploaded, even if the
-hub holds another version of it. Newly ignored local
+hub holds another version of it. A guarded file that only the hub holds is not
+downloaded, and stays on the hub for the boxes that sync it. Newly ignored local
 files are left untouched, including during pull; existing ignored entries in
 the hub head are retained (exclusion is not deletion). Files never uploaded
 remain absent from the hub. Unchanged rule files reuse cached compiled patterns;

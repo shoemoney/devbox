@@ -29,6 +29,9 @@ All notable changes to devbox. Newest first. Dates are release dates.
 - A read-only mount refuses restore. With several mounts of one share, restore uses the one containing the current directory or asks for `--mount <dir>`, and always prints the folder it restored.
 - A directory replaced by a symlink no longer stalls its mount (every push was refused as a mass delete), and hub files are no longer written through it to wherever it points. Files behind a link stay on the hub and return when the link is removed; to delete them everywhere, delete the directory, let it sync, then create the link.
 - A pull, restore or deploy no longer overwrites a local file the secret guard protects when another box holds a file of that name. It is left alone, the hub keeps its version, and no conflict copy of a guarded path is made or uploaded.
+- A box no longer downloads a file its secret guard blocks. It used to write it and then, on its next push, delete it from the hub and so from every other box.
+- A pull that could not record what it skipped (for example under a read-only mount folder) no longer applies deletions first, which a later sync could push as your own.
+- A box whose own symlink is not synced no longer deletes the hub's file at that path when the hub also holds a link there.
 - A symlink pointing at a looping or unreadable directory no longer aborts the sync.
 - `devbox restore` keeps your uncommitted edits as conflict copies even when the restore itself fails partway.
 - Several boxes adding different files to one share at the same moment no longer fail with "sync: too many conflict retries": a push conflict now retries up to 20 times with a jittered backoff (at most about 10 s), outside any lock.
