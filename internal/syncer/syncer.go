@@ -45,9 +45,9 @@ func Push(c *transport.Client, root, share, subpath string, ig *ignore.Matcher, 
 	if err != nil {
 		return Result{}, err
 	}
-	if _, ok := pinned(root, share, subpath); ok {
+	if _, ok, err := pinned(root, share, subpath); ok || err != nil {
 		unlock()
-		return Result{Vetoed: true}, nil
+		return Result{Vetoed: ok}, err
 	}
 	localM, blocked, sources, err := manifest.BuildWithSources(root, ig, guard)
 	unlock()
@@ -69,9 +69,9 @@ func Push(c *transport.Client, root, share, subpath string, ig *ignore.Matcher, 
 	if unlock, err = lockMount(root); err != nil {
 		return Result{}, err
 	}
-	if _, ok := pinned(root, share, subpath); ok {
+	if _, ok, err := pinned(root, share, subpath); ok || err != nil {
 		unlock()
-		return Result{Vetoed: true}, nil // deployed while we were reading
+		return Result{Vetoed: ok}, err // deployed while we were reading
 	}
 	w, err := loadWithheld(root, share, subpath)
 	if err != nil {

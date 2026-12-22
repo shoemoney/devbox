@@ -14,6 +14,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/shoemoney/devbox/internal/chunk"
@@ -154,6 +155,11 @@ func Restore(c *transport.Client, root, share, subpath, base, snapshot, onlyPath
 	if err := rules.checkLinks(root, visible); err != nil {
 		return Result{}, err
 	}
+	if before, err := currentEntries(root, tracked, onlyPath, guard); err != nil {
+		return Result{}, fmt.Errorf("restore not applied, nothing was changed: %w", err)
+	} else if err := checkWritable(root, before, visible, doomed); err != nil {
+		return Result{}, fmt.Errorf("restore not applied, nothing was changed: %w", err)
+	}
 
 	// Marked before the head moves, so no sync overwrites this box's own file.
 	unmark, err := markWithheld(root, share, subpath, skip)
@@ -161,6 +167,11 @@ func Restore(c *transport.Client, root, share, subpath, base, snapshot, onlyPath
 		return Result{}, err
 	}
 	res, parent, err := commitRestore(c, root, share, subpath, target, onlyPath, hidden, rules)
+	if errors.Is(err, errUnconfirmed) {
+		// It may have landed, or still land: the marks stay.
+		return Result{}, fmt.Errorf("%w. This box's files were not changed. "+
+			"Recommended: look at 'devbox log %s', then run the same restore again", err, share)
+	}
 	if err != nil {
 		return Result{}, errors.Join(fmt.Errorf("restore not applied, nothing was changed: %w", err), unmark())
 	}
@@ -266,22 +277,20 @@ func asSet(paths []string) map[string]bool {
 	return set
 }
 
+var stashSeq atomic.Uint64
+
 // edit is one saved version of a file the apply replaces.
 type edit struct{ file, hash string }
 
 // stashEdits copies each file aside, keeping every distinct version.
 func stashEdits(root, staging string, paths map[string]bool, into map[string][]edit) error {
-	n := 0
-	for _, versions := range into {
-		n += len(versions)
-	}
 	for p := range paths {
 		src, err := safeJoin(root, p)
 		if err != nil {
 			return err
 		}
-		n++
-		dst := filepath.Join(staging, fmt.Sprint("old-", n))
+		// Never a name used before: one may still hold a version.
+		dst := filepath.Join(staging, fmt.Sprint("old-", stashSeq.Add(1)))
 		var hash string
 		if info, serr := os.Lstat(src); serr == nil && info.Mode().IsRegular() {
 			if hash, err = copyFile(src, dst, 0o644); err != nil {
@@ -439,7 +448,18 @@ func commitRestore(c *transport.Client, root, share, subpath string, target map[
 		}
 		resp, err := c.Push(proto.PushRequest{Share: share, Parent: parent, ManifestHash: res.Snapshot, Chunks: chunks})
 		if err != nil {
-			return Result{}, "", err
+			var status *transport.StatusError
+			if errors.As(err, &status) && status.Code < 500 {
+				return Result{}, "", err // refused: nothing happened
+			}
+			// The answer was lost, which says nothing about the push.
+			switch landed, lerr := hubHolds(c, share, res.Snapshot, parent); {
+			case lerr != nil:
+				return Result{}, "", fmt.Errorf("%w: it is not known whether the restore was applied (%w; then %w)", errUnconfirmed, err, lerr)
+			case !landed:
+				return Result{}, "", fmt.Errorf("%w: the hub's head does not hold the restore (%w)", errUnconfirmed, err)
+			}
+			return res, parent, nil
 		}
 		if resp.Conflict {
 			time.Sleep(ConflictBackoff(attempt))
@@ -448,6 +468,71 @@ func commitRestore(c *transport.Client, root, share, subpath string, target map[
 		return res, parent, nil
 	}
 	return Result{}, "", fmt.Errorf("the hub head kept moving (%d tries). Recommended: run the same restore again. Or 'devbox pause' the busy boxes first", MaxConflictRetries)
+}
+
+// errUnconfirmed reports a push whose outcome the hub never told.
+var errUnconfirmed = errors.New("the hub did not confirm the restore")
+
+// hubHolds reports whether id, pushed on top of parent, is the head or one of
+// the heads it was built on.
+func hubHolds(c *transport.Client, share, id, parent string) (bool, error) {
+	head, err := c.Head(share)
+	if err != nil || head == id {
+		return err == nil, err
+	}
+	snaps, err := c.Log(share)
+	if err != nil {
+		return false, err
+	}
+	up := map[string]string{}
+	for _, s := range snaps {
+		up[s.ID] = s.Parent
+	}
+	for range snaps {
+		switch head {
+		case id:
+			return true, nil
+		case parent, "":
+			return false, nil
+		}
+		head = up[head]
+	}
+	return false, fmt.Errorf("the history of %s is too long to tell", share)
+}
+
+// checkWritable refuses, before the hub moves, a restore this box cannot apply
+// for want of permission: every folder that gains, loses or replaces a file has
+// to take a new one.
+func checkWritable(root string, current, target map[string]manifest.Entry, doomed map[string]bool) error {
+	dirs := map[string]string{} // folder -> a path that needs it
+	for p, e := range target {
+		if cur, ok := current[p]; !ok || !manifest.SameContent(cur, e) {
+			dirs[path.Dir(p)] = p
+		}
+	}
+	for p := range doomed {
+		dirs[path.Dir(p)] = p
+	}
+	for dir, p := range dirs {
+		if manifest.HasLinkParent(root, p) {
+			continue // preflight decides about links
+		}
+		for dir != "." {
+			if info, err := os.Lstat(diskPath(root, dir)); err == nil && info.IsDir() {
+				break
+			}
+			dir = path.Dir(dir)
+		}
+		probe, err := os.CreateTemp(diskPath(root, dir), ".devbox-tmp-*")
+		if err != nil {
+			return fmt.Errorf("%q on this box cannot be written (%w), %w. Recommended: fix its permissions and retry", p, err, errRefused)
+		}
+		probe.Close()
+		if err := os.Remove(probe.Name()); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // composeRestore puts the target entries (mount-relative) into the head manifest.

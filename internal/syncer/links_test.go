@@ -24,6 +24,8 @@ type linkHub struct {
 	now   int64
 	boxes int
 	fail  func(*http.Request) bool // injected request failures
+	// lose makes the hub do a request and never answer; then runs in between.
+	lose func(*http.Request) (lost bool, then func())
 }
 
 // box is one device. plain runs this code with symlinks = false, so stubs stay
@@ -54,6 +56,15 @@ func newLinkHub(t *testing.T) *linkHub {
 		if h.fail != nil && h.fail(r) {
 			http.Error(w, "injected failure", http.StatusForbidden)
 			return
+		}
+		if h.lose != nil {
+			if lost, then := h.lose(r); lost {
+				next.ServeHTTP(httptest.NewRecorder(), r)
+				if then != nil {
+					then()
+				}
+				panic(http.ErrAbortHandler)
+			}
 		}
 		next.ServeHTTP(w, r)
 	}))

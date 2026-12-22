@@ -102,7 +102,7 @@ func TestKilledDeployPublishesNothing(t *testing.T) {
 		if h.head(alice.c) != head {
 			t.Fatalf("kill at %d: the daemon published: %q", n, h.paths(alice))
 		}
-		base, ok := Unpin(alice.root, "s", "")
+		base, ok, _ := Unpin(alice.root, "s", "")
 		if !ok {
 			t.Fatalf("kill at %d: no pin", n)
 		}

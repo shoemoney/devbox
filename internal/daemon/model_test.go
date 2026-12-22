@@ -376,7 +376,7 @@ func (m *model) sync(b *modelBox, readOnlyDir string) (syncer.PullResult, error)
 	var pr syncer.PullResult
 	var err error
 	// A deploy pins the mount; syncing it again is a re-mount.
-	if snap, ok := syncer.Unpin(b.mount.Local, "s", ""); ok {
+	if snap, ok, _ := syncer.Unpin(b.mount.Local, "s", ""); ok {
 		b.base = snap
 	}
 	m.check(b, false, func() {
@@ -625,7 +625,7 @@ func (m *model) killed(b *modelBox, n int, command func()) {
 	m.log = append(m.log, fmt.Sprintf("  killed before change %d, then %s syncs", n, b.name))
 	emptyDir(b.mount.Local)
 	copyTree(frozen, b.mount.Local)
-	if snap, ok := syncer.Unpin(b.mount.Local, "s", ""); ok {
+	if snap, ok, _ := syncer.Unpin(b.mount.Local, "s", ""); ok {
 		b.base = snap
 	}
 	m.now++

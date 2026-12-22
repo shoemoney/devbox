@@ -117,6 +117,9 @@ type Downgrade struct {
 	Failed []string `json:"failed"` // "path: reason"
 }
 
+// shellQuote makes a name safe in a command someone pastes.
+func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
 // PrepareDowngrade writes the identical stub file beside every synced link of a
 // mount, then verifies each. With a client it also covers links that only the hub
 // still lists as links here (ignored, unsyncable or opted out). It is idempotent.
@@ -149,11 +152,11 @@ func PrepareDowngrade(c *transport.Client, root, share, subpath string, ig *igno
 			return out, err
 		}
 		for _, q := range over {
-			fix := "rm " + q + " (the link only)"
+			fix := "rm -- " + shellQuote(q) + " (the link only)"
 			if content := want[q+manifest.LinkSuffix]; content != nil {
 				// Keep the link as its stub file, or removing it would delete it everywhere.
 				target, _ := manifest.DecodeLink(content)
-				fix = "printf 'devbox-symlink v1\\n%s\\n' '" + strings.ReplaceAll(target, "'", `'\''`) + "' > '" + q + manifest.LinkSuffix + "' && rm '" + q + "'"
+				fix = "printf 'devbox-symlink v1\\n%s\\n' " + shellQuote(target) + " > " + shellQuote(q+manifest.LinkSuffix) + " && rm -- " + shellQuote(q)
 			}
 			out.Failed = append(out.Failed, q+": the hub holds files under this link, and the old release would write them into its target. "+
 				"next (recommended): "+fix+", then run this again")
@@ -212,7 +215,7 @@ func hubStubs(c *transport.Client, root, share, subpath string, guard *secret.Gu
 func stubsFrom(c *transport.Client, root string, entries []manifest.Entry, guard *secret.Guard, want map[string][]byte) error {
 	for _, e := range entries {
 		q, ok := manifest.LinkPath(e.Path)
-		if !ok || want[e.Path] != nil || e.Size > manifest.MaxStubSize || !filepath.IsLocal(filepath.FromSlash(e.Path)) {
+		if !ok || want[e.Path] != nil || e.Size > manifest.MaxStubSize || ignore.CheckPath(e.Path) != nil {
 			continue
 		}
 		if !manifest.IsLink(root, q) || manifest.HasLinkParent(root, q) || (guard != nil && guard.Blocked(e.Path)) {
@@ -231,6 +234,9 @@ func stubsFrom(c *transport.Client, root string, entries []manifest.Entry, guard
 				return fmt.Errorf("hub entry %s is larger than it claims", e.Path)
 			}
 			content = append(content, b...)
+		}
+		if int64(len(content)) != e.Size {
+			return fmt.Errorf("hub entry %s differs in size from what it claims", e.Path)
 		}
 		if _, ok := manifest.DecodeLink(content); ok {
 			want[e.Path] = content

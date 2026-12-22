@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/shoemoney/devbox/internal/secret"
 )
@@ -38,11 +39,18 @@ func indexEdits(staging string, edits map[string][]edit) error {
 // recoverStaging places what killed runs left behind. The caller holds the
 // mount lock, so no staging folder is in use.
 func recoverStaging(root, host string, now int64, guard *secret.Guard) error {
-	dirs, err := filepath.Glob(filepath.Join(root, ".devbox", "staging-*"))
+	entries, err := os.ReadDir(filepath.Join(root, ".devbox"))
+	if os.IsNotExist(err) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
-	for _, dir := range dirs {
+	for _, entry := range entries {
+		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), "staging-") {
+			continue
+		}
+		dir := filepath.Join(root, ".devbox", entry.Name())
 		var saved []savedFile
 		if b, err := os.ReadFile(filepath.Join(dir, savedIndex)); err == nil {
 			if err := json.Unmarshal(b, &saved); err != nil {

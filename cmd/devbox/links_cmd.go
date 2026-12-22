@@ -1,8 +1,10 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -138,7 +140,7 @@ func prepareDowngradeCmd() *cobra.Command {
 			if pid, running := runningPid(dir); running {
 				return fmt.Errorf("the daemon is running (pid %d); nothing was changed\nnext (recommended): devbox stop, then run this again\nor leave this version installed", pid)
 			}
-			all, err := prepareMounts(dir, undo)
+			all, err := prepareMounts(cmd.Context(), dir, undo)
 			if err != nil {
 				return err
 			}
@@ -187,7 +189,7 @@ func prepareDowngradeCmd() *cobra.Command {
 }
 
 // prepareMounts writes (or with undo removes) the stub files of every mount.
-func prepareMounts(dir string, undo bool) ([]mountDowngrade, error) {
+func prepareMounts(ctx context.Context, dir string, undo bool) ([]mountDowngrade, error) {
 	d, err := config.LoadDaemon(dir)
 	if err != nil {
 		return nil, err
@@ -198,35 +200,46 @@ func prepareMounts(dir string, undo bool) ([]mountDowngrade, error) {
 	}
 	all := []mountDowngrade{}
 	for _, m := range d.Mounts {
-		md := mountDowngrade{Share: m.Share, Local: m.Local}
-		ig, err := scan.ignore(m)
-		if err == nil && undo {
-			var kept []string
-			md.Removed, kept, err = syncer.UndoDowngrade(m.Local, ig, scan.guard)
-			for _, p := range kept {
-				md.Failed = append(md.Failed, p+": changed since it was written, so it was kept. next (recommended): compare it with the link, then delete the one you do not want")
-			}
-		} else if err == nil {
-			// Pinned mounts too: the old release ignores the pin and syncs
-			// the head. An unreachable hub fails the preparation.
-			c := transport.New(m.Hub)
-			c.SetBearer(d.Bearer)
-			md.Downgrade, err = syncer.PrepareDowngrade(c, m.Local, m.Share, m.Subpath, ig, scan.guard)
-		}
-		if err != nil {
-			md.Error = err.Error()
-		}
-		all = append(all, md)
+		all = append(all, prepareMount(ctx, d, scan, m, undo))
 	}
 	return all, nil
 }
 
-// unpreparedMounts names the mounts whose links an old daemon would delete.
-func unpreparedMounts() (left []string, _ error) {
-	dir, err := config.Dir()
-	if err != nil {
-		return nil, err
+func prepareMount(ctx context.Context, d config.Daemon, scan linkScan, m config.Mount, undo bool) mountDowngrade {
+	md := mountDowngrade{Share: m.Share, Local: m.Local}
+	ig, err := scan.ignore(m)
+	if err == nil && undo {
+		var kept []string
+		md.Removed, kept, err = syncer.UndoDowngrade(m.Local, ig, scan.guard)
+		for _, p := range kept {
+			md.Failed = append(md.Failed, p+": changed since it was written, so it was kept. next (recommended): compare it with the link, then delete the one you do not want")
+		}
+	} else if err == nil {
+		// Pinned mounts too: the old release ignores the pin and syncs the
+		// head. An unreachable hub fails the preparation.
+		c := transport.New(m.Hub)
+		c.SetBearer(d.Bearer)
+		md.Downgrade, err = syncer.PrepareDowngrade(c.WithContext(ctx), m.Local, m.Share, m.Subpath, ig, scan.guard)
 	}
+	if err != nil {
+		md.Error = err.Error()
+	}
+	return md
+}
+
+// problem is why the mount is not ready, or "".
+func (m mountDowngrade) problem() string {
+	if m.Error != "" {
+		return m.Error
+	}
+	return strings.Join(m.Failed, "; ")
+}
+
+// unpreparedMounts names the mounts of the configuration in dir whose links an
+// old daemon would delete or write through. The marker alone is not proof: the
+// hub may have gained files under a link since, so prepared mounts are checked
+// again against its head.
+func unpreparedMounts(ctx context.Context, dir string) (left []string, _ error) {
 	d, err := config.LoadDaemon(dir)
 	if err != nil || len(d.Mounts) == 0 {
 		return nil, err
@@ -236,12 +249,13 @@ func unpreparedMounts() (left []string, _ error) {
 		return nil, err
 	}
 	for _, m := range d.Mounts {
-		if syncer.KeepsStubs(m.Local) {
-			if missing, err := scan.missingStubs(m); err == nil && len(missing) == 0 {
-				continue
-			}
+		if !syncer.KeepsStubs(m.Local) {
+			left = append(left, m.Local)
+		} else if why := prepareMount(ctx, d, scan, m, false).problem(); why != "" {
+			left = append(left, m.Local+": "+why)
+		} else if missing, err := scan.missingStubs(m); err != nil || len(missing) > 0 {
+			left = append(left, m.Local+": stub files are missing")
 		}
-		left = append(left, m.Local)
 	}
 	return left, nil
 }

@@ -28,7 +28,7 @@ func init() {
 func upgradeCmd() *cobra.Command { return upgrade.Command(clientApp(hostService)) }
 
 func clientApp(host func() (clientService, error)) upgrade.App {
-	return upgrade.App{Program: "devbox", Current: version, Caution: linksCaution, Gate: linksGate(),
+	return upgrade.App{Program: "devbox", Current: version, Caution: linksCaution, Gate: linksGate(host),
 		Begin: func(_ context.Context, target string, old upgrade.Previous) (upgrade.Change, error) {
 			s, err := host()
 			if err != nil {
@@ -55,24 +55,47 @@ func predatesLinks(v string) bool {
 
 const discardLinks = "discard-links-everywhere"
 
-// linksGate refuses such a release until every mount is prepared.
-func linksGate() *upgrade.Gate {
+// linksGate refuses such a release until every mount this binary serves is
+// prepared, checked against the hub as it is now.
+func linksGate(host func() (clientService, error)) *upgrade.Gate {
 	return &upgrade.Gate{Flag: discardLinks,
 		Usage: "install a release without symlink sync on unprepared mounts: synced links are DELETED from every box",
-		Refuse: func(to string) error {
+		Refuse: func(ctx context.Context, target, to string) error {
 			if !predatesLinks(to) {
 				return nil
 			}
-			left, err := unpreparedMounts()
-			if err == nil && len(left) == 0 {
+			own, err := config.Dir()
+			if err != nil {
+				return err
+			}
+			dirs := []string{own}
+			var left []string
+			if s, err := host(); err == nil {
+				others, unreadable := s.otherConfigs(target, own)
+				dirs = append(dirs, others...)
+				for _, name := range unreadable {
+					left = append(left, "service "+name+" runs this binary and its configuration cannot be read")
+				}
+			}
+			for _, dir := range dirs {
+				bad, err := unpreparedMounts(ctx, dir)
+				if err != nil {
+					bad = []string{"could not check " + dir + ": " + err.Error()}
+				}
+				if dir != own {
+					for i := range bad {
+						bad[i] += " (prepare with XDG_CONFIG_HOME=" + shellArg(filepath.Dir(dir)) + ")"
+					}
+				}
+				left = append(left, bad...)
+			}
+			if len(left) == 0 {
 				return nil
 			}
-			why := "not prepared: " + strings.Join(left, ", ")
-			if err != nil {
-				why = "could not check the mounts: " + err.Error()
-			}
-			return fmt.Errorf("%s predates symlink sync: its next sync would delete synced links from every box; nothing was changed (%s)\n"+
-				"Options: [1 recommended] devbox stop, then devbox links prepare-downgrade, then run this again; [2] keep the current version; [3] add --%s (the links are deleted from every box)", to, why, discardLinks)
+			return fmt.Errorf("%s predates symlink sync: its next sync would delete synced links from every box; nothing was changed\n"+
+				"Not prepared:\n  %s\n"+
+				"Options: [1 recommended] devbox stop, then devbox links prepare-downgrade, then run this again; [2] keep the current version; [3] add --%s (the links are deleted from every box)",
+				to, strings.Join(left, "\n  "), discardLinks)
 		}}
 }
 
@@ -91,7 +114,6 @@ type clientChange struct {
 	reason string
 	old    string // the version being replaced
 	ran    bool   // a daemon with symlink sync was started
-	stuck  error  // why the old daemon must not be started
 }
 
 func (c *clientChange) Start(ctx context.Context, want string) (string, error) {
@@ -103,25 +125,26 @@ func (c *clientChange) Start(ctx context.Context, want string) (string, error) {
 	}
 	if !predatesLinks(want) {
 		c.ran = true
-	} else if c.stuck != nil {
-		return "", fmt.Errorf("the daemon was left stopped, because starting %s now could delete your links on every box: %w\n"+
-			"Run, in this order: devbox links prepare-downgrade, then devbox start (or reinstall the newer release)", want, c.stuck)
 	}
 	return c.s.restartService(ctx, c.svc, c.target, want)
 }
 
 // Revert runs after the new daemon failed, before the old binary goes back. If
 // that one predates symlink sync and a newer daemon ran, stop the service and
-// prepare the mounts, so the old daemon finds stubs and not links.
-func (c *clientChange) Revert(context.Context) (string, error) {
+// prepare the mounts, so the old daemon finds stubs and not links. When that
+// cannot be done, the error keeps the new binary installed: the service may
+// start on its own, and the old release must not be what it finds.
+func (c *clientChange) Revert(ctx context.Context) (string, error) {
 	if !c.ran || !predatesLinks(c.old) || c.svc.name == "" {
 		return "", nil
 	}
-	if c.stuck = c.s.stopService(&c.svc); c.stuck == nil {
-		c.stuck = prepareForOldDaemon()
+	err := c.s.stopService(&c.svc)
+	if err == nil {
+		err = c.s.prepareForOldDaemon(ctx, c.target)
 	}
-	if c.stuck != nil {
-		return "The new daemon was stopped; the mounts could not be prepared.", nil
+	if err != nil {
+		return "", fmt.Errorf("the new release stays installed, because %s would delete your links from every box: %w\n"+
+			"Run, in this order: devbox stop, devbox links prepare-downgrade, devbox upgrade --rollback. Or start this release again: devbox start", c.old, err)
 	}
 	return "The new daemon was stopped and every mount prepared for the old release.", nil
 }
@@ -151,21 +174,30 @@ func (s clientService) stopService(svc *installedService) error {
 	return nil
 }
 
-func prepareForOldDaemon() error {
+// prepareForOldDaemon prepares this configuration's mounts and requires those
+// of every other configuration the binary serves to be prepared already.
+func (s clientService) prepareForOldDaemon(ctx context.Context, exe string) error {
 	dir, err := config.Dir()
 	if err != nil {
 		return err
 	}
-	all, err := prepareMounts(dir, false)
+	others, unreadable := s.otherConfigs(exe, dir)
+	if len(unreadable) > 0 {
+		return fmt.Errorf("cannot read the configuration of %s", strings.Join(unreadable, ", "))
+	}
+	for _, other := range others {
+		if left, err := unpreparedMounts(ctx, other); err != nil || len(left) > 0 {
+			return fmt.Errorf("another configuration this binary serves is not prepared: XDG_CONFIG_HOME=%s (%s) %v",
+				shellArg(filepath.Dir(other)), strings.Join(left, ", "), err)
+		}
+	}
+	all, err := prepareMounts(ctx, dir, false)
 	if err != nil {
 		return err
 	}
 	for _, m := range all {
-		if m.Error != "" {
-			return fmt.Errorf("%s: %s", m.Local, m.Error)
-		}
-		if len(m.Failed) > 0 {
-			return fmt.Errorf("%s: %s", m.Local, strings.Join(m.Failed, "; "))
+		if why := m.problem(); why != "" {
+			return fmt.Errorf("%s: %s", m.Local, why)
 		}
 	}
 	return nil

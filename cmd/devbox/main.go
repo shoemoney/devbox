@@ -205,6 +205,10 @@ func publishCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if res.Vetoed {
+				return fmt.Errorf("%s was not published: it is a deployed mount, or a pre-push hook refused\n"+
+					"Options: [1 recommended] devbox mount the deployed folder again to unpin it, then publish; [2] publish another folder; [3] leave it", root)
+			}
 			if res.Conflict {
 				return fmt.Errorf("share %q already has content on the hub (head %s) — mount it for two-way sync: devbox mount %s <dir>", share, short(res.Head), share)
 			}
@@ -275,7 +279,9 @@ func mountCmd() *cobra.Command {
 			}
 			key := share + "\x00" + subpath + "\x00" + local
 			// Re-mounting a deployed folder resumes from the deployed snapshot.
-			if snapshot, ok := syncer.Unpin(local, share, subpath); ok {
+			if snapshot, ok, err := syncer.Unpin(local, share, subpath); err != nil {
+				return err
+			} else if ok {
 				st[key] = snapshot
 			}
 
@@ -605,7 +611,9 @@ func unmountCmd() *cobra.Command {
 				return fmt.Errorf("no mount for share %q", share)
 			}
 			for _, m := range removed {
-				syncer.Unpin(m.Local, m.Share, m.Subpath)
+				if _, _, err := syncer.Unpin(m.Local, m.Share, m.Subpath); err != nil {
+					return fmt.Errorf("%s was not unmounted: %w\nRecommended: fix its permissions and run this again", m.Local, err)
+				}
 			}
 			if _, err := config.UpdateDaemon(dir, func(cur *config.Daemon) {
 				var fresh []config.Mount

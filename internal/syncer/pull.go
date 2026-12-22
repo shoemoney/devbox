@@ -80,7 +80,9 @@ restart:
 	if err := lock(); err != nil {
 		return PullResult{}, err
 	}
-	if _, ok := pinned(root, share, subpath); ok {
+	if _, ok, err := pinned(root, share, subpath); err != nil {
+		return PullResult{}, err
+	} else if ok {
 		finishLock()
 		return PullResult{Base: base, Vetoed: true}, retErr
 	}
@@ -567,7 +569,10 @@ func Deploy(c *transport.Client, root, share, subpath, base, snapshot, host stri
 	})
 	// Until the apply finishes the mark holds the old base, and the journal what
 	// was being applied: re-mounting after a kill then publishes nothing.
-	previous, had := pinned(root, share, subpath)
+	previous, had, err := pinned(root, share, subpath)
+	if err != nil {
+		return DeployResult{}, err
+	}
 	resume := base
 	if had {
 		resume = previous
@@ -585,11 +590,15 @@ func Deploy(c *transport.Client, root, share, subpath, base, snapshot, host stri
 	res, err := applyKeeping(c, root, share, subpath, snapshot, "", host, now, ig, guard, tracked, skip, capture)
 	if err == nil {
 		err = errors.Join(setPin(snapshot), finish())
+	} else if errors.Is(err, errRollbackFailed) {
+		// Half applied: the mark and the journal keep it from being synced.
+		err = fmt.Errorf("%w\nThe mount stays pinned so that nothing half applied is synced. "+
+			"Recommended: fix the cause, then run devbox mount %s <dir> again, or deploy again", err, share)
 	} else if had {
 		err = errors.Join(err, abandon())
 	} else {
-		Unpin(root, share, subpath)
-		err = errors.Join(err, abandon())
+		_, _, uerr := Unpin(root, share, subpath)
+		err = errors.Join(err, uerr, abandon())
 	}
 	res.Skipped = append(append(res.Skipped, guarded...), unsafePaths(full, subpath)...)
 	return res, err

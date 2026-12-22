@@ -285,7 +285,7 @@ func TestDaemonDoesNotPushADeploy(t *testing.T) {
 		t.Fatalf("head = %q", h.paths(alice))
 	}
 	// Re-mounting resumes from the deployed snapshot and takes the head again.
-	base, ok := Unpin(alice.root, "s", "")
+	base, ok, _ := Unpin(alice.root, "s", "")
 	if !ok || base != v1 {
 		t.Fatalf("Unpin = %q, %v", base, ok)
 	}

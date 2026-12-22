@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 
 	"github.com/shoemoney/devbox/internal/manifest"
@@ -41,6 +42,7 @@ func (j *undoLog) keepOne(rel string) error {
 	info, err := os.Lstat(p)
 	switch {
 	case err != nil: // nothing there: take away whatever appears
+		j.keepMissingDirs(rel)
 		j.undo = append(j.undo, func() error {
 			if info, err := os.Lstat(p); err != nil || info.IsDir() || manifest.HasLinkParent(j.root, rel) {
 				return nil
@@ -78,10 +80,32 @@ func (j *undoLog) keepOne(rel string) error {
 			if now, err := os.Lstat(p); err == nil && os.SameFile(now, info) {
 				return nil
 			}
-			return j.replace(rel, func() error { return os.Rename(saved, p) })
+			return j.replace(rel, func() error { return moveFile(saved, p, info.Mode().Perm()) })
 		})
 	}
 	return nil
+}
+
+// keepMissingDirs notes the folders a write of rel is going to make. They are
+// taken away again, deepest first, or an old file could not return to a name
+// that is now a folder.
+func (j *undoLog) keepMissingDirs(rel string) {
+	var missing []string
+	for d := path.Dir(rel); d != "."; d = path.Dir(d) {
+		if _, err := os.Lstat(diskPath(j.root, d)); err == nil {
+			break
+		}
+		missing = append(missing, d)
+	}
+	for i := len(missing) - 1; i >= 0; i-- { // rollback runs backwards
+		d := missing[i]
+		j.undo = append(j.undo, func() error {
+			if info, err := os.Lstat(diskPath(j.root, d)); err == nil && info.IsDir() && !manifest.HasLinkParent(j.root, d) {
+				_ = os.Remove(diskPath(j.root, d)) // only if empty
+			}
+			return nil
+		})
+	}
 }
 
 // replace clears rel (a file, link or empty folder) and puts the old thing

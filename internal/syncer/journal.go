@@ -9,7 +9,6 @@ package syncer
 import (
 	"encoding/json"
 	"os"
-	"slices"
 
 	"github.com/shoemoney/devbox/internal/chunk"
 	"github.com/shoemoney/devbox/internal/manifest"
@@ -80,17 +79,13 @@ func removeJournal(root, share, subpath string) error {
 	return nil
 }
 
-func sameBytes(a, b manifest.Entry) bool {
-	return a.Size == b.Size && slices.Equal(a.Chunks, b.Chunks)
-}
-
 // record adds what applying theirs over base would change, and makes it durable.
 func (j journal) record(root, share, subpath string, base, theirs map[string]manifest.Entry) error {
 	added := false
 	for p := range unionKeys(base, theirs) {
 		b, bOK := base[p]
 		t, tOK := theirs[p]
-		if bOK == tOK && (!tOK || sameBytes(b, t)) {
+		if bOK == tOK && (!tOK || manifest.SameContent(b, t)) {
 			continue
 		}
 		var version *manifest.Entry
@@ -99,7 +94,7 @@ func (j journal) record(root, share, subpath string, base, theirs map[string]man
 		}
 		if old := j.Changed[p]; len(old) > 0 {
 			last := old[len(old)-1]
-			if (last == nil) == (version == nil) && (version == nil || sameBytes(*last, *version)) {
+			if (last == nil) == (version == nil) && (version == nil || manifest.SameContent(*last, *version)) {
 				continue
 			}
 		}
@@ -144,7 +139,7 @@ func (j journal) rebase(base, ours map[string]manifest.Entry, skip func(string) 
 			continue
 		}
 		for i := len(versions) - 1; i >= 0; i-- {
-			if versions[i] != nil && sameBytes(*versions[i], have) {
+			if versions[i] != nil && manifest.SameContent(*versions[i], have) {
 				base[p] = *versions[i]
 				break
 			}
@@ -169,7 +164,7 @@ func beginApply(root, share, subpath, base string, current, target map[string]ma
 	for p := range unionKeys(current, target) {
 		c, cOK := current[p]
 		t, tOK := target[p]
-		if cOK != tOK || (cOK && !sameBytes(c, t)) {
+		if cOK != tOK || (cOK && !manifest.SameContent(c, t)) {
 			changed = append(changed, p)
 			delete(j.Done, p)
 		}

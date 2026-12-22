@@ -339,13 +339,13 @@ func (r linkRules) convertStubs(root string, entries []manifest.Entry) (waiting 
 			continue
 		}
 		if have, why := manifest.ReadLink(root, q); why == "" && bytes.Equal(have, content) {
-			if !KeepsStubs(root) {
-				_ = os.Remove(p)
+			if !KeepsStubs(root) && os.Remove(p) != nil {
+				waiting = append(waiting, e)
 			}
 		} else if _, err := os.Lstat(diskPath(root, q)); os.IsNotExist(err) || (err == nil && !manifest.IsLink(root, q)) {
 			if r.placeLink(root, q, target) {
-				if !KeepsStubs(root) {
-					_ = os.Remove(p)
+				if !KeepsStubs(root) && os.Remove(p) != nil {
+					waiting = append(waiting, e)
 				}
 				continue
 			}

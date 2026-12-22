@@ -55,14 +55,14 @@ type App struct {
 // ready for it or the user passes the flag that names the consequence.
 type Gate struct {
 	Flag, Usage string
-	Refuse      func(version string) error
+	Refuse      func(ctx context.Context, target, version string) error
 }
 
-func (a App) gate(f flags, version string) error {
+func (a App) gate(ctx context.Context, f flags, target, version string) error {
 	if a.Gate == nil || f.override || version == "" {
 		return nil
 	}
-	return a.Gate.Refuse(version)
+	return a.Gate.Refuse(ctx, target, version)
 }
 
 // Change is one binary replacement in progress.
@@ -275,7 +275,7 @@ func (a App) run(cmd *cobra.Command, f flags) (result, error) {
 	if expected == "" && known {
 		expected = latest
 	}
-	if err := a.gate(f, expected); err != nil {
+	if err := a.gate(ctx, f, target, expected); err != nil {
 		return r, err
 	}
 	warned := a.caution(expected)
@@ -305,7 +305,7 @@ func (a App) run(cmd *cobra.Command, f flags) (result, error) {
 	if c, ok := Compare(st.Version, latest); known && st.Version != latest && (!ok || c != 0) {
 		return r, fmt.Errorf("the release says it is %s but the binary reports %s, refusing to install", latest, st.Version)
 	}
-	if err := a.gate(f, st.Version); err != nil {
+	if err := a.gate(ctx, f, target, st.Version); err != nil {
 		return r, err
 	}
 	if warned == "" {
@@ -411,7 +411,7 @@ func (a App) rollback(ctx context.Context, cmd *cobra.Command, f flags, target s
 	if to == "" {
 		to = "the previous binary"
 	}
-	if err := a.gate(f, p.Version); err != nil {
+	if err := a.gate(ctx, f, target, p.Version); err != nil {
 		return r, err
 	}
 	warned := a.caution(p.Version)
@@ -426,7 +426,7 @@ func (a App) rollback(ctx context.Context, cmd *cobra.Command, f flags, target s
 		return r, err
 	}
 	r.Latest = st.Version
-	if err := a.gate(f, st.Version); err != nil {
+	if err := a.gate(ctx, f, target, st.Version); err != nil {
 		return r, err
 	}
 	if warned == "" {

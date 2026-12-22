@@ -3,6 +3,7 @@
 package upgrade
 
 import (
+	"context"
 	"fmt"
 	"testing"
 )
@@ -10,7 +11,7 @@ import (
 // The gate holds for a named version too, whatever --yes and --json say.
 func TestGateRefusesBeforeInstalling(t *testing.T) {
 	h := newHarness(t, "v2.7.0")
-	h.app.Gate = &Gate{Flag: "anyway", Refuse: func(v string) error { return fmt.Errorf("no %s\nOptions: keep", v) }}
+	h.app.Gate = &Gate{Flag: "anyway", Refuse: func(_ context.Context, _, v string) error { return fmt.Errorf("no %s\nOptions: keep", v) }}
 	r := &release{version: "v2.6.3", binary: fake("v2.6.3"), sums: "auto"}
 	url := r.start(t)
 	for _, extra := range []string{"--yes", "--json"} {

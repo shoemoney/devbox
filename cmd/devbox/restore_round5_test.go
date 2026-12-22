@@ -172,7 +172,7 @@ func TestDowngradeNeedsPreparedMounts(t *testing.T) {
 }
 
 // Recovery from a failed upgrade never leaves an old daemon running over links
-// it would delete: it prepares first, or stays stopped and says what to run.
+// it would delete: it prepares first, or keeps the new one and says what to run.
 func TestFailedUpgradeRecoveryPreparesOrStaysStopped(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("linux service fixture")
@@ -211,21 +211,25 @@ func TestFailedUpgradeRecoveryPreparesOrStaysStopped(t *testing.T) {
 		if _, err := ch.Start(ctx, "v2.7.0"); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := ch.Revert(ctx); err != nil {
-			t.Fatal(err)
-		}
+		_, err = ch.Revert(ctx)
 		if !strings.Contains(strings.Join(ran, "\n"), "--user stop ") {
 			t.Fatalf("the new daemon was not stopped first: %q", ran)
+		}
+		if !preparable {
+			// An error keeps the new binary where the service would find it.
+			if err == nil || !strings.Contains(err.Error(), "devbox links prepare-downgrade") {
+				t.Fatalf("the old binary would have gone back: %v", err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
 		}
 		ran, h.build = nil, "v2.6.3"
 		_, err = ch.Start(ctx, "v2.6.3")
 		restarted := strings.Contains(strings.Join(ran, "\n"), "--user restart ")
-		if preparable {
-			if _, serr := os.Stat(filepath.Join(box, "l.devboxlink")); err != nil || serr != nil || !restarted {
-				t.Fatalf("not prepared and restarted: %v %v %q", err, serr, ran)
-			}
-		} else if err == nil || restarted || !strings.Contains(err.Error(), "devbox links prepare-downgrade") {
-			t.Fatalf("old daemon started unprepared: %v %q", err, ran)
+		if _, serr := os.Stat(filepath.Join(box, "l.devboxlink")); err != nil || serr != nil || !restarted {
+			t.Fatalf("not prepared and restarted: %v %v %q", err, serr, ran)
 		}
 	}
 }

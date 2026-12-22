@@ -37,6 +37,7 @@ type Client struct {
 	hc        *http.Client
 	limiter   *rate.Limiter // optional blob-transfer rate cap; nil = unlimited
 	compress  bool          // gzip blob uploads when it shrinks them (settings.transfer.compress)
+	ctx       context.Context
 }
 
 // maxBlobBytes mirrors the hub's per-blob cap; used to bound a gzip-decoded
@@ -99,7 +100,7 @@ func (c *Client) retry(attempt func() (int, error)) error {
 		if code, err = attempt(); err == nil {
 			return nil
 		}
-		if !transient(code) || errors.Is(err, errBlobTooLarge) {
+		if !transient(code) || errors.Is(err, errBlobTooLarge) || c.context().Err() != nil {
 			return err
 		}
 		if i < blobRetries-1 {
@@ -108,6 +109,20 @@ func (c *Client) retry(attempt func() (int, error)) error {
 		}
 	}
 	return err
+}
+
+// WithContext returns a copy of c whose requests are cancelled with ctx.
+func (c *Client) WithContext(ctx context.Context) *Client {
+	out := *c
+	out.ctx = ctx
+	return &out
+}
+
+func (c *Client) context() context.Context {
+	if c.ctx == nil {
+		return context.Background()
+	}
+	return c.ctx
 }
 
 // SetBearer sets the device bearer token used for authenticated requests.
@@ -229,7 +244,9 @@ func (c *Client) events(ctx context.Context, share string, onEvent func(proto.Ev
 func (c *Client) GetBlob(hash string) ([]byte, error) {
 	var out []byte
 	err := c.retry(func() (int, error) {
-		req, err := http.NewRequest(http.MethodGet, c.base+proto.PathBlob+hash, nil)
+		ctx, cancel := context.WithCancel(c.context())
+		defer cancel()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+proto.PathBlob+hash, nil)
 		if err != nil {
 			return 0, err
 		}
@@ -242,7 +259,9 @@ func (c *Client) GetBlob(hash string) ([]byte, error) {
 			return 0, err // network: code 0 → retryable
 		}
 		defer resp.Body.Close()
-		reader := c.limit(resp.Body) // count compressed wire bytes against the cap
+		idle := time.AfterFunc(blobIdle, cancel)
+		idle.Stop()
+		reader := c.limit(idleReader{resp.Body, idle}) // count compressed wire bytes against the cap
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 			b, _ := io.ReadAll(io.LimitReader(reader, maxErrorBody))
 			return resp.StatusCode, apiError(resp.StatusCode, b)
@@ -331,7 +350,7 @@ func (c *Client) RevokeInvite(token string) error {
 // do sends a JSON request (nil body for GET) and decodes a JSON response into
 // out (nil out discards the body). It sets the bearer header when auth is true.
 func (c *Client) do(method, path string, auth bool, body, out any) error {
-	return c.doContext(context.Background(), method, path, auth, body, out)
+	return c.doContext(c.context(), method, path, auth, body, out)
 }
 
 func (c *Client) doContext(ctx context.Context, method, path string, auth bool, body, out any) error {

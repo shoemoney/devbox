@@ -65,7 +65,7 @@ func findRestoreMount(mounts []config.Mount, share, named, cwd string) (config.M
 					continue
 				}
 				if writable {
-					fmt.Fprintf(&list, "\n  --mount %s  (share path /%s)", m.Local, m.Subpath)
+					fmt.Fprintf(&list, "\n  --mount %s  (share path /%s)", shellArg(m.Local), m.Subpath)
 				} else {
 					fmt.Fprintf(&list, "\n  %s  (read-only, cannot restore)", m.Local)
 				}
