@@ -436,25 +436,32 @@ func TestRestoreOfContentAlreadyHeldFollowsALaterRevert(t *testing.T) {
 	}
 }
 
-// A stub file is ignored when the name of its link is: it is neither published
-// nor listed a second time beside the hub's own entry. (Found by the model test:
-// a killed deploy left such a file.)
-func TestStubOfAnIgnoredLinkIsNotPushed(t *testing.T) {
-	for _, held := range []bool{false, true} {
-		h := newLinkHub(t)
-		alice, bob := h.box("alice"), h.box("bob")
-		alice.write("a", "a\n")
-		if held {
-			alice.link("e", "a")
-		}
-		alice.sync()
-		bob.write(".devignore", "/e\n")
-		bob.sync()
-		bob.write("e"+manifest.LinkSuffix, stub("elsewhere"))
-		before := headPaths(t, alice)
-		bob.sync()
-		if after := headPaths(t, alice); !slices.Equal(after, before) {
-			t.Errorf("held=%v: head %q, was %q", held, after, before)
-		}
+// A deploy does not write the stub of a link this box ignores: the next build
+// would publish that file as the user's own. And a stub file that is there is
+// not listed a second time beside the hub's entry. (Found by the model test.)
+func TestStubOfAnIgnoredLink(t *testing.T) {
+	h := newLinkHub(t)
+	alice, bob := h.box("alice"), h.box("bob")
+	alice.write("a", "a\n")
+	alice.link("e", "a")
+	alice.sync()
+	held := alice.base
+	bob.plain = true
+	bob.write(".devignore", "/e\n")
+	bob.sync()
+	manifest.SetSymlinks(false)
+	defer manifest.SetSymlinks(true)
+	if err := bob.deploy(held); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(diskPath(bob.root, "e"+manifest.LinkSuffix)); err == nil {
+		t.Error("the stub of an ignored link was written")
+	}
+	bob.write("e"+manifest.LinkSuffix, stub("elsewhere"))
+	Unpin(bob.root, "s", "")
+	bob.sync()
+	want := []string{".devignore", "a", "e" + manifest.LinkSuffix}
+	if got := headPaths(t, alice); !slices.Equal(got, want) {
+		t.Errorf("head = %q", got)
 	}
 }

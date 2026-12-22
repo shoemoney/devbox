@@ -137,11 +137,15 @@ func freezeTree(from, to string) error {
 	for {
 		before := fingerprint(from)
 		emptyDir(to)
-		if err := copyTree(from, to); err != nil {
+		err := copyTree(from, to)
+		time.Sleep(2 * time.Millisecond)
+		if fingerprint(from) != before {
+			continue // it moved under the copy, errors included
+		}
+		if err != nil {
 			return err
 		}
-		time.Sleep(2 * time.Millisecond)
-		if fingerprint(from) == before && fingerprint(to) == before {
+		if fingerprint(to) == before {
 			return nil
 		}
 	}

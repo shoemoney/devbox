@@ -539,7 +539,9 @@ func Deploy(c *transport.Client, root, share, subpath, base, snapshot, host stri
 	var guarded []string
 	for p := range target {
 		q, _ := manifest.LinkPath(p)
-		if guard != nil && (guard.Blocked(p) || (q != "" && guard.Blocked(q))) {
+		// Nor is the stub of a link this box ignores: as a file it would be
+		// built, and published as this box's own.
+		if (q != "" && Ignored(ig, p)) || guard != nil && (guard.Blocked(p) || (q != "" && guard.Blocked(q))) {
 			skip[p] = true
 			guarded = append(guarded, p)
 		} else {
