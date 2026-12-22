@@ -24,7 +24,7 @@ func TestDashboardV27Wording(t *testing.T) {
 		t.Fatal("index.html has no v27-pure block")
 	}
 	script := `"use strict";const assert=require("assert");` + string(block[1]) + `
-assert.equal(verText(""),"2.6.3 or older");
+assert.equal(verText(""),"Version not reported (2.6.3 or older)");
 assert.equal(verText("v2.7.0"),"v2.7.0");
 assert.equal(platformText("linux","arm64"),"linux / arm64");
 assert.equal(platformText("",""),"not reported");
@@ -37,6 +37,13 @@ assert.equal(openProblems(null).length,0);
 assert.equal(endText({recovered:true}),"Recovered");
 assert.equal(endText({recovered:false}),"Ended, no longer reported");
 assert.equal(endText({}),"Ended");
+assert.equal(deletedSource("93f5c9d3","09:56 PM",true),"snapshot 93f5c9d3, from just before the file was deleted at 09:56 PM");
+assert.equal(deletedSource("93f5c9d3","Dec 20 08:43 PM",false),"snapshot 93f5c9d3, from just before the file was deleted on Dec 20 08:43 PM");
+assert.equal(deletedSource("93f5c9d3","",false),"snapshot 93f5c9d3, from just before the file was deleted");
+assert.equal(shownSubpath({subpath:"docs",message:"cannot sync work/docs: nope"},false),"docs");
+assert.equal(shownSubpath({subpath:"docs",message:"cannot sync work: permission denied (file names hidden)"},false),"");
+assert.equal(shownSubpath({subpath:"docs",message:"x"},true),"");
+assert.equal(shownMessage({kind:"mount",share:"work",subpath:"docs",message:"cannot sync work/docs: permission denied (file names hidden)"},false),"cannot sync work: permission denied (file names hidden)");
 // whatever a path holds, the shell must get it back as one literal argument
 const run=require("child_process").execFileSync;
 for(const v of ["plain/a.txt","with space.md","it's","say \"hi\"","$(touch pwned)","a\x60id\x60b","x;y|z&w","~/x","*?[a]","-n","<file>",""])

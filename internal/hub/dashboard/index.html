@@ -547,7 +547,7 @@ html.present .hbtn.pr span{display:inline}
 .asg .ctl{grid-column:1/-1;display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px}
 .asg .opts{grid-column:1/-1;margin-top:8px}
 .asg[data-state=removed]{opacity:.6}
-@media (max-width:379px){.asg{grid-template-columns:auto minmax(0,1fr)}.asg .an{white-space:normal;overflow-wrap:anywhere}.asg .ar{grid-column:2;grid-row:auto;justify-content:flex-start;max-width:none}.asg .ap{grid-column:2}}
+@media (max-width:429px){.asg{grid-template-columns:auto minmax(0,1fr)}.asg .an{white-space:normal;overflow-wrap:anywhere}.asg .ar{grid-column:2;grid-row:auto;justify-content:flex-start;max-width:none}.asg .ap{grid-column:2}}
 .asg .ctl .seg button{padding:0 12px}.asg .ctl .btn.sm{padding:0 14px}
 .pill i.d{display:inline-block;width:9px;height:9px;border-radius:50%;background:currentColor;margin-right:8px;animation:beat 1.5s ease-in-out infinite}
 .pill.sync{color:var(--up);border-color:rgba(0,255,156,.6);background:#01100a}
@@ -779,13 +779,14 @@ button.snap:active{transform:scale(.99)}
 .alist{list-style:none;display:flex;flex-direction:column;gap:10px}
 .alert{border:1px solid rgba(255,61,134,.65);background:#14030b;border-radius:var(--r1);padding:12px 14px;display:flex;flex-direction:column;gap:6px}
 .alert.done{border-color:var(--edge);background:#030a06}
-.alert.muted{opacity:.6;border-style:dashed}
+.alert.muted{border-style:dashed;background:#030a06}
 .alert b{font-size:var(--t-body);overflow-wrap:anywhere}
 .alert span{color:var(--ink2);font-size:var(--t-label)}
 .alert .btn{align-self:flex-start}
 .sub-h{font:800 var(--t-h3) var(--mono)}
-.sheet .sb .confirm-opts{position:sticky;bottom:-22px;z-index:4;background:#010806;padding:8px 0 22px;margin-bottom:-22px;border-top:1px solid var(--edge)}
-@media (max-width:379px){.confirm-opts .opt{min-height:52px;padding:8px 12px}.confirm-opts .opt small{display:none}}
+.already{display:flex;align-items:center;justify-content:center;gap:8px;flex:1 1 170px;min-height:48px;color:var(--ink3);font:600 var(--t-label) var(--mono)}
+@media (max-width:379px){.mini{grid-template-columns:repeat(auto-fit,minmax(104px,1fr))}.sumrow{grid-template-columns:repeat(auto-fit,minmax(104px,1fr))}.sumrow .stat{padding:12px 10px}}
+[data-wiz-heading].alert-top:focus{outline:none}
 .kv dd small{display:block;color:var(--ink3);font:500 var(--t-label) var(--ui)}
 </style>
 </head>
@@ -3727,13 +3728,13 @@ async function loadAdminFlag(){
   try{ const r=await apiFetch("/api/enroll");
     if(r.status===404){ S.caps.enroll=false; } else if(r.ok){ const j=await r.json(); S.caps.enroll=true; S.enrollEnabled=!!j.enabled; S.admin=j.admin===false?false:(j.enabled?true:S.admin); } else if(r.status===401||r.status===403) S.admin=false;
   }catch(_){ S.adminLoaded=false; }
-  mark("setup","shares","shsheet","shbox");
+  mark("setup","shares","shsheet","shbox","hist");
 }
 /* every change is JSON, even DELETE (apiFetch adds the header); errors become plain recovery text */
 async function mutate(method,path,body){
   try{
     const r=await apiFetch(path,{method,body:body==null?undefined:JSON.stringify(body)}); let j=null; try{ j=await r.json(); }catch(_){}
-    if(r.status===401||r.status===403){ S.admin=false; mark("setup","shares","shsheet","shbox"); return {ok:false,locked:true,status:r.status,err:humanErr(r.status,j)}; }
+    if(r.status===401||r.status===403){ S.admin=false; mark("setup","shares","shsheet","shbox","hist"); return {ok:false,locked:true,status:r.status,err:humanErr(r.status,j)}; }
     if(r.status===404&&(S.sh.supported===false||(S.sh.supported===null&&method==="POST"&&path==="/api/shares"))){ S.sh.supported=false; mark("shares"); return {ok:false,unsupported:true,status:404,err:"This hub does not support managed shares yet."}; }
     if(!r.ok||(j&&j.error)) return {ok:false,status:r.status,err:humanErr(r.status,j),j};
     return {ok:true,status:r.status,j};
@@ -3967,7 +3968,7 @@ renderers.shares=function(){
   if(!S.sh.loaded){ clear(sum); clear(list); for(let i=0;i<3;i++) list.append(h("div",{class:"skel"})); return; }
   if(S.sh.supported===false){ clear(sum); clear(list);
     empty.append(h("div",{class:"card"},optionsBlock("This hub does not support managed shares yet","Shares are still created on the boxes themselves. Updating the hub unlocks creating shares and choosing which box gets what from this page.",[
-      {label:"How to update the hub",hint:"Two commands, then this page lights up.",icon:"help",rec:true,run:()=>updateHubModal()},
+      {label:"How to update the hub",hint:"One command, then this page lights up.",icon:"help",rec:true,run:()=>updateHubModal()},
       {label:"Use the command line for now",hint:"devbox publish and devbox mount, per box.",icon:"file",run:()=>cliSharesModal()},
       {label:"Back to the live page",icon:"live",run:()=>go("#/")}]))); return; }
   if(S.sh.err&&!S.sh.list.length){ clear(sum); clear(list);
@@ -3982,12 +3983,12 @@ renderers.shares=function(){
       {label:"Back to the live page",icon:"live",run:()=>go("#/")}]))); return; }
   reconcile(list,all,s=>s.name,buildShCard,updateShCard);
 };
-function updateHubModal(){
-  const m=openModal({title:"Update the hub"});
-  const lines=["git pull   # on the machine that builds devbox","go build -o devbox-hub ./cmd/devbox-hub   # then restart the hub"];
-  m.body.append(h("div",{class:"note"},"Install a devbox-hub release that has managed shares, then restart the hub. Boxes keep syncing during the restart."),
-    ...lines.map(c=>h("div",{class:"cmd",style:"user-select:all",text:c})),
-    optionsList([{label:"Done",icon:"check",rec:true,run:()=>m.close()},{label:"Use the command line for now",icon:"file",run:()=>{ m.close(); cliSharesModal(); }}]));
+function updateHubModal(feature){
+  const shares=!feature; const m=openModal({title:"Update the hub"});
+  m.body.append(h("div",{class:"note"},"Your hub is too old for "+(feature||"managed shares")+". Run this on the hub machine. Boxes keep syncing while it restarts."),
+    cmdRow("devbox-hub upgrade","hub upgrade command"),
+    h("div",{class:"note"},"If it answers that there is no upgrade command, install the newest devbox-hub release over the old one, then restart it."),
+    optionsList([{label:"Done",icon:"check",rec:true,run:()=>m.close()},...(shares?[{label:"Use the command line for now",icon:"file",run:()=>{ m.close(); cliSharesModal(); }}]:[])]));
 }
 function cliSharesModal(){
   const m=openModal({title:"The command-line way"});
@@ -4021,7 +4022,7 @@ function nsRender(){
   if(lockedState()){ b.append(h("div",{class:"note warn"},h("b",{text:"You can look, but creating a share needs admin access."}),h("br"),"Open the dashboard with its token to unlock it."),
     optionsList([{label:"Show me how to get access",icon:"lock",rec:true,run:()=>{ m.close(); setTimeout(()=>tokenGate(true),60); }},{label:"Close",icon:"x",run:()=>m.close()}])); return; }
   if(S.sh.supported===false){ b.append(h("div",{class:"note warn"},h("b",{text:"This hub does not support managed shares yet."}),h("br"),"Update the hub to create shares here."),
-    optionsList([{label:"How to update the hub",icon:"help",rec:true,run:()=>{ m.close(); setTimeout(updateHubModal,60); }},{label:"Use the command line for now",icon:"file",run:()=>{ m.close(); setTimeout(cliSharesModal,60); }},{label:"Close",icon:"x",run:()=>m.close()}])); return; }
+    optionsList([{label:"How to update the hub",icon:"help",rec:true,run:()=>{ m.close(); setTimeout(()=>updateHubModal(),60); }},{label:"Use the command line for now",icon:"file",run:()=>{ m.close(); setTimeout(cliSharesModal,60); }},{label:"Close",icon:"x",run:()=>m.close()}])); return; }
   const boxes=activeClients().sort((a,b)=>(b.connected-a.connected)||a.name.localeCompare(b.name));
   if(ns.step===0){
     const has=boxes.length>0;
@@ -4406,14 +4407,14 @@ async function loadAll(){
       if(S.caps.clients===false&&S.devicesFromState) {}
       S.reachable=true; S.loaded=true;
     }finally{ loadingAll=null; }
-    hero.sync(); hero.rates(); mark("hero","clients","feed","stats","setup","banner","drawer");
+    hero.sync(); hero.rates(); mark("hero","clients","feed","stats","setup","banner","drawer","alertsheet");
     if(S.base==="log") renderLog();
   })();
   return loadingAll;
 }
 let stateT=0, clientsT=0;
 function refreshStateSoon(){ if(stateT) return; stateT=setTimeout(async()=>{ stateT=0; try{ await loadState(); mark("stats","hero"); }catch(_){} },8000); }
-function refreshClientsSoon(){ if(clientsT) return; clientsT=setTimeout(async()=>{ clientsT=0; if(await loadClients()){ hero.sync(); hero.rates(); mark("clients","setup","stats","drawer"); } },700); }
+function refreshClientsSoon(){ if(clientsT) return; clientsT=setTimeout(async()=>{ clientsT=0; if(await loadClients()){ hero.sync(); hero.rates(); mark("clients","setup","stats","drawer","alertsheet"); } },700); }
 
 /* ---- events -------------------------------------------------------------------- */
 const queue=[]; let pumpQ=0;
@@ -4733,10 +4734,10 @@ const fake=(function(){
    v2.7: share history and restore, box versions, sync alerts.
    ========================================================================= */
 /*v27-pure-start*/
-function verText(v){ return v?v:"2.6.3 or older"; }
+function verText(v){ return v?v:"Version not reported (2.6.3 or older)"; }
 function platformText(os,arch){ return os||arch?[os,arch].filter(Boolean).join(" / "):"not reported"; }
 function countsText(c){ const p=[]; if(c.added) p.push(c.added+" added"); if(c.modified) p.push(c.modified+" changed"); if(c.deleted) p.push(c.deleted+" deleted"); return p.join(" · ")||"no file changes"; }
-function alertText(a){ const m=String(a.message||""); if(a.device_name) return a.device_name+" "+m; return m.charAt(0).toUpperCase()+m.slice(1); }
+function alertText(a,hidden){ const m=shownMessage(a,hidden); if(a.device_name) return a.device_name+" "+m; return m.charAt(0).toUpperCase()+m.slice(1); }
 function openProblems(list){ return (Array.isArray(list)?list:[]).filter(a=>a&&!a.muted); }
 /* only an explicit recovered:true may claim recovery; an older hub does not say */
 function endText(a){ return a.recovered===true?"Recovered":a.recovered===false?"Ended, no longer reported":"Ended"; }
@@ -4748,6 +4749,11 @@ function logCmd(share,path){ const n=shq(share), p=path?shq(path):""; return n==
 function sinceTarget(entries,head,target){ const by=new Map(entries.map(e=>[e.id,e])), out=[];
   for(let id=head;id!==target;){ const e=by.get(id); if(!e||out.length>=entries.length) return null; out.push(id); id=e.parent; }
   return out; }
+/* a deleted file comes back from the delete's PARENT snapshot; the time known is the delete's */
+function deletedSource(id,when,today){ return "snapshot "+id+", from just before the file was deleted"+(when?(today?" at ":" on ")+when:""); }
+/* second line of defence when the hub hides file names: no subpath, whatever arrived */
+function shownSubpath(a,hidden){ return hidden||/\(file names hidden\)$/.test(a.message||"")?"":String(a.subpath||""); }
+function shownMessage(a,hidden){ let m=String(a.message||""); if(a.subpath&&a.share&&!shownSubpath(a,hidden)) m=m.split(a.share+"/"+a.subpath).join(a.share); return m; }
 /*v27-pure-end*/
 const UPGRADE_CMD="devbox upgrade";
 const whenText=s=>s?dayTime(s*1000)+" · "+ago(s*1000):"unknown time";
@@ -4780,7 +4786,6 @@ function updateNote(c){
 function versionRows(c){
   if(!c.hasVer) return [];
   const v=kvRow("Version",verText(c.ver),"mono");
-  if(!c.ver) v.lastChild.append(h("small",{text:"or not seen since the hub update"}));
   return [v,kvRow("Platform",platformText(c.os,c.arch),"mono")];
 }
 
@@ -4792,7 +4797,7 @@ routeHooks.openHistory=function(name){
   if(S.sh.supported===null) loadShares(); loadAdminFlag();
   const api=openSheet($("#histHost"),{title:"History: "+name,cls:"wide",onClose:()=>{ hist=null; closeOverlayRoute(); }});
   const D=hist={name,api,view:"timeline",entries:[],next:"",head:"",loading:true,busy:false,err:"",old:false,paths:new Map(),gen:0};
-  D.search=h("div"); D.content=h("div",{class:"hhead"}); D.details=new Map();
+  D.search=h("div"); D.content=h("div",{class:"hhead"}); D.details=new Map(); D.say=h("p",{class:"sr",role:"status"});
   const pf=pickField({label:"Find a file by its path",free:true,tour:"h-search",placeholder:"Type part of a path, like docs/plan.md",
     items:()=>Array.from(D.paths.keys()).sort().slice(0,200).map(p=>({value:p,label:p})),
     onPick:(v,it)=>{ if(it) showPath(D,v); }});
@@ -4803,7 +4808,7 @@ routeHooks.openHistory=function(name){
     e.preventDefault(); e.stopPropagation(); find(); },true);
   D.search.append(pf.el,h("button",{class:"btn",type:"button",style:"margin-top:8px;width:100%",on:{click:find}},icon("search"),"Find this file's history"));
   D.intro=h("p",{class:"hintro","data-wiz-heading":"1",tabindex:"-1",text:"Open a snapshot to see what changed, or find one file."});
-  api.body.append(D.intro,D.search,D.content);
+  api.body.append(D.intro,D.search,D.content,D.say);
   seedPaths(D); loadHistory(D,false);
 };
 async function seedPaths(D){
@@ -4823,11 +4828,12 @@ async function loadHistory(D,more){
   else { D.head=str(r.j.head); D.next=str(r.j.next_cursor); D.entries=D.entries.concat(Array.isArray(r.j.entries)?r.j.entries:[]);
     if(!more) D.entries.slice(0,4).filter(e=>!e.pruned).forEach(async e=>{ const x=await hget(hapi(D.name)+"/history/"+e.id); if(x.ok) for(const f of x.j.files||[]) D.paths.set(f.path,1); }); }
   if(!more) return renderHistory(D);
+  D.say.textContent=r.ok?plural(D.entries.length-had,"older snapshot")+" loaded.":"Older snapshots could not be loaded.";
   if(D.view!=="timeline") return;   // an open snapshot or search is never replaced by a page arriving
   renderHistory(D); const rows=$$(".tl button.snap",D.content); pageFocus(D,rows[had]||$("[data-page]",D.content));
 }
 /* the paging button stays focusable while it works, so focus has nowhere to fall */
-function paging(D){ const b=$("[data-page]",D.content); if(b){ b.setAttribute("aria-disabled","true"); b.lastChild.textContent="Loading…"; } }
+function paging(D){ D.say.textContent="Loading older snapshots…"; const b=$("[data-page]",D.content); if(b){ b.setAttribute("aria-disabled","true"); b.lastChild.textContent="Loading…"; } }
 function pageFocus(D,el){ if(el&&overlays.at(-1)===D.api&&(document.activeElement===document.body||D.api.el.contains(document.activeElement))){ el.focus({preventScroll:true}); el.scrollIntoView({block:"nearest"}); } }
 async function jumpToCurrent(D){
   while(D.next&&!D.entries.some(e=>e.id===D.head)){ const n=D.entries.length; await loadHistory(D,true); if(hist!==D||D.view!=="timeline"||D.entries.length===n) return; }
@@ -4847,13 +4853,14 @@ const backToTimeline=D=>h("button",{class:"btn sm",type:"button",style:"align-se
 function focusHead(D){ const t=$("[data-hfocus]",D.content); if(t&&overlays.at(-1)===D.api){ t.focus({preventScroll:true}); t.scrollIntoView({block:"nearest"}); } }
 function renderHistory(D){
   if(hist!==D) return;
+  D.lk=lockedState();
   const c=D.content; clear(c);
   D.search.hidden=D.view==="snap"||D.old||(!D.loading&&!D.entries.length); D.intro.hidden=D.view!=="timeline"||D.old||(!D.loading&&!D.entries.length);
   if(D.view==="snap") return renderSnap(D,c);
   if(D.view==="path") return renderPath(D,c);
   if(D.loading){ c.append(h("div",{class:"note",role:"status",text:"Reading snapshots…"}),h("div",{class:"skel"}),h("div",{class:"skel"}),h("div",{class:"skel"})); return; }
   if(D.old){ c.append(optionsBlock("History needs a hub update","This hub is running an older version without share history. Update it, or run devbox log on a box.",[
-    {label:"How to update the hub",icon:"help",rec:true,run:()=>updateHubModal()},{label:"Close",icon:"x",run:()=>D.api.close()}])); return; }
+    {label:"How to update the hub",icon:"help",rec:true,run:()=>updateHubModal("share history")},{label:"Close",icon:"x",run:()=>D.api.close()}])); return; }
   if(D.err&&!D.entries.length){ const gone=D.status===404; c.append(optionsBlock(gone?"This share is not on the hub":"Could not load history",D.err,[
     gone?{label:"Back to shares",icon:"share",rec:true,run:()=>go("#/shares")}:{label:"Try again",icon:"live",rec:true,run:()=>loadHistory(D,false)},{label:"Close",icon:"x",run:()=>D.api.close()}])); return; }
   if(!D.entries.length){ c.append(optionsBlock("No snapshots yet","A snapshot appears the first time a box syncs a file into "+D.name+". Put a file in its folder on a box.",[
@@ -4865,7 +4872,7 @@ function renderHistory(D){
     ol.append(h("li",{class:cur?"cur":"",style:"--i:"+Math.min(i%30,10)},h("button",{type:"button",class:"snap",on:{click:()=>showSnap(D,e.id)}},
       h("span",{class:"top1"},h("b",{text:whoText(e)}),cur?h("span",{class:"pill ok",text:"Current"}):null),
       h("span",{class:"when",text:whenText(e.created_at)+" · "+shortId(e.id)}),
-      h("span",{class:"cnt",text:e.pruned?"Change counts unavailable: the old file list was cleaned up":countsText(e)+(e.bytes?" · "+fmtB(e.bytes):"")})))); });
+      h("span",{class:"cnt",text:e.pruned?"File list cleaned up":countsText(e)+(e.bytes?" · "+fmtB(e.bytes):"")})))); });
   c.append(ol);
   if(D.err) c.append(h("div",{class:"note bad",role:"alert",text:D.err+" Tap Load older to try again."}));
   if(D.next) c.append(h("button",{class:"btn",type:"button","data-page":"1","aria-disabled":D.busy?"true":"false",on:{click:()=>{ if(!D.busy) loadHistory(D,true); }}},icon("down"),h("span",{text:D.busy?"Loading…":"Load older snapshots"})));
@@ -4875,6 +4882,7 @@ async function showSnap(D,id){
   D.view="snap"; D.snap=null; D.snapErr=null; D.snapId=id; renderHistory(D);
   const r=await hget(hapi(D.name)+"/history/"+encodeURIComponent(id));
   if(hist!==D||D.view!=="snap"||D.snapId!==id) return;
+  if(r.ok&&r.j.names_hidden) S.namesHidden=true;
   if(r.ok){ D.head=str(r.j.head)||D.head; for(const f of r.j.files||[]) D.paths.set(f.path,1);
     const same=await unchangedSince(D,r.j); if(hist!==D||D.view!=="snap"||D.snapId!==id) return; D.same=same; D.snap=r.j; } else D.snapErr=r;
   renderHistory(D); focusHead(D);
@@ -4883,6 +4891,7 @@ function restoreBtn(label,onGo,cls){
   const lk=lockedState();
   return h("button",{class:"btn "+(lk?"sm":cls||"sm"),type:"button","data-tour":"restore",on:{click:()=>lk?lockedModal("Restoring files"):onGo()}},icon(lk?"lock":"log"),label);
 }
+const alreadyThis=()=>h("span",{class:"already"},icon("check"),"Already this version");
 const lockedNote=()=>lockedState()?h("div",{class:"note warn",text:"Restoring is locked: this is a view-only session. Tap a locked button to see how to get admin access."}):null;
 function renderSnap(D,c){
   c.append(backToTimeline(D));
@@ -4905,7 +4914,7 @@ function renderSnap(D,c){
     ul.append(h("li",{class:"hfile"},h("span",{class:"fp",text:f.path}),
       h("span",{class:"meta"},h("span",{class:"chg "+f.change,text:f.change}),h("span",{text:(f.old_size?fmtB(f.old_size)+" to ":del?"was ":"")+fmtB(f.size)})),
       h("span",{class:"acts"},h("button",{class:"btn sm",type:"button",on:{click:()=>showPath(D,f.path)}},icon("search"),"File history"),
-        from&&!(!del&&D.same.has(f.path))?restoreBtn(del?"Bring it back":"Restore this version",()=>confirmRestore(D,{snapshot:from,path:f.path,when:s.created_at,who:whoText(s),before:del})):null))); }
+        !del&&D.same.has(f.path)?alreadyThis():from?restoreBtn(del?"Bring it back":"Restore this version",()=>confirmRestore(D,{snapshot:from,path:f.path,when:s.created_at,who:whoText(s),before:del})):null))); }
   c.append(ul);
   if(j.truncated) c.append(h("div",{class:"note warn",text:"Showing "+files.length+" of "+NF.format(j.file_count)+" changed files. Go to All snapshots and search by path to reach the others."}));
   c.append(whole());
@@ -4926,13 +4935,14 @@ async function showPath(D,path,more){
   const r=await hget(hapi(D.name)+"/history?"+q);
   if(hist!==D||D.pd!==pd) return;
   pd.loading=false;
-  if(!r.ok) pd.err=r;
+  if(!r.ok){ pd.err=r; if(r.status===403) S.namesHidden=true; }
   else { const j=r.j; pd.events=pd.events.concat(j.events||[]); pd.next=str(j.next_cursor); pd.searched+=num(j.searched); pd.pruned+=num(j.pruned);
     if(!more){ pd.exists=!!j.exists; pd.restore=j.restore||null; } else if(!pd.restore) pd.restore=j.restore||null;
     D.head=str(j.head)||D.head; if(pd.events.length) D.paths.set(path,1); }
   if(D.view!=="path") return;
   renderHistory(D);
   if(!more) return focusHead(D);
+  D.say.textContent=pd.err?"Older snapshots could not be searched.":"Search finished: "+plural(pd.events.length-had,"more change")+".";
   const rows=$$(".hfiles>li",D.content); pageFocus(D,(rows[had]&&$("button",rows[had]))||$("[data-page]",D.content)||$("[data-hfocus]",D.content));
 }
 function renderPath(D,c){
@@ -4949,7 +4959,7 @@ function renderPath(D,c){
   c.append(lockedNote()||"");
   const rec=pd.restore;
   if(rec) c.append(h("div",{class:"upd"},h("b",null,icon("log"),pd.exists?"The previous version":"The last copy before it was deleted"),
-    restoreBtn(pd.exists?"Restore the previous version":"Bring this file back",()=>{ const e=pd.events.find(x=>x.restore&&x.restore.snapshot===rec.snapshot); confirmRestore(D,{snapshot:rec.snapshot,path:p,when:e&&e.created_at,who:e&&whoText(e)}); },"pri"),h("p",{text:"Recommended: undoes the latest change to this file only."})));
+    restoreBtn(pd.exists?"Restore the previous version":"Bring this file back",()=>{ const e=pd.events.find(x=>x.restore&&x.restore.snapshot===rec.snapshot); confirmRestore(D,{snapshot:rec.snapshot,path:p,when:e&&e.created_at,who:e&&whoText(e),before:e?e.change==="deleted":!pd.exists}); },"pri"),h("p",{text:"Recommended: undoes the latest change to this file only."})));
   // the newest change on the head's own line of parents is the copy every box has now
   const line=new Set(); { const by=new Map(D.entries.map(e=>[e.id,e])); for(let id=D.head;id&&!line.has(id);id=(by.get(id)||{}).parent) line.add(id); }
   const now=pd.exists?pd.events.find(e=>line.has(e.id)):null;
@@ -4957,7 +4967,7 @@ function renderPath(D,c){
   for(const e of pd.events) ul.append(h("li",{class:"hfile"},h("span",{class:"meta"},h("span",{class:"chg "+e.change,text:e.change}),h("span",{text:whoText(e)}),e.current?h("span",{class:"pill ok",text:"Current"}):null),
     h("span",{class:"meta"},h("span",{text:whenText(e.created_at)}),h("span",{text:(e.change==="deleted"?"was ":"")+fmtB(e.size)})),
     h("span",{class:"acts"},h("button",{class:"btn sm",type:"button",on:{click:()=>showSnap(D,e.id)}},icon("file"),"Open snapshot"),
-      e.restore&&!(e===now&&e.change!=="deleted")?restoreBtn(e.change==="deleted"?"Restore copy from before":"Restore this version",()=>confirmRestore(D,{snapshot:e.restore.snapshot,path:p,when:e.created_at,who:whoText(e),before:e.change==="deleted"})):null)));
+      e===now&&e.change!=="deleted"?alreadyThis():e.restore?restoreBtn(e.change==="deleted"?"Restore copy from before":"Restore this version",()=>confirmRestore(D,{snapshot:e.restore.snapshot,path:p,when:e.created_at,who:whoText(e),before:e.change==="deleted"})):null)));
   c.append(ul);
   if(pd.pruned) c.append(h("div",{class:"note warn",text:plural(pd.pruned,"older snapshot")+" could not be searched: cleaned up to save space."}));
   if(pd.err) c.append(h("div",{class:"note bad",role:"alert",text:(pd.err.err||"That page could not be loaded.")+" The results above are kept. Tap Search older snapshots to try again."}));
@@ -4968,20 +4978,20 @@ function renderPath(D,c){
 function confirmRestore(D,t){
   if(lockedState()) return lockedModal("Restoring files");
   const name=D.name, s=findShare(name), bx=s?liveBoxes(s):[];
-  const from=(t.before?"the copy from just before ":"")+"snapshot "+shortId(t.snapshot)+(t.when&&!t.before?" ("+(t.who?t.who+", ":"")+dayTime(t.when*1000)+")":t.before&&t.when?" the delete on "+dayTime(t.when*1000):"");
+  const from=t.before?deletedSource(shortId(t.snapshot),t.when?dayTime(t.when*1000):"",!!t.when&&new Date(t.when*1000).toDateString()===new Date().toDateString())
+    :"snapshot "+shortId(t.snapshot)+(t.when?" ("+(t.who?t.who+", ":"")+dayTime(t.when*1000)+")":"");
   const target=t.path?t.path+" in "+name:"the whole share "+name;
   const m=openModal({title:t.undo?"Undo the restore?":t.path?"Restore this file?":"Restore the whole share?"}); const body=m.body;
   const who=bx.length?"these "+plural(bx.length,"box")+": "+bx.map(b=>nameOf(b.device_id,b.device_name)).join(", "):"every box that has "+name;
   const chain=t.path?null:sinceTarget(D.entries,D.head,t.snapshot), newer=chain?chain.length:null;
-  const kept=t.path||newer===0?"":(newer?plural(newer,"newer snapshot")+" "+(newer===1?"is":"are")+" superseded. ":"")+"Newer snapshots stay in history and can be restored again.";
+  const kept=t.undo&&!t.path?[t.back?"This brings back the "+plural(t.back,"snapshot")+" the restore superseded.":"",t.since?plural(t.since,"snapshot")+" synced since the restore will be superseded.":"","Everything stays in history and can be restored again."].filter(Boolean).join(" "):t.path||newer===0?"":(newer?plural(newer,"newer snapshot")+" "+(newer===1?"is":"are")+" superseded. ":"")+"Newer snapshots stay in history and can be restored again.";
   const step1=()=>{
     clear(body); m.setTitle(t.undo?"Undo the restore?":t.path?"Restore this file?":"Restore the whole share?");
     body.append(h("div",{class:"note"},h("b",{text:"Target: "+target}),h("br"),"Goes back to "+from+"."),
       h("div",{class:"note warn"},h("b",{text:"What changes on every box"}),h("br"),(t.path?"Only this file changes. ":"Changed and deleted files come back, and files added since are removed. ")+"This reaches "+who+". Offline or paused boxes get it when they are back. Edits a box has not synced yet are kept."),
       kept?h("div",{class:"note",text:kept}):null,
       optionsList([{label:"Cancel",hint:"Nothing changes.",icon:"x",rec:true,run:()=>m.close()},{label:t.undo?"Undo the restore":t.path?"Restore "+basename(t.path):"Restore "+name,hint:"Sends it to every box now.",icon:"log",danger:true,run:()=>doIt()}]));
-    $(".opts",body).classList.add("confirm-opts");
-    setTimeout(()=>{ const r=$(".opt.rec",body); r&&r.focus(); },30);
+    atTop(body);
   };
   const done=()=>{ m.close(); if(hist===D) loadHistory(D,false); loadShares(true); };
   async function doIt(){
@@ -4991,29 +5001,36 @@ function confirmRestore(D,t){
     if(r.locked){ m.close(true); return lockedModal("Restoring files"); }
     if(!r.ok) return fail(r);
     const j=r.j||{}; clear(body);
-    if(!j.changed){ m.setTitle("Nothing to change"); body.append(h("div",{class:"note ok",text:target.charAt(0).toUpperCase()+target.slice(1)+" already matches that version. No box was touched."}),optionsList([{label:"Back to history",icon:"log",rec:true,run:done}])); return; }
+    if(!j.changed){ m.setTitle("Nothing to change"); body.append(h("div",{class:"note ok",text:(t.path?t.path+" in "+name:"The whole share "+name)+" already matches that version. No box was touched."}),optionsList([{label:"Back to history",icon:"log",rec:true,run:done}])); atTop(body); return; }
     m.setTitle("Restored");
     const counts=j.counts||{}, broughtBack=!!t.path&&counts.added>0&&!counts.modified&&!counts.deleted;
     body.append(h("div",{class:"note ok"},h("b",{text:"Restored "+target+"."}),h("br"),countsText(counts)+". Boxes pick it up in a few seconds."));
     const opts=[{label:"Done",hint:"Back to the history.",icon:"check",rec:true,run:done}];
     if(broughtBack) body.append(h("div",{class:"note"},h("b",{text:"How to undo it"}),h("br"),"The file did not exist before, and a restore can only bring a version back, never remove one. So this undo is manual: delete "+t.path+" in the share folder on any box."));
     else if(j.previous_head){ body.append(h("div",{class:"note"},h("b",{text:"How to undo it"}),h("br"),"The state from just before is snapshot "+shortId(j.previous_head)+". Undo restores "+(t.path?"that copy of the file":"it")+", and asks you to confirm first."));
-      opts.push({label:"Undo this restore",hint:"Back to how it was a moment ago.",icon:"back",run:async()=>{
+      let busy=false;
+      opts.push({label:"Undo this restore",hint:"Back to how it was a moment ago.",icon:"back",run:async b=>{
+        if(busy) return; busy=true; b.setAttribute("aria-disabled","true"); $("b",b).textContent="Loading…";
+        if(hist===D) await loadHistory(D,false);
         let e=D.entries.find(x=>x.id===j.previous_head);
         if(!e){ const x=await hget(hapi(name)+"/history/"+j.previous_head); e=x.ok?x.j.snapshot:null; }
-        m.close(true); if(hist===D) loadHistory(D,false); confirmRestore(D,{snapshot:j.previous_head,path:t.path,undo:true,when:e&&e.created_at,who:e&&whoText(e)}); }}); }
+        if(m.closed) return;
+        const since=t.path?null:sinceTarget(D.entries,D.head,j.head);
+        m.close(true); confirmRestore(D,{snapshot:j.previous_head,path:t.path,undo:true,when:e&&e.created_at,who:e&&whoText(e),back:newer||0,since:since?since.length:0}); }}); }
     body.append(optionsList(opts)); loadShares(true);
-    setTimeout(()=>{ const x=$(".opt.rec",body); x&&x.focus(); },30);
+    atTop(body);
   }
   function fail(r){
     clear(body); m.setTitle("Not restored");
     const unsure=!!r.net, msg=r.status===410?"Content needed for this restore was cleaned up. Pick a newer snapshot.":r.status===405?"This hub cannot restore from the dashboard yet. Use devbox restore on a box.":r.err;
     body.append(h("div",{class:"note bad",role:"alert"},...(unsure?[h("b",{text:"The hub did not answer. Check that it is running, then check the timeline before trying again."})]:[h("b",{text:"Nothing was changed."}),h("br"),msg])),
       optionsList([{label:"Reload the history",icon:"log",rec:true,run:done},{label:"Try again",icon:"live",run:step1},{label:"Close",icon:"x",run:()=>m.close()}]));
-    setTimeout(()=>{ const x=$(".opt.rec",body); x&&x.focus(); },30);
+    atTop(body);
   }
   step1();
 }
+/* a dialog always opens at its top: the warning is read before the buttons are reached */
+function atTop(body){ body.scrollTop=0; setTimeout(()=>{ const x=$(".opt.rec",body); x&&x.focus({preventScroll:true}); body.scrollTop=0; },30); }
 
 /* ---- alerts ---- */
 const AL={data:null,old:false,err:false,open:null,sig:""};
@@ -5031,11 +5048,11 @@ function renderAlerts(){
   if(bad.length){ if(!badge){ badge=h("span",{class:"badge alarm"}); tab.append(badge); } clear(badge); badge.append(h("span",{"aria-hidden":"true",text:String(bad.length)}),h("span",{class:"sr",text:" "+plural(bad.length,"sync problem")})); }
   else if(badge) badge.remove();
   const top=$("#alertTop"), off=alertsOn()&&!AL.data.enabled;
-  const sig=JSON.stringify([alertsOn(),off,AL.data&&AL.data.webhooks,bad.map(a=>[a.id,alertText(a)])]);
+  const sig=JSON.stringify([alertsOn(),off,AL.data&&AL.data.webhooks,bad.map(a=>[a.id,alertText(a,S.namesHidden)])]);
   if(sig!==AL.sig){ AL.sig=sig; clear(top); top.hidden=!alertsOn();
-    const bar=(cls,ic,title,sub)=>h("button",{type:"button",class:"abar "+cls,"data-tour":"alerts",on:{click:()=>pushRoute("#/alerts")}},icon(ic),h("span",{class:"tx"},title,h("small",{text:sub})),icon("chev"));
+    const bar=(cls,ic,title,sub)=>h("button",{type:"button",class:"abar "+cls,"data-tour":"alerts",on:{click:()=>pushRoute("#/alerts")}},icon(ic),h("span",{class:"tx"},title,h("span",{class:"sr",text:". "}),h("small",{text:sub})),icon("chev"));
     if(off) top.append(bar("","bell","Sync problems are not being tracked","Alerts are off on this hub"));
-    else if(bad.length) top.append(bar("bad","warn",plural(bad.length,"sync problem"),alertText(bad[0])));
+    else if(bad.length) top.append(bar("bad","warn",plural(bad.length,"sync problem"),alertText(bad[0],S.namesHidden)));
     else if(alertsOn()) top.append(bar("","bell","No sync problems",AL.data.webhooks?"Recent alerts":"Alerts are not sent anywhere yet")); }
   if(AL.open) renderAlertSheet();
 }
@@ -5047,10 +5064,10 @@ function webhookHelp(){
   return h("div",{class:"note warn"},h("b",{text:"Nothing is sent yet. To get told when sync breaks:"}),h("br"),"Replace PASTE-YOUR-WEBHOOK-URL with your own address.",h("br"),"1. Restart the hub with your Slack, ntfy or Uptime Kuma address:",cmdRow("devbox-hub serve --dashboard --alert-webhook PASTE-YOUR-WEBHOOK-URL","serve command"),
     h("div",{style:"margin-top:10px",text:"2. Then send a test message:"}),cmdRow("devbox-hub alert test --webhook PASTE-YOUR-WEBHOOK-URL","test command"));
 }
-const alertWhen=(a,done)=>(done?endText(a)+" · "+alertSince(a.resolved_at)+" · started "+dayTime(a.since):"Since "+alertSince(a.since))+(a.share?" · share "+a.share+(a.subpath?"/"+a.subpath:""):"")+(a.muted?" · muted, never sent":"");
+const alertWhen=(a,done)=>(done?endText(a)+" · "+alertSince(a.resolved_at)+" · started "+dayTime(a.since):"Since "+alertSince(a.since))+(a.share?" · share "+a.share+(shownSubpath(a,S.namesHidden)?"/"+shownSubpath(a,S.namesHidden):""):"")+(a.muted?" · never sent":"");
 function alertItem(a,done){
   const when=h("span",{"data-at":done?"done":"now",text:alertWhen(a,done)}); when._a=a;
-  const li=h("li",{class:"alert"+(done?" done":"")+(a.muted?" muted":""),"data-k":a.id+"@"+a.since},h("b",{text:alertText(a)}),when);
+  const li=h("li",{class:"alert"+(done?" done":"")+(a.muted?" muted":""),"data-k":a.id+"@"+a.since},h("b",{text:alertText(a,S.namesHidden)}),a.muted?h("span",{class:"pill",style:"align-self:flex-start",text:"Muted"}):null,when);
   if(!done&&a.device&&S.clients.has(a.device)) li.append(h("button",{class:"btn sm",type:"button",on:{click:()=>openClient(a.device)}},icon("monitor"),"Open "+nameOf(a.device)));
   return li;
 }
@@ -5062,11 +5079,12 @@ function renderAlertSheet(){
   const keys=()=>$$("button",b).map(x=>(x.closest("li")?x.closest("li").dataset.k:"")+"|"+(x.getAttribute("aria-label")||x.textContent));
   const at=$$("button",b).indexOf(document.activeElement), key=at<0?null:keys()[at], y=b.scrollTop;
   drawAlerts(o,b);
+  const first=b.firstElementChild; if(first){ first.setAttribute("data-wiz-heading","1"); first.setAttribute("tabindex","-1"); first.classList.add("alert-top"); }
   b.scrollTop=y; if(key!==null){ const i=keys().indexOf(key); ($$("button",b)[i]||o.api.el).focus({preventScroll:true}); }
 }
 function drawAlerts(o,b){
   clear(b);
-  if(AL.old){ b.append(optionsBlock("Alerts need a hub update","This hub is running an older version that does not track sync problems.",[{label:"How to update the hub",icon:"help",rec:true,run:()=>updateHubModal()},{label:"Close",icon:"x",run:()=>o.api.close()}])); return; }
+  if(AL.old){ b.append(optionsBlock("Alerts need a hub update","This hub is running an older version that does not track sync problems.",[{label:"How to update the hub",icon:"help",rec:true,run:()=>updateHubModal("sync alerts")},{label:"Close",icon:"x",run:()=>o.api.close()}])); return; }
   if(!AL.data){ b.append(AL.err?optionsBlock("Could not load alerts","Check that the hub is running.",[{label:"Try again",icon:"live",rec:true,run:()=>loadAlerts()},{label:"Close",icon:"x",run:()=>o.api.close()}]):h("div",{class:"skel"})); return; }
   const d=AL.data, cur=d.current||[], rec=d.recent||[];
   if(AL.err) b.append(h("div",{class:"note warn",text:"The hub did not answer the last check. This is the last list received."}));
@@ -5078,6 +5096,8 @@ function drawAlerts(o,b){
     h("h3",{class:"sub-h",text:"Recently ended"}), rec.length?h("ul",{class:"alist"},...rec.map(a=>alertItem(a,true))):h("div",{class:"note",text:"No recent alerts since the hub last started."}),
     optionsList([{label:"Close",icon:"check",rec:true,run:()=>o.api.close()},{label:"See the activity log",icon:"log",run:()=>go("#/log")}]));
 }
+renderers.hist=()=>{ if(hist&&hist.lk!==lockedState()) renderHistory(hist); };   // only on a lock change, so typing is never clobbered
+renderers.alertsheet=()=>renderAlertSheet();
 function startAlerts(){ loadAlerts(); if(!AL.timer) AL.timer=setInterval(loadAlerts,DEMO?4000:15000); }
 
 /* ---- boot ----------------------------------------------------------------------------- */
