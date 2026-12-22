@@ -39,6 +39,39 @@ type histHub struct {
 	api, ui   *httptest.Server
 	alice     *transport.Client
 	aliceRoot string
+
+	trafficMu sync.Mutex
+	running   map[string]int       // bearer header -> requests in progress
+	lastDone  map[string]time.Time // bearer header -> last request finished
+}
+
+// track records each device's sync requests; the event stream stays open and is
+// not one.
+func (h *histHub) track(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != proto.PathEvents {
+			who := r.Header.Get(proto.AuthHeader)
+			h.trafficMu.Lock()
+			h.running[who]++
+			h.trafficMu.Unlock()
+			defer func() {
+				h.trafficMu.Lock()
+				h.running[who]--
+				h.lastDone[who] = time.Now()
+				h.trafficMu.Unlock()
+			}()
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// quiet reports that a device has no sync under way. Pause lets a running sync
+// finish, so an edit is only safely unsynced after this.
+func (h *histHub) quiet(c *transport.Client) bool {
+	who := "Bearer " + c.Bearer()
+	h.trafficMu.Lock()
+	defer h.trafficMu.Unlock()
+	return h.running[who] == 0 && time.Since(h.lastDone[who]) > time.Second
 }
 
 // raceStore runs hook once, on the first read of the watched blob.
@@ -76,11 +109,11 @@ func newHistHub(t *testing.T) *histHub {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := &histHub{t: t, db: db, dbPath: dbPath, store: &raceStore{Store: disk}, dash: dashboard.New(db, "test")}
+	h := &histHub{t: t, running: map[string]int{}, lastDone: map[string]time.Time{}, db: db, dbPath: dbPath, store: &raceStore{Store: disk}, dash: dashboard.New(db, "test")}
 	t.Cleanup(h.dash.Close)
 	srv := hub.NewServer(db, h.store).WithDashboard(h.dash)
 	h.srv = srv
-	h.api = httptest.NewServer(srv.Handler())
+	h.api = httptest.NewServer(h.track(srv.Handler()))
 	t.Cleanup(h.api.Close)
 	t.Cleanup(srv.CloseEventStreams)
 	h.ui = httptest.NewServer(h.dash.Handler())
@@ -240,7 +273,8 @@ func TestDashboardRestoreReachesLiveBoxesAndKeepsUnsyncedEdits(t *testing.T) {
 	}
 	defer func() { cancel(); wg.Wait() }()
 	_, a := start(h.join("boxa"), "boxa")
-	db, b := start(h.join("boxb"), "boxb")
+	boxb := h.join("boxb")
+	db, b := start(boxb, "boxb")
 	eventually(t, "initial sync", func() bool { return is(a, "notes.txt", "v1\n")() && is(b, "keep.txt", "keep\n")() })
 
 	put(t, a, "notes.txt", "v2\n")
@@ -253,6 +287,7 @@ func TestDashboardRestoreReachesLiveBoxesAndKeepsUnsyncedEdits(t *testing.T) {
 	})
 
 	db.Pause()
+	eventually(t, "box b to finish syncing", func() bool { return h.quiet(boxb) })
 	put(t, b, "notes.txt", "unsynced on b\n")
 
 	got, code := h.restore(v1[:10], "keep.txt")
