@@ -196,7 +196,7 @@ func (c *Client) events(ctx context.Context, share string, onEvent func(proto.Ev
 		return err
 	}
 	req.Header.Set(proto.AuthHeader, "Bearer "+c.bearer)
-	resp, err := c.hc.Do(req)
+	resp, err := c.send(req)
 	if err != nil {
 		return err
 	}
@@ -237,7 +237,7 @@ func (c *Client) GetBlob(hash string) ([]byte, error) {
 		if c.compress {
 			req.Header.Set("Accept-Encoding", "gzip")
 		}
-		resp, err := c.hc.Do(req)
+		resp, err := c.send(req)
 		if err != nil {
 			return 0, err // network: code 0 → retryable
 		}
@@ -353,7 +353,7 @@ func (c *Client) doContext(ctx context.Context, method, path string, auth bool, 
 	if auth {
 		req.Header.Set(proto.AuthHeader, "Bearer "+c.bearer)
 	}
-	resp, err := c.hc.Do(req)
+	resp, err := c.send(req)
 	if err != nil {
 		return err
 	}
@@ -403,7 +403,7 @@ func (c *Client) raw(method, path string, data []byte) error {
 			req.Header.Set("Content-Encoding", enc)
 		}
 		req.Header.Set(proto.AuthHeader, "Bearer "+c.bearer)
-		resp, err := c.hc.Do(req)
+		resp, err := c.send(req)
 		if err != nil {
 			return 0, err
 		}
@@ -422,7 +422,11 @@ func (c *Client) raw(method, path string, data []byte) error {
 // HubDate fetches the hub's /healthz endpoint (unauthenticated) and returns the
 // Date header so callers can detect clock skew between device and hub.
 func (c *Client) HubDate() (time.Time, error) {
-	resp, err := c.hc.Get(c.base + "/healthz")
+	req, err := http.NewRequest(http.MethodGet, c.base+"/healthz", nil)
+	if err != nil {
+		return time.Time{}, err
+	}
+	resp, err := c.send(req)
 	if err != nil {
 		return time.Time{}, err
 	}

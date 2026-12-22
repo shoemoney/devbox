@@ -117,6 +117,9 @@ type Settings struct {
 		RescanSeconds  int  `toml:"rescan_seconds"`  // periodic rescan cadence; 0 = default (60s)
 		IgnoreDefaults bool `toml:"ignore_defaults"` // also ignore common regenerable junk (node_modules, .git, …)
 	} `toml:"sync"`
+	Update struct {
+		DisableCheck bool `toml:"disable_check"` // skip doctor's update-available check
+	} `toml:"update"`
 }
 
 // LoadSettings reads config.toml from dir (zero Settings if absent).

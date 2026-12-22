@@ -86,7 +86,10 @@ class ReleaseTest(unittest.TestCase):
     def test_complete_versioned_release(self):
         result = self.run_release('v2.3.0')
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(len(self.assets), 21)
+        self.assertEqual(len(self.assets), 22)
+        self.assertIn('VERSION', self.assets)
+        self.assertEqual((self.root / 'dist/release-assets/VERSION').read_text(), 'v2.3.0\n')
+        self.assertIn('  VERSION\n', (self.root / 'dist/release-assets/SHA256SUMS').read_text())
         self.assertIn('devbox-hub_windows_amd64.exe', self.assets)
         self.assertIn('devbox-mcpd-plugin_windows_amd64.exe', self.assets)
         self.assertIn('install.ps1', self.assets)
@@ -98,7 +101,7 @@ class ReleaseTest(unittest.TestCase):
         for line in (stage / 'SHA256SUMS').read_text().splitlines():
             digest, name = line.split()
             self.assertEqual(hashlib.sha256((stage / name).read_bytes()).hexdigest(), digest)
-        self.assertEqual(len((stage / 'SHA256SUMS').read_text().splitlines()), 20)
+        self.assertEqual(len((stage / 'SHA256SUMS').read_text().splitlines()), 21)
 
     def test_github_asset_rename_and_checksums(self):
         workflow = SCRIPT.parents[1] / '.github/workflows/release.yml'
@@ -109,7 +112,9 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         dist = self.root / 'dist'
         checksums = (dist / 'SHA256SUMS').read_text().splitlines()
-        self.assertEqual(len(checksums), 20)
+        self.assertEqual(len(checksums), 21)
+        self.assertEqual((dist / 'VERSION').read_text(), 'v2.3.0\n')
+        self.assertIn('dist/VERSION', text.split('gh release create', 1)[1])
         self.assertIn('devbox-mcpd-plugin_windows_amd64.exe', {line.split()[1] for line in checksums})
         for line in checksums:
             digest, name = line.split()

@@ -224,7 +224,10 @@ func requireEmpty(dataDir string) error {
 // Restore rebuilds a hub data directory from a snapshot. dataDir must be empty or
 // absent. Everything is hash-checked; the database is written last, and a failed
 // restore removes only what it wrote. The restored hub gets a new backup identity.
-func Restore(ctx context.Context, d Dest, dataDir, at string) (res Restored, retErr error) {
+// Each check runs on the finished directory while the restore still owns it; a
+// failed check leaves the files in place.
+func Restore(ctx context.Context, d Dest, dataDir, at string, checks ...func(dir string) error) (res Restored, retErr error) {
+	complete := false
 	if err := requireEmpty(dataDir); err != nil {
 		return res, err
 	}
@@ -286,7 +289,7 @@ func Restore(ctx context.Context, d Dest, dataDir, at string) (res Restored, ret
 	out := &created{root: dataDir}
 	defer func() {
 		_ = os.RemoveAll(tmp)
-		if retErr != nil {
+		if retErr != nil && !complete {
 			out.remove()
 		}
 	}()
@@ -350,6 +353,12 @@ func Restore(ctx context.Context, d Dest, dataDir, at string) (res Restored, ret
 		return res, intruder(dataDir, err)
 	}
 	res.Bytes += size
+	complete = true
+	for _, check := range checks {
+		if err := check(dataDir); err != nil {
+			return res, err
+		}
+	}
 	return res, nil
 }
 

@@ -20,5 +20,21 @@ jobs:
       - run: go vet ./...
       - run: go build ./...
       - run: go test ./... -race
+      - run: go test ./internal/upgrade -run TestRealSelfUpgrade -count=1 -v
+        env:
+          DEVBOX_SELFUPGRADE: "1"
       - run: python3 scripts/test-install.py
       - run: python3 scripts/test-release.py
+
+  # A running .exe cannot be overwritten on Windows: prove the self-upgrade there.
+  windows-self-upgrade:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: go test ./internal/upgrade -run "TestRealSelfUpgrade|TestWindowsSwap" -count=1 -v
+        env:
+          DEVBOX_SELFUPGRADE: "1"
