@@ -675,10 +675,18 @@ lists every synced link, skipped link and stub file (`--json` too).
 
 On the hub, and on clients older than this feature or with `symlinks = false`, a
 link is a small `name.devboxlink` text file, so those boxes keep it intact. The
-same file appears where a link cannot be created: Windows without Developer
-Mode, or a path already taken by a file or a non-empty directory (both are
-kept). The `.devboxlink` suffix is reserved for this. **Existing links start
-syncing when you upgrade**; set `symlinks = false` first if you do not want that.
+`.devboxlink` suffix is reserved for this. **Existing links start syncing when
+you upgrade**; set `symlinks = false` first if you do not want that.
+
+What happens when a link cannot take its place:
+
+| At the link's path | Result |
+|---|---|
+| a file, or a directory with files in it | both kept: the link arrives as `name.devboxlink` beside it |
+| an empty directory (or empty subfolders) | kept; the link stays pending until you remove it |
+| a directory the same sync just emptied | replaced by the link |
+| a local link devbox does not sync | kept; the hub's entry stays pending |
+| Windows without Developer Mode | the link arrives as `name.devboxlink` |
 
 #### ⚠️ Before downgrading to v2.6.3 or older
 
@@ -701,10 +709,9 @@ exactly a stub (the line `devbox-symlink v1`, then one safe relative target and 
 newline). Such a file is treated as a stub and **becomes a symlink**, including
 one that existed before you upgraded.
 
-A link is also not synced when the secret guard blocks its target, when
+A link is also not synced when the secret guard blocks it or its target, when
 `.devignore` matches the link or its `.devboxlink` name, or while a different
-file of that name sits beside it. An incoming link never replaces a directory:
-remove the empty directory and the link appears on the next sync.
+file of that name sits beside it.
 
 On macOS, grant the `devbox` binary Full Disk Access when syncing protected
 folders such as Desktop, Documents, Downloads, or iCloud. `devbox doctor` checks

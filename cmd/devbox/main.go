@@ -308,7 +308,7 @@ func mountCmd() *cobra.Command {
 func loadGuard(dir string) (*secret.Guard, error) {
 	s, err := config.LoadSettings(dir)
 	if err != nil {
-		return nil, fmt.Errorf("reading %s: %w\nnext (recommended): fix config.toml and retry\nor move it aside to run with defaults (symlink sync on)", filepath.Join(dir, "config.toml"), err)
+		return nil, fmt.Errorf("reading %s: %w\nnext (recommended): fix config.toml and retry\nor move it aside to run with defaults: that turns symlink sync on and DROPS your own [secrets] extra_patterns, so files they protect can upload", filepath.Join(dir, "config.toml"), err)
 	}
 	manifest.SetSymlinks(s.Sync.SymlinksOn())
 	return secret.New(s.Secrets.ExtraPatterns)
