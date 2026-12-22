@@ -202,6 +202,9 @@ func splice(c *transport.Client, root string, localM manifest.Manifest, subpath,
 	if parent == "" {
 		entries := make([]manifest.Entry, 0, len(localM.Entries))
 		for _, e := range localM.Entries {
+			if Ignored(ig, e.Path) {
+				continue // a stub file whose link name is ignored
+			}
 			e.Path = prefixPath(e.Path, subpath)
 			entries = append(entries, e)
 		}
@@ -260,6 +263,11 @@ func splice(c *transport.Client, root string, localM manifest.Manifest, subpath,
 		}
 	}
 	for _, e := range localM.Entries {
+		// The build skips ignored paths, but not a stub file whose link name is
+		// the ignored one. The hub's entry there is carried above.
+		if Ignored(ig, e.Path) {
+			continue
+		}
 		if (w[e.Path] || manifest.HasLinkParent(root, e.Path)) && !blockedSet[e.Path] {
 			continue
 		}

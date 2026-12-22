@@ -759,7 +759,7 @@ func (m *model) settle() {
 			}
 		}
 		for p := range mine {
-			if _, ok := head[p]; !ok && !related(pending, p) && !clashed(head, p) {
+			if _, ok := head[p]; !ok && b.sees(ig, p) && !related(pending, p) && !clashed(head, p) {
 				m.failf("invariant 3: %s holds %q, which never reaches the hub", b.name, p)
 			}
 		}

@@ -435,3 +435,26 @@ func TestRestoreOfContentAlreadyHeldFollowsALaterRevert(t *testing.T) {
 		wantTree(t, h.files(), want)
 	}
 }
+
+// A stub file is ignored when the name of its link is: it is neither published
+// nor listed a second time beside the hub's own entry. (Found by the model test:
+// a killed deploy left such a file.)
+func TestStubOfAnIgnoredLinkIsNotPushed(t *testing.T) {
+	for _, held := range []bool{false, true} {
+		h := newLinkHub(t)
+		alice, bob := h.box("alice"), h.box("bob")
+		alice.write("a", "a\n")
+		if held {
+			alice.link("e", "a")
+		}
+		alice.sync()
+		bob.write(".devignore", "/e\n")
+		bob.sync()
+		bob.write("e"+manifest.LinkSuffix, stub("elsewhere"))
+		before := headPaths(t, alice)
+		bob.sync()
+		if after := headPaths(t, alice); !slices.Equal(after, before) {
+			t.Errorf("held=%v: head %q, was %q", held, after, before)
+		}
+	}
+}
