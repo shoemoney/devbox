@@ -9,10 +9,14 @@ All notable changes to devbox. Newest first. Dates are release dates.
 - `devbox doctor` warns when a newer release exists; turn it off with `[update] disable_check = true` in `config.toml`.
 - `devbox-hub version --schema` prints the newest database version that build opens.
 - Releases publish a `VERSION` asset.
+- Alerts when sync breaks: the hub sends a webhook (`--alert-webhook`, JSON, Slack, ntfy or Uptime Kuma) when a box goes offline, a mount keeps failing, or a box or the hub's data disk runs low, and another when it recovers. One message per incident, simultaneous ones grouped, mutable per box and per kind. `devbox-hub alert test` checks a webhook. The dashboard serves `GET /api/alerts`, and `/metrics` adds `devbox_alerts_active` and `devbox_devices_connected`.
+- Clients report health to the hub about once a minute (paused flag, per-mount error and last sync, free disk space; no absolute local paths, though a failing file's name inside the share can appear). With `--dashboard-record-files=false`, alerts and `/api/alerts` show only a general reason and no mount subpaths. An alert or recovery no webhook accepted is retried with backoff. Clients against an older hub ask again only once an hour; after any other 404 (a proxy, say) or a "too large" answer, in 5 minutes.
+- `devbox-hub device rm <id> --data DIR` deletes a revoked box's record for good. It accepts the short ID `device ls` prints (or any unambiguous prefix of 8 characters or more), refuses active or unknown boxes, keeps a private share private even when the removed box was its last assignee, and leaves snapshot and activity history with the bare id.
+- Incremental hub backups to a directory or S3-compatible storage (`devbox-hub backup <dest>`, `--keep`, `--s3-endpoint`), with `backup ls`, `backup verify [--repair]` and `devbox-hub restore <dest> --data <newdir>`. Backups are not encrypted. Existing backup directories remain restorable (`--at legacy`), but their top-level `devbox-hub.db` is **no longer updated**: restore with `devbox-hub restore`, not by copying files. Run `backup <dir> --adopt-legacy` once to keep backing up into one.
+- Scheduled backups: `devbox-hub serve --backup-every 24h --backup-to <dest> --backup-keep N`, with status in `/metrics` and the log.
 - See inside history: `devbox diff` (files changed, or `--content` for a text diff), `devbox show` (list or print a snapshot's files), and `devbox log --path` / `--files` (find when a file changed or was deleted, with the exact restore command). `restore` accepts a unique snapshot id prefix.
 - MCP inspection tools `devbox_diff` and `devbox_path_history`.
 - Dashboard JSON API for history and admin-only restore. A restore is a new head, never a history rewrite, and is recorded in the activity log.
-- `devbox-hub device rm <id> --data DIR` deletes a revoked box's record for good. It accepts the short ID `device ls` prints, refuses active or unknown boxes, keeps a private share private even when the removed box was its last assignee, and leaves snapshot and activity history with the bare id.
 - `devbox-hub token --hub <url>` prints the same one-line install, join and background-service command the dashboard shows. Without `--hub` it still prints the bare token.
 - Resource budget harness (`scripts/perf-budget.sh`, method in `docs/resource-budget-method.md`) with blob and watcher benchmarks.
 ### Fixed
@@ -23,7 +27,7 @@ All notable changes to devbox. Newest first. Dates are release dates.
 - The docker-compose healthcheck probes `/healthz`, so a hub run with `--metrics-token` stays healthy instead of restarting.
 - On phones, the status ring in the box chips no longer touches the box name.
 - A file the hub added that a pull could not write (for example, a disk error mid-pull) is no longer treated as deleted on the next push. The box keeps it pending and retries it on the next pull.
-- The client now stops reading an uncompressed blob download at the per-blob size cap, like compressed downloads already did, and reads at most 64 KiB of an error response. An oversized or endless response from a hub or proxy can no longer fill memory, and an oversized blob is no longer downloaded again on retry.
+- The client now stops reading an uncompressed blob download at the per-blob size cap, like compressed downloads already did, and reads at most 64 KiB of an error response and 16 MiB of any other control response. An oversized or endless response from a hub or proxy can no longer fill memory, and an oversized blob is no longer downloaded again on retry.
 ### Security
 - A new hub data directory and its blob directories are created with mode 0700, so other local users can no longer read `devbox-hub.db`. Existing directories keep their mode; on an upgraded hub, run `chmod 700` on the data directory, which closes off everything inside it.
 ### Changed

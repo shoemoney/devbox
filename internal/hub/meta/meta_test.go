@@ -707,12 +707,19 @@ func TestDeleteDevice(t *testing.T) {
 	if err := db.DeleteDevice("d1"); err != ErrDeviceActive {
 		t.Fatalf("active: %v", err)
 	}
+	if err := db.AddDevice("d2", "desktop", []byte("pub2"), 1); err != nil {
+		t.Fatal(err)
+	}
+	// One row per device in every table DeleteDevice touches. d1 is the only
+	// assignee of "solo" and one of two on "both".
 	for _, q := range []string{
-		`INSERT INTO blob_uploaders (device, hash) VALUES ('d1','h')`,
-		`INSERT INTO manual_mounts (device, share, path, mode, state, error) VALUES ('d1','s','/p','m','ok','')`,
-		`INSERT INTO assignments (device, share, mode, desired) VALUES ('d1','s','sync','on')`,
 		`CREATE TABLE IF NOT EXISTS peer_report_rate (device TEXT PRIMARY KEY, minute INTEGER NOT NULL, requests INTEGER NOT NULL)`,
-		`INSERT INTO peer_report_rate VALUES ('d1',1,1)`,
+		`INSERT INTO access (device_id, share, writable) VALUES ('d1','both',1), ('d2','both',1)`,
+		`INSERT INTO assignments (device, share, mode, desired) VALUES ('d1','solo','rw','present'), ('d1','both','rw','present'), ('d2','both','ro','present')`,
+		`INSERT INTO peer_report_rate VALUES ('d1',1,1), ('d2',1,1)`,
+		`INSERT INTO manual_mounts (device, share, path, mode, state, error) VALUES ('d1','both','/p','rw','manual',''), ('d2','both','/p','rw','manual','')`,
+		`INSERT INTO blob_uploaders (device, hash) VALUES ('d1','h'), ('d2','h')`,
+		`INSERT INTO dashboard_known (device, share, snapshot) VALUES ('d1','both','s1'), ('d2','both','s1')`,
 	} {
 		if _, err := db.sql.Exec(q); err != nil {
 			t.Fatal(err)
@@ -724,11 +731,32 @@ func TestDeleteDevice(t *testing.T) {
 	if err := db.DeleteDevice("d1"); err != nil {
 		t.Fatal(err)
 	}
-	for _, tbl := range []string{"devices", "blob_uploaders", "manual_mounts", "peer_report_rate"} {
-		var n int
-		if err := db.sql.QueryRow(`SELECT COUNT(*) FROM ` + tbl).Scan(&n); err != nil || n != 0 {
-			t.Fatalf("%s: n=%d err=%v", tbl, n, err)
+	count := func(where string) (n int) {
+		t.Helper()
+		if err := db.sql.QueryRow(`SELECT COUNT(*) FROM ` + where).Scan(&n); err != nil {
+			t.Fatalf("%s: %v", where, err)
 		}
+		return n
+	}
+	for table, column := range map[string]string{
+		"devices": "id", "access": "device_id", "peer_report_rate": "device",
+		"manual_mounts": "device", "blob_uploaders": "device", "dashboard_known": "device",
+	} {
+		if n := count(table + " WHERE " + column + "='d1'"); n != 0 {
+			t.Errorf("%s: %d rows left for the deleted box", table, n)
+		}
+		if n := count(table + " WHERE " + column + "='d2'"); n != 1 {
+			t.Errorf("%s: %d rows for the other box, want 1", table, n)
+		}
+	}
+	if n := count(`assignments WHERE device='d1' AND share='solo' AND desired='absent'`); n != 1 {
+		t.Errorf("tombstone on the share it alone held: %d", n)
+	}
+	if n := count(`assignments WHERE device='d1'`); n != 1 {
+		t.Errorf("assignments left for the deleted box: %d, want only the tombstone", n)
+	}
+	if n := count(`assignments WHERE device='d2' AND desired='present'`); n != 1 {
+		t.Errorf("other box's assignment: %d", n)
 	}
 	if rev, _ := db.Revoked("d1"); !rev {
 		t.Fatal("deleted device must read as revoked")

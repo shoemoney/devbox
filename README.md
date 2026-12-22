@@ -340,8 +340,9 @@ arguments. Once enrolled, the persisted state reconnects without the auth key.
 The embedded node stores its identity under **`<data>/tailscale`**, with a private
 state directory. Keep this directory across upgrades and include it in protected
 filesystem backups. Do not share one state directory between running hub processes
-or clone the same node identity onto multiple hosts. `devbox-hub backup` backs up
-the hub database and blobs; separately preserve the Tailscale state directory.
+or clone the same node identity onto multiple hosts. `devbox-hub backup` leaves this
+directory out unless you pass `--include-tailscale`
+(see [Backups and restore](#-backups-and-restore)).
 
 ### 2. Enroll the first client
 
@@ -455,7 +456,7 @@ probes the host-network API, so it must be replaced for tailnet-only mode.
 | `devbox members <share>` | List memberships |
 
 Hub administration includes `token`, `readonly`, `revoke`, `member`, `principal`,
-`share ls`, `device ls`, `backup`, `fsck`, and `gc`. Run `<command> --help` for
+`share ls`, `device ls`, `backup`, `restore`, `fsck`, and `gc`. Run `<command> --help` for
 arguments. Memberships support viewer, editor, admin, and owner roles; this
 release's membership layer enforces writes. Shares managed from the dashboard are
 per box and deny-by-default for reads and writes; older shares without assignments
@@ -634,6 +635,34 @@ Run `scripts/dashboard-demo.sh` for a disposable local hub and three syncing
 clients generating mixed-size file edits and deletions. It prints its dashboard
 URL; Ctrl-C stops every demo process and removes its data. Set `PORT=8288` for the
 hub and `DASH=8299` (or pass the dashboard port as the first argument).
+
+## 🔔 Alerts
+
+The hub can tell you when sync breaks, and again when it recovers.
+
+```bash
+export DEVBOX_ALERT_WEBHOOK=https://ntfy.sh/your-private-topic   # or --alert-webhook <url>, repeatable
+devbox-hub alert test                                            # sample to every webhook (--webhook adds more)
+devbox-hub serve --data ./hub-data
+```
+
+| Alert | Starts when |
+|---|---|
+| Box offline (`offline`) | a box that was connected has been gone longer than `--alert-offline-after` (10m) |
+| Mount failing (`mount`) | a mount's error is in more than 2 reports in a row (about 2 minutes) |
+| Low disk (`disk`, `hub-disk`) | a box or the hub's data disk has less than `--alert-disk-free-mb` (1024) free |
+
+- **Formats:** JSON, Slack, ntfy and Uptime Kuma, guessed from the URL; `--alert-format` overrides.
+- **Which mounts:** only shares the box may read are considered.
+- **Muting:** `--alert-ignore-device <id or name>` (laptops sleep) and `--alert-ignore-kind <kind>`, both repeatable. A paused box's mounts do not count as failing (low disk on it is still reported), and revoked boxes never alert.
+- **Quiet boxes:** when a box goes offline or stops reporting, its mount and disk incidents end without a recovery message; the offline alert covers it. The same goes for a mount you remove.
+- **No storms:** one message per incident, changes within 30 seconds share a message, and nothing is sent for 3 minutes after a hub restart. Incidents are held in memory: an incident still true after a restart is sent once more, one that ended while the hub was down sends no recovery, and a box that has not connected since the restart is not reported offline.
+- **Delivery:** an alert counts as sent once at least one webhook accepts it. Until then it is tried again while the problem lasts (after 1, 2, 4 and up to 30 minutes), and no recovery is sent for an alert that never arrived. A recovery that fails is retried the same way.
+- **Uptime Kuma:** use a Push monitor URL. The hub reports `up` or `down` every minute, so set the monitor's heartbeat interval to 300 seconds to ride out hub restarts.
+- **What an alert says:** no absolute local paths, but a failing file's name inside the share can appear. With `--dashboard-record-files=false` the hub replaces a mount's error with a general reason such as "permission denied (file names hidden)", and leaves out mount subpaths, in alerts and `/api/alerts` alike. Share names are still shown. Credentials and token-like text are removed from errors before they leave the box.
+- **Secrets:** the URL is never logged or served. Prefer the environment variable (space-separated for several), which keeps it out of the process list. Redirects are not followed.
+
+The dashboard serves current and recent incidents at `GET /api/alerts`, and `/metrics` has `devbox_alerts_active` and `devbox_devices_connected`. Mount and box-disk alerts need clients of this version; older ones still get offline alerts.
 
 ## ⚙️ Configuration
 
@@ -815,6 +844,103 @@ backup are lost.
 
 `devbox-hub device ls` shows the version and platform each box reports for
 itself, updated at most once a minute.
+## 💾 Backups and restore
+
+> **Backups are not encrypted.** They hold the hub database and your file
+> contents. Protect the destination like the hub itself.
+
+```bash
+# Incremental: only blobs the destination does not have yet are written.
+devbox-hub backup /mnt/backups/devbox --data ./hub-data --keep 7
+devbox-hub backup s3://my-bucket/devbox --data ./hub-data          # AWS S3
+devbox-hub backup s3://my-bucket/devbox --data ./hub-data \
+  --s3-endpoint https://<account>.r2.cloudflarestorage.com         # R2, MinIO, ...
+
+devbox-hub backup ls /mnt/backups/devbox
+devbox-hub backup verify /mnt/backups/devbox     # re-hashes everything
+devbox-hub backup verify /mnt/backups/devbox --repair --data ./hub-data   # re-copy bad blobs from the hub
+
+# Restore into a new or empty directory, then serve it.
+devbox-hub restore /mnt/backups/devbox --data ./hub-restored       # --at <snapshot> for an older one
+devbox-hub serve --data ./hub-restored
+```
+
+Scheduled backups run inside the hub and are off by default:
+
+```bash
+devbox-hub serve --data ./hub-data \
+  --backup-every 24h --backup-to /mnt/backups/devbox --backup-keep 7
+```
+
+The first run starts shortly after the hub does if the newest backup is older
+than the interval. Runs never overlap, pushes continue while one runs, and `gc`
+waits for the blob copy to finish. Each run is logged, and `/metrics` has
+`devbox_backup_last_success_timestamp_seconds`, `..._last_duration_seconds`,
+`..._last_bytes`, `..._last_failed`, `..._retention_blocked`, `devbox_backup_success_total` and
+`devbox_backup_errors_total`. For S3, use `--backup-s3-endpoint`.
+
+- **What a normal run checks:** every blob is checked for presence and size, so
+  missing or truncated files are copied again. Damage that keeps the size is
+  only found by re-reading: a run to a local directory re-hashes a rotating
+  eighth of the blobs (at least 64) and replaces bad ones, so each is re-read
+  within about eight runs. **S3 runs never read blobs back.** Run
+  `backup verify` regularly, with `--repair` to fix what it finds while the hub
+  still has the data.
+- **Destination:** a directory outside the hub's data directory, or
+  `s3://bucket/prefix`. S3 credentials come only from the standard AWS
+  environment variables or shared config, never from flags. A database upload is
+  a single request, which S3 limits to 5 GiB.
+- **Plain HTTP:** an `http://` endpoint is refused unless it is on loopback or you
+  pass `--s3-allow-http` (`--backup-s3-allow-http` on `serve`).
+- **One hub per destination.** Each snapshot records the writing hub's id (kept in
+  `<data>/.backup-hub-id`). If another hub's snapshots are present, backups still
+  run but retention deletes nothing. A restored hub gets a new id: point it at a
+  new destination, or, if it replaces the old hub, run
+  `devbox-hub backup <dest> --data <dir> --adopt` once. Copying a data directory
+  by hand copies the id, so do not run two such copies against one destination.
+- **Locking:** `verify` and `restore` hold off retention while they read: with a
+  file lock on a local directory, and with a short-lived lease object under
+  `leases/` on S3 (it expires after ten minutes if its owner dies, so keep clocks
+  in sync). With read-only S3 credentials they warn and continue unprotected.
+  `serve` refuses to start on a directory that is being restored.
+- **Writers on S3:** a backup holds a write lease for the whole run, so a second
+  one to the same prefix is refused (a killed run's lease expires after ten
+  minutes). Retention stops if a snapshot appears while it runs, and never
+  deletes a blob newer than ten minutes.
+- **Unfinished snapshots** younger than a day keep the blobs their database
+  refers to.
+- **Blocked retention:** a snapshot with an unreadable manifest, or one written
+  by a newer devbox, stops all pruning. `backup ls` and
+  `devbox_backup_retention_blocked` show it.
+- **A broken destination** or missing credentials does not stop `serve`: the run
+  is logged, counted in the metrics and retried after five minutes (or the
+  interval, if shorter). Invalid flags stop it at startup.
+- **Snapshots:** the manifest is written last, so an interrupted run never looks
+  complete. `--keep N` (default 7, `0` = all) drops older snapshots and the blobs
+  nothing kept refers to. Nothing is deleted if a kept snapshot cannot be read.
+- **Existing backup directories** from earlier releases keep working: `backup`
+  adds snapshots next to the old `devbox-hub.db`, which stays restorable as
+  `--at legacy` but is no longer updated. Restore with `devbox-hub restore`
+  rather than by copying files. Such a directory looks exactly like a stopped
+  hub's data directory, so confirm it once with
+  `devbox-hub backup <dir> --data <data> --adopt-legacy`; scheduled runs fail
+  until you do.
+- **Retiring the legacy database:** it is never pruned and does not count toward
+  `--keep`, so it and the blobs only it needs stay forever. Once a newer snapshot
+  has passed `backup verify` and a trial `restore`, delete the top-level
+  `devbox-hub.db` at the destination; the next run that drops an old snapshot
+  also removes those blobs.
+- **What retention may delete:** `backup` marks its destination
+  (`.devbox-backup`) on first use and only deletes at a marked one. It refuses a
+  directory holding anything only a hub has (`devbox-hub.db-wal`, lock files,
+  `tailscale/`), or `blobs/` it did not write.
+- **Tailscale identity:** secret, so left out by default; a restored `--tailscale`
+  hub then asks to join again. `--include-tailscale` (or
+  `--backup-include-tailscale`) stores it; links inside the identity directory
+  that point out of it are refused. Never run a restored identity while the
+  original hub is up.
+- **Clients** reconnect with their current credentials when the restored hub
+  answers at the same address. Changes made after the snapshot are not in it.
 
 ## 🏗️ Build and release
 

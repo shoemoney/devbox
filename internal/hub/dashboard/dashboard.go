@@ -101,6 +101,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/shoemoney/devbox/internal/hub/meta"
@@ -155,6 +156,7 @@ type Dashboard struct {
 	past             HistoryBackend
 	totals           shareTotals
 	assignmentNotify func(string)
+	alerts           atomic.Pointer[func() any]
 
 	logDB      *meta.DB
 	logDBOwned bool
@@ -267,6 +269,7 @@ func (d *Dashboard) HandlerFor(opts ListenerOptions) http.Handler {
 		w.Write(indexHTML)
 	})
 	d.shareRoutes(mux)
+	d.alertRoutes(mux)
 	d.historyRoutes(mux)
 	mux.HandleFunc("GET /api/state", d.handleState)
 	mux.HandleFunc("GET /api/clients", d.handleClients)

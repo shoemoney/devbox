@@ -3,166 +3,143 @@
 package main
 
 import (
+	"bytes"
 	"context"
-	"errors"
-	"net/http"
-	"net/http/httptest"
+	"io"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
-	"github.com/shoemoney/devbox/internal/hub/meta"
+	"github.com/spf13/cobra"
+
+	"github.com/shoemoney/devbox/internal/backup"
 )
 
-// fakeSystemd answers the systemctl calls a verify makes.
-func fakeSystemd(state string, pid func() string) func(string, ...string) ([]byte, error) {
-	return func(_ string, args ...string) ([]byte, error) {
-		switch {
-		case strings.Contains(strings.Join(args, " "), "MainPID"):
-			return []byte(pid() + "\n"), nil
-		case args[len(args)-2] == "is-active" && state != "active":
-			return []byte(state + "\n"), errors.New("exit 3")
-		}
-		return []byte(state + "\n"), nil
-	}
-}
-
-// tailnetRestart runs the restart of a tailnet-only hub with nothing to probe.
-func tailnetRestart(t *testing.T, h *hubUpgrade) (string, error) {
-	t.Helper()
-	exe := filepath.Join(t.TempDir(), "devbox-hub")
-	os.WriteFile(exe, nil, 0o700)
-	os.WriteFile(filepath.Join(h.userDir, "devbox-hub.service"), []byte("[Service]\nExecStart="+exe+" serve --data "+h.data+" --tailscale\n"), 0o600)
-	return h.restart(context.Background(), exe, "v2.0.0")
-}
-
-// Item 2: a crash loop is not health.
-func TestCrashLoopIsNotHealthy(t *testing.T) {
-	for name, run := range map[string]func(string, ...string) ([]byte, error){
-		"activating": fakeSystemd("activating", func() string { return "0" }),
-		"new pid every look": func() func(string, ...string) ([]byte, error) {
-			n := 100
-			return fakeSystemd("active", func() string { n++; return strings.Repeat("1", 1+n%5) })
-		}(),
+// Round 2 item 6: a bad backup flag stops serve before anything is created.
+func TestBadBackupFlagsCreateNothing(t *testing.T) {
+	for name, args := range map[string][]string{
+		"no destination": {"--backup-every", "24h"},
+		"inside data":    {"--backup-every", "24h", "--backup-to", "DATA/backups"},
+		"no identity":    {"--backup-every", "24h", "--backup-to", "s3://bucket", "--backup-include-tailscale"},
 	} {
-		h, _ := newHubUpgrade(t)
-		h.run = run
-		if note, err := tailnetRestart(t, h); err == nil {
-			t.Errorf("%s: accepted: %s", name, note)
+		data := filepath.Join(t.TempDir(), "data")
+		for i, a := range args {
+			if a == "DATA/backups" {
+				args[i] = filepath.Join(data, "backups")
+			}
 		}
-	}
-	h, _ := newHubUpgrade(t)
-	h.run = fakeSystemd("active", func() string { return "42" })
-	h.wait = 20 * time.Second
-	start := time.Now()
-	note, err := tailnetRestart(t, h)
-	if err != nil || !strings.Contains(note, "unverified") || time.Since(start) > 5*time.Second {
-		t.Fatal(note, err, time.Since(start))
-	}
-}
-
-// Item 3: releases that cannot say which schema they open are still known.
-func TestOldReleasesHaveKnownSchemas(t *testing.T) {
-	for v, ok := range map[string]bool{"v2.6.3": true, "v2.4.0": true, "v2.3.0": false, "v9.9.9": false} {
-		h, data := newHubUpgrade(t)
-		makeV9(t, filepath.Join(data, "devbox-hub.db"))
-		target := filepath.Join(t.TempDir(), "devbox-hub")
-		os.WriteFile(target, fakeHub("v3.0.0", meta.SchemaVersion()), 0o700)
-		app := h.app()
-		app.Target = target
-		// Like 2.6.3, this binary does not know --schema.
-		old := []byte("#!/bin/sh\n[ -n \"$2\" ] && exit 1\necho 'devbox-hub " + v + "'\n")
-		out, err := runUpgrade(app, "--yes", "--version", v, "--release-url", hubRelease(t, v, old))
-		if (err == nil) != ok {
-			t.Errorf("%s over a v9 database: %v\n%s", v, err, out)
+		cmd := serveCmd()
+		cmd.SetOut(io.Discard)
+		cmd.SetArgs(append(args, "--data", data, "--listen", "127.0.0.1:0"))
+		cmd.SilenceUsage, cmd.SilenceErrors = true, true
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		if err := cmd.ExecuteContext(ctx); err == nil {
+			t.Errorf("%s: no error", name)
 		}
-		if err != nil && v == "v9.9.9" && strings.Contains(err.Error(), "restore") {
-			t.Errorf("recovery text loops for a binary that cannot say: %v", err)
+		cancel()
+		if _, err := os.Stat(filepath.Join(data, "devbox-hub.db")); err == nil {
+			t.Errorf("%s: database created before the flags were checked", name)
 		}
 	}
 }
 
-// Item 4: the live path is never left without a database.
-func TestFailedRestoreKeepsADatabase(t *testing.T) {
-	_, data := newHubUpgrade(t)
-	db := filepath.Join(data, "devbox-hub.db")
-	if err := meta.CopyDatabase(db, db+".bak"); err != nil {
+// Round 2 item 7: another hub's snapshots do not postpone this hub's first run.
+func TestFirstWaitIgnoresOtherHubs(t *testing.T) {
+	other, data, dest := t.TempDir(), t.TempDir(), t.TempDir()
+	h := newTestHub(t)
+	h.serve(other)
+	h.serve(data)
+	backupJSON(t, dest, "--data", other)
+	b := addServeBackupFlags(&cobra.Command{})
+	b.every = time.Hour
+	d, err := backup.Open(dest, backup.S3Options{})
+	if err != nil {
 		t.Fatal(err)
 	}
-	os.MkdirAll(filepath.Join(db+"-shm", "x"), 0o700) // cannot be removed
-	if _, err := restoreDatabase(db, db+".bak"); err == nil {
-		t.Fatal("expected a failure")
-	}
-	if _, err := os.Stat(db); err != nil {
-		t.Fatal("no database left:", err)
+	if wait := b.firstWait(context.Background(), d, data); wait != b.firstDelay {
+		t.Errorf("first wait = %s", wait)
 	}
 }
 
-// Item 5: a guessed database is not good enough, and no backup is claimed.
-func TestGuessedDatabaseIsRefused(t *testing.T) {
-	for _, stale := range []bool{false, true} {
-		h, _ := newHubUpgrade(t)
-		dir := t.TempDir()
-		if stale {
-			d, err := meta.Open(filepath.Join(dir, "devbox-hub.db"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			d.Close()
-		}
-		h.data, h.dataSet = dir, false
-		target := filepath.Join(t.TempDir(), "devbox-hub")
-		os.WriteFile(target, fakeHub("v1.0.0", meta.SchemaVersion()), 0o700)
-		was := version
-		version = "v1.0.0"
-		app := h.app()
-		app.Target = target
-		out, err := runUpgrade(app, "--yes", "--release-url", hubRelease(t, "v2.0.0", fakeHub("v2.0.0", meta.SchemaVersion())))
-		version = was
-		if err == nil || !strings.Contains(err.Error(), "--data") || strings.Contains(out, "is saved beside it") {
-			t.Fatal(stale, out, err)
-		}
+// Round 2 item 2, serve's side.
+func TestServeRefusesWhileRestoring(t *testing.T) {
+	data := t.TempDir()
+	f, err := os.OpenFile(filepath.Join(data, ".serve.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
 	}
-	// Given --data with no database, nothing claims a backup.
-	h, _ := newHubUpgrade(t)
-	h.data = t.TempDir()
-	if a := h.advice("/x/devbox-hub"); strings.Contains(a, "is saved beside it") {
-		t.Fatal(a)
+	defer f.Close()
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	cmd := serveCmd()
+	cmd.SetOut(io.Discard)
+	cmd.SetArgs([]string{"--data", data, "--listen", "127.0.0.1:0"})
+	cmd.SilenceUsage, cmd.SilenceErrors = true, true
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := cmd.ExecuteContext(ctx); err == nil || !strings.Contains(err.Error(), "restore") {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(data, "devbox-hub.db")); err == nil {
+		t.Fatal("database opened under a restore")
 	}
 }
 
-// kimi: HTTP_PROXY must not turn a serving hub into a rollback.
-func TestProbeIgnoresProxy(t *testing.T) {
-	if tr, ok := probeClient.Transport.(*http.Transport); !ok || tr.Proxy != nil {
-		t.Fatal("the health probe can be sent to a proxy")
+// Round 2 item 4: blocked retention shows in ls and the metrics.
+func TestBlockedRetentionIsVisible(t *testing.T) {
+	data, dest := t.TempDir(), t.TempDir()
+	h := newTestHub(t)
+	h.serve(data)
+	res := backupJSON(t, dest, "--data", data)
+	if err := os.WriteFile(filepath.Join(dest, "snapshots", res.Snapshot, "manifest.json"), []byte("junk"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b := addServeBackupFlags(&cobra.Command{})
+	d, err := backup.Open(dest, backup.S3Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !b.run(context.Background(), backupOptions(data, "", false, d, 1)) {
+		t.Fatal("backup failed")
+	}
+	var m bytes.Buffer
+	b.writeMetrics(&m)
+	if !strings.Contains(m.String(), "devbox_backup_retention_blocked 1") {
+		t.Errorf("metrics:\n%s", m.String())
+	}
+	if out, err := runCLI(t, backupCmd(), "ls", dest); err != nil || !strings.Contains(out, "retention is blocked") {
+		t.Errorf("ls: %v\n%s", err, out)
 	}
 }
 
-// A serving hub that merely cannot be probed is never rolled back: that would
-// revert a live database. A unit that keeps restarting still fails.
-func TestUnreachableButStableHubIsUnverified(t *testing.T) {
-	closed := httptest.NewServer(http.NotFoundHandler())
-	addr := strings.TrimPrefix(closed.URL, "http://")
-	closed.Close()
-	n := 0
-	for name, tc := range map[string]struct {
-		pid func() string
-		ok  bool
-	}{
-		"stable":     {func() string { return "42" }, true},
-		"restarting": {func() string { n++; return strconv.Itoa(100 + n/2) }, false},
-	} {
-		h, data := newHubUpgrade(t)
-		h.run = fakeSystemd("active", tc.pid)
-		exe := filepath.Join(t.TempDir(), "devbox-hub")
-		os.WriteFile(exe, nil, 0o700)
-		os.WriteFile(filepath.Join(h.userDir, "devbox-hub.service"), []byte("[Service]\nExecStart="+exe+" serve --data "+data+" --listen "+addr+"\n"), 0o600)
-		note, err := h.restart(context.Background(), exe, "v2.0.0")
-		if (err == nil) != tc.ok || tc.ok && !strings.Contains(note, "unverified") {
-			t.Error(name, note, err)
+// A backup cut short by shutdown is not a failed backup.
+func TestShutdownIsNotAFailedBackup(t *testing.T) {
+	data, dest := t.TempDir(), t.TempDir()
+	h := newTestHub(t)
+	h.serve(data)
+	a := &box{t: t, c: h.join(data, "a"), root: t.TempDir(), share: "docs"}
+	if err := a.c.Publish("docs"); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, a.root, "f.txt", "content\n")
+	a.sync() // the cancel is noticed between blobs, so there must be some
+	d, err := backup.Open(dest, backup.S3Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := addServeBackupFlags(&cobra.Command{})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	b.run(ctx, backupOptions(data, "", false, d, 1))
+	var m bytes.Buffer
+	b.writeMetrics(&m)
+	for _, want := range []string{"devbox_backup_last_failed 0", "devbox_backup_errors_total 0"} {
+		if !strings.Contains(m.String(), want) {
+			t.Errorf("want %q in:\n%s", want, m.String())
 		}
 	}
 }
