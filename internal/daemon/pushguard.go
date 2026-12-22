@@ -141,8 +141,9 @@ func (g *Guard) Sync(c *transport.Client, m config.Mount, base string, now int64
 		return base, syncer.PullResult{}, err
 	}
 	fresh := base == ""
+	saved := base // Pull needs the base actually saved, also on a retry
 	for attempt := 0; attempt < syncer.MaxConflictRetries; attempt++ {
-		pr, err := syncer.Pull(c, m.Local, m.Share, m.Subpath, base, g.Host, now, ig, g.Secret, hk)
+		pr, err := syncer.Pull(c, m.Local, m.Share, m.Subpath, saved, g.Host, now, ig, g.Secret, hk)
 		if err != nil {
 			return base, pr, err
 		}

@@ -84,6 +84,9 @@ func Restore(c *transport.Client, root, share, subpath, base, snapshot, onlyPath
 			unlock()
 		}
 	}()
+	if err := recoverStaging(root, host, now, guard); err != nil {
+		return Result{}, err
+	}
 	// hidden paths change on the hub like any other, but this box's own file
 	// there is never touched.
 	hidden := func(p string) bool {
@@ -163,6 +166,16 @@ func Restore(c *transport.Client, root, share, subpath, base, snapshot, onlyPath
 	}
 	res.Kept = kept
 
+	current, err := currentEntries(root, tracked, onlyPath, guard)
+	if err != nil {
+		return res, err
+	}
+	finish, _, err := beginApply(root, share, subpath, base, current, visible)
+	if err != nil {
+		return res, fmt.Errorf("the hub now has the restored content, but this box could not record it: %w. "+
+			"Recommended: fix the cause and run the same restore again", err)
+	}
+	ApplyStep()
 	applied, err := applyKeeping(c, root, share, subpath, snapshot, onlyPath, host, now, ig, guard, tracked, skip,
 		func() (map[string]bool, error) {
 			return captureUncommitted(c, root, subpath, parent, base, target, touched, guard)
@@ -172,9 +185,7 @@ func Restore(c *transport.Client, root, share, subpath, base, snapshot, onlyPath
 		err = clearRestoredWithheld(c, root, share, subpath, snapshot, onlyPath, ig, guard, skip)
 	}
 	if err == nil {
-		// The base still lists what was removed. Marked, such a path reads as
-		// new if another box brings it back, not as deleted here.
-		_, err = markWithheld(root, share, subpath, doomed)
+		err = finish()
 	}
 	unlock()
 	unlock = nil
@@ -207,6 +218,9 @@ func applyKeeping(c *transport.Client, root, share, subpath, snapshot, onlyPath,
 		lost, err = capture()
 		if err == nil {
 			err = stashEdits(root, staging, lost, endangered)
+		}
+		if err == nil {
+			err = indexEdits(staging, endangered)
 		}
 		if err == nil {
 			err = beforeApply()
@@ -276,6 +290,9 @@ func stashEdits(root, staging string, paths map[string]bool, into map[string][]e
 	}
 	return nil
 }
+
+// ApplyStep is swapped by tests to stop a restore or deploy between two changes.
+var ApplyStep = func() {}
 
 // beforeWrite is swapped by tests to fail an apply after its early deletes.
 var beforeWrite = func() error { return nil }
@@ -640,4 +657,22 @@ next:
 		out[p] = true
 	}
 	return out, nil
+}
+
+// currentEntries is what this box holds before an apply: the tracked tree, or
+// the one path being restored.
+func currentEntries(root string, tracked []manifest.Entry, onlyPath string, guard *secret.Guard) (map[string]manifest.Entry, error) {
+	if onlyPath == "" {
+		return indexEntries(manifest.Manifest{Entries: tracked}), nil
+	}
+	out := map[string]manifest.Entry{}
+	if stub, ok := linkStub(root, onlyPath); ok {
+		out[onlyPath] = manifest.Entry{Path: onlyPath, Size: int64(len(stub)), Chunks: []string{chunk.Hash(stub)}, Stub: true}
+		return out, nil
+	}
+	e, ok, err := manifest.BuildFile(root, onlyPath, nil, guard)
+	if ok {
+		out[onlyPath] = e
+	}
+	return out, err
 }

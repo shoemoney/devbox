@@ -51,6 +51,10 @@ const blobRetries = 3
 // error message, so an endless error body cannot exhaust client memory.
 const maxErrorBody = 64 << 10
 
+// maxControlBytes bounds a JSON control response. Blobs do not use this path;
+// the largest reply, Have, is a subset of a request the hub caps at 8 MiB.
+const maxControlBytes = 16 << 20
+
 // errBlobTooLarge marks a download over maxBlobBytes. It is permanent: the
 // same hash yields the same oversized body, so retry must not re-download it.
 var errBlobTooLarge = errors.New("blob exceeds size cap")
@@ -198,7 +202,7 @@ func (c *Client) events(ctx context.Context, share string, onEvent func(proto.Ev
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		b, _ := io.ReadAll(resp.Body)
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
 		return apiError(resp.StatusCode, b)
 	}
 	if ready != nil {
@@ -354,12 +358,20 @@ func (c *Client) doContext(ctx context.Context, method, path string, auth bool, 
 		return err
 	}
 	defer resp.Body.Close()
-	data, err := io.ReadAll(resp.Body)
+	ok := resp.StatusCode >= 200 && resp.StatusCode < 300
+	limit := int64(maxControlBytes + 1)
+	if !ok {
+		limit = maxErrorBody
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, limit))
 	if err != nil {
 		return err
 	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+	if !ok {
 		return apiError(resp.StatusCode, data)
+	}
+	if len(data) > maxControlBytes {
+		return fmt.Errorf("devbox: hub response to %s is larger than %d bytes", path, maxControlBytes)
 	}
 	if out != nil {
 		return json.Unmarshal(data, out)
@@ -396,7 +408,7 @@ func (c *Client) raw(method, path string, data []byte) error {
 			return 0, err
 		}
 		defer resp.Body.Close()
-		body, err := io.ReadAll(resp.Body)
+		body, err := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
 		if err != nil {
 			return resp.StatusCode, err
 		}
@@ -422,13 +434,24 @@ func (c *Client) HubDate() (time.Time, error) {
 	return http.ParseTime(dh)
 }
 
+// StatusError is a non-2xx answer from the hub.
+type StatusError struct {
+	Code int
+	msg  string
+}
+
+func (e *StatusError) Error() string { return e.msg }
+
+// HTTPStatus is the answer's status code.
+func (e *StatusError) HTTPStatus() int { return e.Code }
+
 // apiError turns a non-2xx body into an error, preferring proto.Error's message.
 func apiError(code int, body []byte) error {
 	var e proto.Error
 	if json.Unmarshal(body, &e) == nil && e.Error != "" {
-		return fmt.Errorf("devbox: %s (status %d)", e.Error, code)
+		return &StatusError{code, fmt.Sprintf("devbox: %s (status %d)", e.Error, code)}
 	}
-	return fmt.Errorf("devbox: %s (status %d)", strings.TrimSpace(string(body)), code)
+	return &StatusError{code, fmt.Sprintf("devbox: %s (status %d)", strings.TrimSpace(string(body)), code)}
 }
 
 func (c *Client) Assignments(ctx context.Context) ([]proto.Assignment, error) {

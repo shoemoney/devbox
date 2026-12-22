@@ -69,6 +69,7 @@ func main() {
 		deviceCmd(),
 		fsckCmd(),
 		shareCmd(),
+		alertCmd(),
 	)
 	if err := root.Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
@@ -97,6 +98,7 @@ func serveCmd() *cobra.Command {
 	var gcEvery time.Duration
 	var gcKeep int
 	var tailnet tailnetOptions
+	var alerts alertOptions
 	var bk *serveBackup
 	cmd := &cobra.Command{
 		Use:   "serve",
@@ -114,6 +116,9 @@ func serveCmd() *cobra.Command {
 				if err := dashboard.ValidateHubURL(dashPublic); err != nil {
 					return fmt.Errorf("--dashboard-public-url: %w; options: 1) provide an http(s) hub API URL (recommended); 2) omit the flag; 3) use the printed tailnet URL", err)
 				}
+			}
+			if err := alerts.parse(); err != nil {
+				return err
 			}
 			var dashNode *tsnet.Server
 			var dashName string
@@ -207,6 +212,7 @@ func serveCmd() *cobra.Command {
 				}
 			}
 
+			alerts.start(ctx, srv, d, db, data, cmd.ErrOrStderr(), !dashFiles)
 			stopBackups, err := bk.start(ctx, srv, data, tailnet.StateDir, out)
 			if err != nil {
 				return err
@@ -319,6 +325,7 @@ func serveCmd() *cobra.Command {
 	cmd.Flags().IntVar(&gcKeep, "gc-keep", 10, "snapshots to keep per share when --gc-every sweeps")
 	cmd.Flags().StringVar(&metricsToken, "metrics-token", "", "require this token to access /metrics (empty = open)")
 	cmd.Flags().BoolVar(&accessLog, "access-log", false, "log one line per request to stderr (method, path, status, bytes, addr, duration)")
+	alerts.flags(cmd)
 	bk = addServeBackupFlags(cmd)
 	return cmd
 }
@@ -1079,8 +1086,8 @@ func deviceCmd() *cobra.Command {
 	return cmd
 }
 
-// resolveDeviceID accepts a full device id or an unambiguous prefix (the 12
-// characters `device ls` prints). An unknown id is returned as is so the caller
+// resolveDeviceID accepts a full device id or an unambiguous prefix of at least
+// 8 characters (`device ls` prints 12). An unknown id is returned as is so the caller
 // reports "no such device".
 func resolveDeviceID(db *meta.DB, arg string) (string, error) {
 	devices, err := db.Devices()
@@ -1092,7 +1099,7 @@ func resolveDeviceID(db *meta.DB, arg string) (string, error) {
 		if d.ID == arg {
 			return arg, nil
 		}
-		if arg != "" && strings.HasPrefix(d.ID, arg) {
+		if len(arg) >= 8 && strings.HasPrefix(d.ID, arg) {
 			matches = append(matches, d.ID)
 		}
 	}

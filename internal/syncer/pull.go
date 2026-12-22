@@ -48,8 +48,8 @@ type PullResult struct {
 func Pull(c *transport.Client, root, share, subpath, base, host string, now int64, ig *ignore.Matcher, guard *secret.Guard, hk *hooks.Runner) (result PullResult, retErr error) {
 	var w withheld
 	var unlock func() // set while the mount lock is held
-	// release saves the withheld list and gives up the lock, once.
-	release := func() {
+	// finishLock saves the withheld list and gives up the lock, once.
+	finishLock := func() {
 		if unlock == nil {
 			return
 		}
@@ -64,13 +64,16 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 		if unlock, err = lockMount(root); err != nil {
 			return err
 		}
-		if w, err = loadWithheld(root, share, subpath); err != nil {
+		if err = recoverStaging(root, host, now, guard); err == nil {
+			w, err = loadWithheld(root, share, subpath)
+		}
+		if err != nil {
 			unlock()
 			unlock = nil
 		}
 		return err
 	}
-	defer release()
+	defer finishLock()
 	defer c.FlushPeerBytes(share)
 	var approved string // the head the pre-pull hook has already seen
 restart:
@@ -78,7 +81,7 @@ restart:
 		return PullResult{}, err
 	}
 	if _, ok := pinned(root, share, subpath); ok {
-		release()
+		finishLock()
 		return PullResult{Base: base, Vetoed: true}, retErr
 	}
 	head, err := c.Head(share)
@@ -86,9 +89,13 @@ restart:
 		return PullResult{}, err
 	}
 	res := PullResult{Base: base}
+	journaled, err := loadJournal(root, share, subpath, base)
+	if err != nil {
+		return PullResult{}, err
+	}
 	rules := newLinkRules(ig, guard)
 	convKey := root + "\x00" + share + "\x00" + subpath
-	if head == "" || (head == base && len(w) == 0) {
+	if head == "" || (head == base && len(w) == 0 && len(journaled.Changed) == 0) {
 		// Nothing to merge, but stubs may still be waiting: all of them after an
 		// upgrade, or those whose path was occupied and may now be free.
 		if head != "" && manifest.SymlinksEnabled() {
@@ -130,7 +137,7 @@ restart:
 	if head != approved && hk.Has(hooks.PrePull) {
 		incoming := manifest.Diff(baseM, theirs)
 		pending := append(append(append([]string{}, incoming.Added...), incoming.Modified...), incoming.Deleted...)
-		release()
+		finishLock()
 		if retErr != nil {
 			return PullResult{}, retErr
 		}
@@ -147,6 +154,23 @@ restart:
 	}
 
 	bi, oi, ti := indexEntries(baseM), indexEntries(ours), indexEntries(theirs)
+	// Record before changing anything, then allow for what an earlier,
+	// unfinished pull from this base already applied.
+	// A withheld mark stays while the saved base still has the path: this pull
+	// may never be recorded, and the push after it must still carry the entry.
+	saved := indexEntries(baseM)
+	release := func(p string) {
+		if _, ok := saved[p]; !ok {
+			delete(w, p)
+		}
+	}
+	if err := journaled.record(root, share, subpath, bi, ti); err != nil {
+		return PullResult{}, err
+	}
+	journaled.rebase(bi, oi, func(p string) bool {
+		// Not paths behind a link: an unfinished pull may have put it there.
+		return Ignored(ig, p) || (guard != nil && guard.Blocked(p))
+	})
 	paths := make([]string, 0)
 	all := unionKeys(bi, oi, ti)
 	for p := range w {
@@ -242,7 +266,7 @@ restart:
 			if _, ok := ti[p]; ok {
 				res.skip(w, ti, p)
 			} else {
-				delete(w, p)
+				release(p)
 			}
 			continue
 		}
@@ -253,7 +277,7 @@ restart:
 		if w[p] {
 			if !tOK {
 				// A deletion while invisible is not permission to remove local bytes.
-				delete(w, p)
+				release(p)
 				continue
 			}
 			// The base includes hub content this mount never applied. Rebase
@@ -419,7 +443,15 @@ restart:
 	}
 	sort.Strings(res.Written)
 	sort.Strings(res.Skipped)
-	release() // the remaining hooks run unlocked
+	// Back at the saved base: nothing is left for a new base to acknowledge.
+	if head == base {
+		if err := removeJournal(root, share, subpath); err != nil {
+			return res, err
+		}
+	} else if err := journaled.reconciled(root, share, subpath); err != nil {
+		return res, err
+	}
+	finishLock() // the remaining hooks run unlocked
 	if retErr != nil {
 		return res, retErr
 	}
@@ -475,6 +507,9 @@ func Deploy(c *transport.Client, root, share, subpath, base, snapshot, host stri
 		return DeployResult{}, err
 	}
 	defer unlock()
+	if err := recoverStaging(root, host, now, guard); err != nil {
+		return DeployResult{}, err
+	}
 	head, err := c.Head(share)
 	if err != nil {
 		return DeployResult{}, err
@@ -522,18 +557,31 @@ func Deploy(c *transport.Client, root, share, subpath, base, snapshot, host stri
 		}
 		return stays
 	})
-	// Marked before the first change; taken back if the apply fails.
+	// Until the apply finishes the mark holds the old base, and the journal what
+	// was being applied: re-mounting after a kill then publishes nothing.
 	previous, had := pinned(root, share, subpath)
-	if err := atomicWrite(pinPath(root, share, subpath), []byte(snapshot+"\n"), 0o600); err != nil {
+	resume := base
+	if had {
+		resume = previous
+	}
+	current := indexEntries(manifest.Manifest{Entries: tracked})
+	finish, abandon, err := beginApply(root, share, subpath, resume, current, writable(target, skip))
+	if err != nil {
 		return DeployResult{}, err
 	}
+	setPin := func(to string) error { return atomicWrite(pinPath(root, share, subpath), []byte(to+"\n"), 0o600) }
+	if err := setPin(resume); err != nil {
+		return DeployResult{}, err
+	}
+	ApplyStep()
 	res, err := applyKeeping(c, root, share, subpath, snapshot, "", host, now, ig, guard, tracked, skip, capture)
-	if err != nil {
-		if had {
-			err = errors.Join(err, atomicWrite(pinPath(root, share, subpath), []byte(previous+"\n"), 0o600))
-		} else {
-			Unpin(root, share, subpath)
-		}
+	if err == nil {
+		err = errors.Join(setPin(snapshot), finish())
+	} else if had {
+		err = errors.Join(err, abandon())
+	} else {
+		Unpin(root, share, subpath)
+		err = errors.Join(err, abandon())
 	}
 	res.Skipped = append(res.Skipped, guarded...)
 	return res, err
@@ -608,7 +656,7 @@ func applySnapshot(c *transport.Client, root, subpath, snapshot, onlyPath string
 	if err := checkPlaceable(root, write, removed, emptied); err != nil {
 		return res, err
 	}
-	undo := &journal{root: root, staging: staging}
+	undo := &undoLog{root: root, staging: staging}
 	defer func() {
 		if retErr == nil {
 			return
@@ -654,6 +702,7 @@ func applySnapshot(c *transport.Client, root, subpath, snapshot, onlyPath string
 				if _, keep := idx[e.Path]; keep || isLink != links || blocks(e.Path) != first {
 					continue
 				}
+				ApplyStep()
 				if err := undo.keep(e.Path); err != nil {
 					return err
 				}
@@ -685,6 +734,7 @@ func applySnapshot(c *transport.Client, root, subpath, snapshot, onlyPath string
 			res.Skipped = append(res.Skipped, e.Path)
 			continue
 		}
+		ApplyStep()
 		if err := beforeWrite(); err != nil {
 			return res, err
 		}
@@ -789,8 +839,9 @@ func ConflictBackoff(attempt int) time.Duration {
 // the merged local state; retries if the hub advanced underneath. Returns the new
 // base snapshot and the pull result.
 func Sync(c *transport.Client, root, share, subpath, base, host string, now int64, ig *ignore.Matcher, guard *secret.Guard, hk *hooks.Runner) (string, PullResult, error) {
+	saved := base // Pull needs the base the caller really holds, also on retry
 	for attempt := 0; attempt < MaxConflictRetries; attempt++ {
-		pr, err := Pull(c, root, share, subpath, base, host, now, ig, guard, hk)
+		pr, err := Pull(c, root, share, subpath, saved, host, now, ig, guard, hk)
 		if err != nil {
 			return base, pr, err
 		}
@@ -1192,4 +1243,15 @@ func atomicWriteStreamMode(path string, perm os.FileMode, exclusive bool, write 
 		dir.Close()
 	}
 	return nil
+}
+
+// writable is target without the paths in skip.
+func writable(target map[string]manifest.Entry, skip map[string]bool) map[string]manifest.Entry {
+	out := map[string]manifest.Entry{}
+	for p, e := range target {
+		if !skip[p] {
+			out[p] = e
+		}
+	}
+	return out
 }
