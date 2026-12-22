@@ -39,12 +39,21 @@ func TestHubRecordsClientBuild(t *testing.T) {
 		t.Fatal(got)
 	}
 	for _, bad := range []string{"v2.7.0", "v2 <script>/x", "v2.7.0 linux/amd64 extra", strings.Repeat("9", 41) + " linux/amd64", "v1 Linux/amd64"} {
-		if got := call(bad); got != "" {
-			t.Fatalf("%q stored %q", bad, got)
+		if got := call(bad); got != "v2.7.0 linux amd64" { // never erases
+			t.Fatalf("%q left %q", bad, got)
 		}
 	}
-	call("v2.7.0 linux/amd64")
-	if got := call(""); got != "" { // a box rolled back to an old client
+	if got := call(""); got != "v2.7.0 linux amd64" {
+		t.Fatal(got)
+	}
+	// Cached: an unchanged header does not touch the database again.
+	if err := db.SetDeviceClient("d1", "marker", "x", "y"); err != nil {
+		t.Fatal(err)
+	}
+	if got := call("v2.7.0 linux/amd64"); got != "marker x y" {
+		t.Fatal(got)
+	}
+	if got := call("v2.8.0 linux/amd64"); got != "v2.8.0 linux amd64" {
 		t.Fatal(got)
 	}
 }

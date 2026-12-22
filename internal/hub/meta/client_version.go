@@ -8,15 +8,8 @@ import (
 	"strings"
 )
 
-// SetDeviceClient records a box's build, writing only when it changed.
+// SetDeviceClient records a box's build.
 func (d *DB) SetDeviceClient(id, version, goos, arch string) error {
-	var v, o, a string
-	if err := d.sql.QueryRow(`SELECT client_version, client_os, client_arch FROM devices WHERE id=?`, id).Scan(&v, &o, &a); err != nil {
-		return err
-	}
-	if v == version && o == goos && a == arch {
-		return nil
-	}
 	_, err := d.sql.Exec(`UPDATE devices SET client_version=?, client_os=?, client_arch=? WHERE id=?`, version, goos, arch, id)
 	return err
 }
