@@ -23,7 +23,7 @@ const mcpOutputLimit = 1 << 20
 const mcpStderrLimit = 64 << 10
 
 func mcpCmd() *cobra.Command {
-	var writes, destructive bool
+	var writes, destructive, content bool
 	var timeout time.Duration
 	cmd := &cobra.Command{
 		Use: "mcp", Short: "serve MCP tools over stdin/stdout (inspection only by default)", Args: cobra.NoArgs,
@@ -38,11 +38,12 @@ func mcpCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return newMCPServer(executable, writes, destructive, timeout).Run(cmd.Context(), &mcp.StdioTransport{})
+			return newMCPServer(executable, writes, destructive, content, timeout).Run(cmd.Context(), &mcp.StdioTransport{})
 		},
 	}
 	cmd.Flags().BoolVar(&writes, "allow-writes", false, "expose pause, resume, publish, and mount")
 	cmd.Flags().BoolVar(&destructive, "allow-destructive", false, "also expose restore, deploy, and unmount (requires --allow-writes)")
+	cmd.Flags().BoolVar(&content, "allow-content", false, "let devbox_diff return file contents, including of deleted files")
 	cmd.Flags().DurationVar(&timeout, "command-timeout", 2*time.Minute, "positive timeout for each tool command, including queue time")
 	return cmd
 }
@@ -74,7 +75,7 @@ type mcpToolSpec struct {
 	write, destructive, idempotent, openWorld bool
 }
 
-func newMCPServer(executable string, writes, destructive bool, timeout time.Duration) *mcp.Server {
+func newMCPServer(executable string, writes, destructive, content bool, timeout time.Duration) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{Name: "devbox", Version: version}, nil)
 	// CLI config/state updates are atomic files, but not multi-process transactions.
 	// Serialize calls in this server to avoid two mutating children losing updates.
@@ -84,7 +85,7 @@ func newMCPServer(executable string, writes, destructive bool, timeout time.Dura
 		{name: "doctor", description: "Diagnose enrollment, hub connectivity, mounts, and watcher. Failed checks remain in data with isError=true.", idempotent: true, openWorld: true},
 		{name: "conflicts", description: "List conflict copies across configured mounts; never deletes files.", idempotent: true},
 		{name: "history", description: "Get the newest share snapshots, bounded by limit (default 20; maximum 100).", fields: []string{"share", "limit"}, required: []string{"share"}, idempotent: true, openWorld: true},
-		{name: "diff", description: "Show the files a snapshot changed (compared with the one before it, or with 'against'), with sizes. Give path for a unified text diff of that file.", fields: []string{"share", "snapshot", "against", "path"}, required: []string{"share", "snapshot"}, idempotent: true, openWorld: true},
+		{name: "diff", description: "Show the files a snapshot changed (compared with the one before it, or with 'against'), with sizes. Names and sizes only, unless the server runs with --allow-content.", fields: []string{"share", "snapshot", "against"}, required: []string{"share", "snapshot"}, idempotent: true, openWorld: true},
 		{name: "path_history", description: "Find the snapshots that added, changed or deleted one file (newest 100), each with the exact devbox restore command; use it to find a deleted file.", fields: []string{"share", "path"}, required: []string{"share", "path"}, idempotent: true, openWorld: true},
 		{name: "members", description: "List share members and roles using the enrolled device's access.", fields: []string{"share"}, required: []string{"share"}, idempotent: true, openWorld: true},
 		{name: "pause", description: "Pause the running sync daemon. Optional positive duration auto-resumes it; omitted means until resume.", fields: []string{"duration"}, write: true, idempotent: false},
@@ -96,6 +97,10 @@ func newMCPServer(executable string, writes, destructive bool, timeout time.Dura
 		{name: "unmount", description: "Remove a share's mount configuration and sync state. Files remain on disk.", fields: []string{"share"}, required: []string{"share"}, write: true, destructive: true},
 	}
 	for _, spec := range specs {
+		if spec.name == "diff" && content {
+			spec.description = "Show the files a snapshot changed (compared with the one before it, or with 'against'), with sizes. Give path for a unified text diff of that file."
+			spec.fields = append(spec.fields, "path")
+		}
 		if spec.write && !writes {
 			continue
 		}

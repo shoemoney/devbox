@@ -120,6 +120,8 @@ Fourteen tools in three permission tiers. You opt into each tier explicitly:
 | ✏️ Write | `--allow-writes` | adds `devbox_pause`, `devbox_resume`, `devbox_publish`, `devbox_mount` |
 | 💥 Destructive | `--allow-writes --allow-destructive` | adds `devbox_restore`, `devbox_deploy`, `devbox_unmount` |
 
+`devbox_diff` lists names and sizes; `--allow-content` also lets it return file contents.
+
 ```mermaid
 stateDiagram-v2
     direction LR
@@ -462,11 +464,12 @@ keep the earlier write-only enforcement, so use a hub for a trusted group.
 
 ```bash
 devbox log notes --path ideas.md    # when it changed, and the restore command (recommended first)
-devbox restore notes 3f9a1c2e ideas.md
+devbox restore notes <snapshot> ideas.md
 ```
 
 `diff`, `show` and `restore` accept a unique snapshot id prefix of 8 or more
-characters. On a box that mounts `share/subpath`, file paths are relative to the
+characters. `restore` takes a prefix only when the share has fewer than 100
+snapshots; beyond that it needs the full id. On a box that mounts `share/subpath`, file paths are relative to the
 sub-path. The client commands read the newest 100 snapshots and say when older
 history may exist. Garbage collection (`devbox-hub gc`) removes old versions for
 good.

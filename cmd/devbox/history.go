@@ -103,6 +103,8 @@ func resolveSnapshot(ids []string, share, arg string) (string, error) {
 		return "", fmt.Errorf("%w\n  1. repeat the command with more characters of the one you mean (recommended)\n  2. compare them first: devbox log %s", err, share)
 	case errors.Is(err, history.ErrNoMatch) && len(arg) == 64:
 		return arg, nil
+	case errors.Is(err, history.ErrNoMatch) && len(ids) >= hubLogCap:
+		return "", fmt.Errorf("%q: %w among the newest %d, which are all that can be searched.\n  1. use the full 64 character id (recommended)\n  2. copy a newer id from: devbox log %s", arg, err, hubLogCap, share)
 	default:
 		return "", fmt.Errorf("%q: %w.\n  1. copy an id from: devbox log %s (recommended)\n  2. find a file's versions: devbox log %s --path <file>", arg, err, share, share)
 	}
@@ -157,12 +159,42 @@ func (v *historyView) mountNote() string {
 	case !v.mounted:
 		return fmt.Sprintf("restore needs a mount on this device; first run: devbox mount %s <dir>", v.share)
 	case v.mountSub != "" && !strings.HasPrefix(v.sub+"/", v.mountSub+"/"):
-		return fmt.Sprintf("this device mounts only %s/%s; to restore outside it, first run: devbox mount %s <other-dir>", v.share, v.mountSub, v.share)
+		return fmt.Sprintf("this device mounts only %s/%s, and restore uses that mount; to restore outside it, replace it first: devbox unmount %s && devbox mount %s <dir>", v.share, v.mountSub, v.share, v.share)
 	}
 	return ""
 }
 
 func stamp(ts int64) string { return time.Unix(ts, 0).Format("2006-01-02 15:04:05") }
+
+// errWriter remembers the first failed write, so a full disk or closed pipe is
+// not reported as success.
+type errWriter struct {
+	w   io.Writer
+	err error
+}
+
+func (e *errWriter) Write(p []byte) (int, error) {
+	if e.err != nil {
+		return 0, e.err
+	}
+	n, err := e.w.Write(p)
+	e.err = err
+	return n, err
+}
+
+func checkWrites(cmd *cobra.Command) *cobra.Command {
+	run := cmd.RunE
+	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+		out := &errWriter{w: cmd.OutOrStdout()}
+		cmd.SetOut(out)
+		defer cmd.SetOut(out.w)
+		if err := run(cmd, args); err != nil {
+			return err
+		}
+		return out.err
+	}
+	return cmd
+}
 
 func diffCmd() *cobra.Command {
 	var asJSON bool
@@ -230,7 +262,7 @@ func diffCmd() *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "emit machine-readable JSON")
 	cmd.Flags().StringVar(&content, "content", "", "show a unified text diff of this file")
-	return cmd
+	return checkWrites(cmd)
 }
 
 // read returns a file's bytes, or tooBig once it passes limit.
@@ -258,6 +290,17 @@ func (v *historyView) chunkError(file string, err error) error {
 func (v *historyView) contentDiff(out io.Writer, asJSON bool, old, cur manifest.Manifest, from, to, file string) error {
 	a, had := history.Find(old, file)
 	b, has := history.Find(cur, file)
+	if had && has && a.Size == b.Size && slices.Equal(a.Chunks, b.Chunks) {
+		if asJSON {
+			return writeJSON(out, map[string]any{"path": file, "from": from, "to": to, "old_size": a.Size, "new_size": b.Size, "unchanged": true, "diff": ""})
+		}
+		mode := ""
+		if a.Mode != b.Mode {
+			mode = fmt.Sprintf(" (permissions went from %04o to %04o)", a.Mode, b.Mode)
+		}
+		_, err := fmt.Fprintf(out, "%s is unchanged between these snapshots%s\nnext:\n  1. list what did change: devbox diff %s %s %s (recommended)\n  2. nothing to do\n", shown(file), mode, v.share, from, to)
+		return err
+	}
 	if !had && !has {
 		return fmt.Errorf("%s is in neither snapshot.\n  1. list the changed files: devbox diff %s %s (recommended)\n  2. find its history: devbox log %s --path %s", shown(file), v.share, to, v.share, shellArg(file))
 	}
@@ -269,7 +312,9 @@ func (v *historyView) contentDiff(out io.Writer, asJSON bool, old, cur manifest.
 		NewSize int64  `json:"new_size"`
 		Binary  bool   `json:"binary"`
 		TooBig  bool   `json:"too_big"`
-		Diff    string `json:"diff"`
+		// TooComplex: both files are small enough, but too much differs.
+		TooComplex bool   `json:"too_complex"`
+		Diff       string `json:"diff"`
 	}{Path: file, From: from, To: to, OldSize: a.Size, NewSize: b.Size}
 	left, big1, err := v.read(a, history.MaxTextBytes)
 	if err != nil {
@@ -292,7 +337,7 @@ func (v *historyView) contentDiff(out io.Writer, asJSON bool, old, cur manifest.
 			newName = "/dev/null"
 		}
 		diff, ok := history.Unified(oldName, newName, left, right)
-		res.Diff, res.TooBig = diff, !ok
+		res.Diff, res.TooComplex = diff, !ok
 	}
 	if asJSON {
 		return writeJSON(out, res)
@@ -301,11 +346,12 @@ func (v *historyView) contentDiff(out io.Writer, asJSON bool, old, cur manifest.
 	case res.TooBig:
 		fmt.Fprintf(out, "%s is too large for a text diff (limit %d bytes; old %d B, new %d B)\nnext:\n  1. print a version: devbox show %s %s %s > file (recommended)\n  2. restore it: %s\n",
 			shown(file), history.MaxTextBytes, a.Size, b.Size, v.share, to, shellArg(file), v.restoreCommand(to, file))
+	case res.TooComplex:
+		fmt.Fprintf(out, "%s: the changed region is too large to compare line by line (old %d B, new %d B)\nnext:\n  1. save both versions and compare them locally: devbox show %s %s %s > file (recommended)\n  2. restore this version: %s\n",
+			shown(file), a.Size, b.Size, v.share, to, shellArg(file), v.restoreCommand(to, file))
 	case res.Binary:
 		fmt.Fprintf(out, "binary file %s differs (old %d B, new %d B); no text diff\nnext:\n  1. save a version: devbox show %s %s %s > file (recommended)\n  2. restore it: %s\n",
 			shown(file), a.Size, b.Size, v.share, to, shellArg(file), v.restoreCommand(to, file))
-	case res.Diff == "":
-		fmt.Fprintf(out, "%s has the same content in both snapshots\n", shown(file))
 	default:
 		_, err = io.WriteString(out, res.Diff)
 		return err
@@ -372,7 +418,7 @@ func showCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "emit the file list as JSON")
-	return cmd
+	return checkWrites(cmd)
 }
 
 // historyLogCmd adds --path and --files to `devbox log`.
@@ -416,7 +462,7 @@ func historyLogCmd(cmd *cobra.Command) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&file, "path", "", "show only the snapshots that added, changed or deleted this file")
 	cmd.Flags().BoolVar(&files, "files", false, "count the files each snapshot changed")
-	return cmd
+	return checkWrites(cmd)
 }
 
 func (v *historyView) logFiles(out io.Writer, asJSON bool) error {
@@ -544,6 +590,9 @@ func (v *historyView) logPath(out io.Writer, asJSON bool, file string, capped bo
 	if pruned > 0 {
 		fmt.Fprintf(out, "%d snapshot(s) skipped: their file lists were removed by garbage collection\n", pruned)
 	}
+	if res.Note != "" { // applies to every restore command above and below
+		fmt.Fprintln(out, res.Note)
+	}
 	if len(options) == 0 {
 		fmt.Fprintln(out, "no earlier version differs from the current file; nothing to restore")
 		return nil
@@ -556,9 +605,6 @@ func (v *historyView) logPath(out io.Writer, asJSON bool, file string, capped bo
 		fmt.Fprintf(out, "  %d. %s\n", i+1, o)
 	}
 	fmt.Fprintf(out, "  %d. do nothing\n", len(options)+1)
-	if res.Note != "" {
-		fmt.Fprintln(out, res.Note)
-	}
 	return nil
 }
 
@@ -572,6 +618,11 @@ func historyRestoreCmd(cmd *cobra.Command) *cobra.Command {
 			v, err := openHistory(share)
 			if err != nil {
 				return err
+			}
+			// The hub lists a window of history, so a prefix that looks unique in
+			// it may also name an older snapshot. Never guess what to restore.
+			if len(snapshot) < 64 && len(v.snaps) >= hubLogCap {
+				return fmt.Errorf("this share has more history than the newest %d snapshots that can be checked, so restore will not guess from a prefix.\n  1. repeat with the full 64 character id, from: devbox log %s (recommended)\n  2. see the restore commands for one file: devbox log %s --path <file>", hubLogCap, share, share)
 			}
 			id, err := resolveSnapshot(v.ids(), share, snapshot)
 			if err != nil {

@@ -355,7 +355,12 @@ func mcpTestHub(t *testing.T, binary string) {
 	if len(changed.Files) != 1 || changed.Files[0].Change != "modified" {
 		t.Fatalf("diff tool: %+v", changed)
 	}
-	diffed = mcpCall(t, inspection, "diff", map[string]any{"share": "fixture", "against": initial[0].ID, "snapshot": latest, "path": "hello.txt"}, false)
+	contentArgs := map[string]any{"share": "fixture", "against": initial[0].ID, "snapshot": latest, "path": "hello.txt"}
+	refused := mcpCall(t, inspection, "diff", contentArgs, true)
+	if refused.ExitCode != -1 || refused.Stdout != "" {
+		t.Fatalf("default tier returned file content: %+v", refused)
+	}
+	diffed = mcpCall(t, mcpTestClient(t, binary, cfg, "--allow-content"), "diff", contentArgs, false)
 	if !strings.Contains(diffed.Stdout, "-MCP fixture first version") {
 		t.Fatal("content diff tool:", diffed.Stdout)
 	}

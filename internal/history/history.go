@@ -17,7 +17,7 @@ import (
 )
 
 // ErrPruned means a snapshot's file list is no longer stored (garbage collected).
-var ErrPruned = errors.New("the file list of this snapshot is no longer on the hub (removed by garbage collection)")
+var ErrPruned = errors.New("not found on the hub: it may have been garbage collected, or the id is wrong")
 
 // MinPrefix is the shortest accepted snapshot id prefix.
 const MinPrefix = 8

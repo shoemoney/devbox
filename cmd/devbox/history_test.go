@@ -177,7 +177,7 @@ func TestHistoryCommandsFindAndRestoreDeletedFile(t *testing.T) {
 	if err := store.Delete(first); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := runCmd(t, showCmd(), "proj", first); err == nil || !strings.Contains(err.Error(), "garbage collection") {
+	if _, err := runCmd(t, showCmd(), "proj", first); err == nil || !strings.Contains(err.Error(), "garbage collected") {
 		t.Fatal(err)
 	}
 	if out = mustRun(t, historyLogCmd(logCmd()), "proj", "--files"); !strings.Contains(out, "file list pruned") {
