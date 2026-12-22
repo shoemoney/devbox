@@ -6,9 +6,12 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"path"
 	"slices"
+	"strings"
 
 	"github.com/shoemoney/devbox/internal/alert"
+	"github.com/shoemoney/devbox/internal/manifest"
 	"github.com/shoemoney/devbox/pkg/proto"
 )
 
@@ -103,6 +106,38 @@ func (s *Server) dropUnreadableMounts(deviceID string, rep *proto.HealthReport) 
 	}
 	rep.Mounts = kept
 	return nil
+}
+
+// AlertSubpath returns sub if it is a clean relative path found in the share's
+// current head, scrubbed, and "" otherwise.
+func (s *Server) AlertSubpath(share, sub string) string {
+	sub = strings.TrimSuffix(sub, "/")
+	if sub == "" || sub == "." || path.IsAbs(sub) || path.Clean(sub) != sub || sub == ".." || strings.HasPrefix(sub, "../") {
+		return ""
+	}
+	head, ok, err := s.db.ShareHead(share)
+	if err != nil || !ok {
+		return ""
+	}
+	s.headMu.Lock()
+	defer s.headMu.Unlock()
+	if s.headID != head { // one head is kept: incidents tend to open together
+		b, err := s.store.Get(head)
+		if err != nil {
+			return ""
+		}
+		m, err := manifest.Unmarshal(b)
+		if err != nil {
+			return ""
+		}
+		s.headID, s.headFiles = head, m.Entries
+	}
+	for _, e := range s.headFiles {
+		if e.Path == sub || strings.HasPrefix(e.Path, sub+"/") {
+			return alert.Scrub(sub)
+		}
+	}
+	return ""
 }
 
 func (s *Server) writeAlertMetrics(w io.Writer) {

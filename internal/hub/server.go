@@ -59,6 +59,9 @@ type Server struct {
 	streams      map[string]map[chan struct{}]struct{}
 	metricsToken string // optional; "" = open (default, matches existing behaviour)
 	health       HealthSink
+	headMu       sync.Mutex // the last manifest read for alert subpaths
+	headID       string
+	headFiles    []manifest.Entry
 
 	// Prometheus counters (monotonic). bytesIn/Out are the WAN signal now the hub
 	// is internet-reachable; pushes/conflicts show sync churn. Exposed at /metrics.

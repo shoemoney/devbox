@@ -8,9 +8,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/shoemoney/devbox/internal/chunk"
 	"github.com/shoemoney/devbox/internal/hub/blobstore"
 	"github.com/shoemoney/devbox/internal/hub/dashboard"
 	"github.com/shoemoney/devbox/internal/hub/meta"
+	"github.com/shoemoney/devbox/internal/manifest"
 	"github.com/shoemoney/devbox/pkg/proto"
 )
 
@@ -162,5 +164,46 @@ func TestHealthDropsSharesTheDeviceMayNotRead(t *testing.T) {
 	}
 	if w.Code != http.StatusNoContent || strings.Join(names, ",") != "legacy,mine,empty-legacy" {
 		t.Fatal(w.Code, names)
+	}
+}
+
+func TestAlertSubpathMustBeInTheShareHead(t *testing.T) {
+	db, err := meta.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	store, err := blobstore.NewDisk(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := json.Marshal(manifest.Manifest{Entries: []manifest.Entry{{Path: "docs/a/x.txt"}, {Path: "token=abcdefgh/x"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	head := chunk.Hash(body)
+	if err := store.Put(head, body); err != nil {
+		t.Fatal(err)
+	}
+	for _, share := range []string{"work", "empty"} {
+		if err := db.CreateShare(share, "d", 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.AddSnapshot(meta.Snapshot{ID: head, Share: "work", DeviceID: "d", CreatedAt: 1, ManifestHash: head}, nil); err != nil {
+		t.Fatal(err)
+	}
+	s := NewServer(db, store)
+	for in, want := range map[string]string{
+		"docs": "docs", "docs/": "docs", "docs/a": "docs/a",
+		"doc": "", "URGENT call 555-0100": "", "/docs": "", "docs/../docs": "", "..": "", ".": "",
+		"token=abcdefgh": "token=<redacted>",
+	} {
+		if got := s.AlertSubpath("work", in); got != want {
+			t.Errorf("%q -> %q, want %q", in, got, want)
+		}
+	}
+	if got := s.AlertSubpath("empty", "docs"); got != "" {
+		t.Error("share without a head:", got)
 	}
 }

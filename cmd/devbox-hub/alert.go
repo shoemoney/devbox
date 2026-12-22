@@ -83,6 +83,7 @@ func (o *alertOptions) start(ctx context.Context, srv *hub.Server, d *dashboard.
 		OfflineAfter: o.offlineAfter, DiskMin: o.diskMB << 20, Webhooks: len(o.hooks),
 		IgnoreDevices: o.ignoreDevices, IgnoreKinds: o.ignoreKinds, HideFileNames: hideFileNames,
 		Connected: srv.StreamingDevices,
+		Subpath:   srv.AlertSubpath,
 		HubFree:   func() (uint64, bool) { return alert.FreeBytes(data) },
 		Devices: func() ([]alert.Device, error) {
 			rows, err := db.Devices()

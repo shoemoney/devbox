@@ -112,6 +112,9 @@ type Config struct {
 	Webhooks      int
 	IgnoreDevices []string // id, id prefix (8+ characters) or name
 	IgnoreKinds   []string
+	// Subpath returns the reported subpath if the share really holds it, else "".
+	// It is asked only when an incident opens. Nil shows no subpaths.
+	Subpath       func(share, subpath string) string
 	HideFileNames bool // replace a mount's error text, which can name files, with its general reason
 
 	Now       func() time.Time
@@ -268,10 +271,7 @@ func (a *Alerter) apply(device string, b *box, r proto.HealthReport, now time.Ti
 		case mh.Error != "":
 			m.fails, m.oks, m.counted = m.fails+1, 0, now
 			if m.fails >= failReports {
-				sub := mh.Subpath
-				if a.cfg.HideFileNames {
-					sub = "" // a subpath is a folder or file name too
-				}
+				sub := a.shownSubpath(id, mh.Share, mh.Subpath)
 				a.raise(Incident{ID: id, Kind: KindMount, Device: device, Share: mh.Share, Subpath: sub,
 					Message: fmt.Sprintf("cannot sync %s: %s", label(mh.Share, sub), a.detail(mh.Error))})
 			}
@@ -345,10 +345,24 @@ func (a *Alerter) quiet(device string, b *box) {
 	b.mounts, b.pending, b.diskOKs = map[string]*mount{}, nil, 0
 }
 
-// mountID keeps each subpath its own incident. With names hidden it carries a
-// keyed hash, so a viewer cannot confirm a guessed name.
+// shownSubpath decides what of a box's claimed subpath may be shown: nothing
+// that the share does not hold, so no free text reaches a webhook.
+func (a *Alerter) shownSubpath(id, share, sub string) string {
+	for _, known := range []*incident{a.open[id], a.resolved[id]} {
+		if known != nil {
+			return known.Subpath // decided when it opened
+		}
+	}
+	if sub == "" || a.cfg.HideFileNames || a.cfg.Subpath == nil {
+		return "" // hidden: a subpath is a folder or file name too
+	}
+	return a.cfg.Subpath(share, sub)
+}
+
+// mountID keeps each subpath its own incident. Ids are published, so it carries
+// a keyed hash: neither free text nor a name a viewer could confirm by guessing.
 func (a *Alerter) mountID(device, share, sub string) string {
-	if a.cfg.HideFileNames && sub != "" {
+	if sub != "" {
 		h := hmac.New(sha256.New, a.salt[:])
 		h.Write([]byte(sub))
 		sub = hex.EncodeToString(h.Sum(nil)[:6])
