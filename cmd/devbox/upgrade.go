@@ -23,15 +23,54 @@ import (
 
 func init() { transport.Version = version } // the hub shows what each box runs
 
-func upgradeCmd() *cobra.Command {
-	return upgrade.Command(upgrade.App{Program: "devbox", Current: version, Restart: func(ctx context.Context, target, _ string) (string, error) {
-		s, err := hostService()
-		if err != nil {
-			return "Installed. Restart the daemon yourself: devbox stop, then devbox start (" + err.Error() + ")", nil
-		}
-		return s.restart(ctx, target)
-	}})
+func upgradeCmd() *cobra.Command { return upgrade.Command(clientApp(hostService)) }
+
+func clientApp(host func() (clientService, error)) upgrade.App {
+	return upgrade.App{Program: "devbox", Current: version, Caution: linksCaution,
+		Begin: func(_ context.Context, target string, _ upgrade.Previous) (upgrade.Change, error) {
+			s, err := host()
+			if err != nil {
+				return &clientChange{reason: "Installed. Restart the daemon yourself: devbox stop, then devbox start (" + err.Error() + ")"}, nil
+			}
+			// Find the service now: after a failed start it no longer looks alive.
+			c := &clientChange{s: s, target: target}
+			switch {
+			case s.sudo != nil:
+				c.reason = s.underSudo()
+			default:
+				c.svc, c.reason = s.find(target)
+			}
+			return c, nil
+		}}
 }
+
+// linksCaution guards a downgrade below the first release that syncs symlinks.
+func linksCaution(to string) string {
+	if c, ok := upgrade.Compare(to, "v2.7.0"); !ok || c >= 0 {
+		return ""
+	}
+	return "⚠️  " + to + " predates symlink sync. Run `devbox links prepare-downgrade` first, or links may be damaged."
+}
+
+type clientChange struct {
+	s      clientService
+	target string
+	svc    installedService
+	reason string
+}
+
+func (c *clientChange) Start(ctx context.Context, _ string) (string, error) {
+	if c.svc.name == "" {
+		if c.s.sudo == nil && c.s.daemonPid != nil && c.s.daemonPid() > 0 {
+			return c.reason + " A daemon is running now and still uses the old version.", nil
+		}
+		return c.reason, nil
+	}
+	return c.s.restartService(ctx, c.svc, c.target)
+}
+func (*clientChange) Revert(context.Context) (string, error) { return "", nil }
+func (*clientChange) Abort(context.Context)                  {}
+func (*clientChange) Close()                                 {}
 
 // clientService is what restarting the background daemon needs from the host.
 type clientService struct {
@@ -80,7 +119,7 @@ type installedService struct {
 	restart [][]string
 }
 
-// find returns the installed, running service that starts exe. reason says why
+// find returns the installed service that is running or crash-looping and that starts exe. reason says why
 // there is none.
 func (s clientService) find(exe string) (found installedService, reason string) {
 	names := []string{serviceName(s.dir)}
@@ -99,8 +138,9 @@ func (s clientService) find(exe string) (found installedService, reason string) 
 				continue
 			}
 			unit = string(b)
-			_, err = s.run("systemctl", "--user", "is-active", name+".service")
-			active = err == nil
+			out, err := s.run("systemctl", "--user", "is-active", name+".service")
+			state := strings.TrimSpace(string(out))
+			active = err == nil || state == "activating" || state == "reloading" || state == "failed"
 			restart = [][]string{{"systemctl", "--user", "restart", name + ".service"}}
 		case "darwin":
 			label := "ai.shoemoney." + name
@@ -110,15 +150,15 @@ func (s clientService) find(exe string) (found installedService, reason string) 
 			}
 			unit = string(b)
 			out, err := s.run("launchctl", "print", "gui/"+s.uid+"/"+label)
-			active = err == nil && strings.Contains(string(out), "state = running")
+			active = err == nil && (strings.Contains(string(out), "state = running") || strings.Contains(string(out), "state = spawn scheduled"))
 			restart = [][]string{{"launchctl", "kickstart", "-k", "gui/" + s.uid + "/" + label}}
 		case "windows":
-			out, err := s.powershell(`$t=Get-ScheduledTask -TaskName ` + servicePS(name) + ` -ErrorAction Stop; $t.State; $t.Actions.Execute`)
+			out, err := s.powershell(`$t=Get-ScheduledTask -TaskName ` + servicePS(name) + ` -ErrorAction Stop; $t.State; "result=$((Get-ScheduledTaskInfo -TaskName ` + servicePS(name) + `).LastTaskResult)"; $t.Actions.Execute`)
 			if err != nil {
 				continue
 			}
 			unit = string(out)
-			active = strings.HasPrefix(strings.TrimSpace(unit), "Running")
+			active = strings.HasPrefix(strings.TrimSpace(unit), "Running") || crashedTask(unit)
 			restart = [][]string{{"powershell.exe", "-NoProfile", "-NonInteractive", "-Command", windowsRestart(name)}}
 		default:
 			continue
@@ -154,6 +194,21 @@ func unitRuns(unit, exe, goos string) bool {
 		}
 	}
 	return false
+}
+
+// crashedTask reports a task waiting to be retried after failing: its last
+// result is neither success, running, never run nor stopped by the user.
+func crashedTask(info string) bool {
+	_, rest, ok := strings.Cut(info, "result=")
+	if !ok {
+		return false
+	}
+	line, _, _ := strings.Cut(rest, "\n")
+	switch strings.TrimSpace(line) {
+	case "", "0", "267009", "267011", "267014":
+		return false
+	}
+	return true
 }
 
 // windowsRestart waits for the task to stop before starting it: Stop returns at
@@ -206,17 +261,11 @@ func (s clientService) underSudo() string {
 	return fmt.Sprintf("Installed, not restarted and unverified: sudo cannot see %s's session. Run:\n  %s", u.Name, strings.Join(cmds, "\n  "))
 }
 
-// restart restarts the daemon's service and waits for the new process to answer.
-func (s clientService) restart(ctx context.Context, exe string) (string, error) {
-	if s.sudo != nil {
-		return s.underSudo(), nil
-	}
-	svc, reason := s.find(exe)
-	if svc.name == "" {
-		if s.daemonPid() > 0 {
-			reason += " A daemon is running now and still uses the old version."
-		}
-		return reason, nil
+// restartService restarts svc, whatever state it is in now, and waits for the
+// new process to answer.
+func (s clientService) restartService(ctx context.Context, svc installedService, exe string) (string, error) {
+	if s.goos == "linux" { // a crash loop may have hit the start limit
+		_, _ = s.run("systemctl", "--user", "reset-failed", svc.name+".service")
 	}
 	old := s.daemonPid()
 	var before map[int]bool

@@ -37,6 +37,9 @@ type App struct {
 	AllowStaged func(ctx context.Context, target string, st *Staged, explicit bool) error
 	// AllowPrevious vetoes a manual rollback to the previous binary.
 	AllowPrevious func(ctx context.Context, target string, st *Staged) error
+	// Caution returns a warning about moving to version, or "". One makes the
+	// confirmation default to No.
+	Caution func(version string) string
 
 	// Test seams; zero values mean the real executable and terminal.
 	Target string
@@ -151,6 +154,8 @@ func (a App) run(cmd *cobra.Command, f flags) (result, error) {
 			return r, err
 		}
 	}
+	// Run as the kept copy (after a cut-off swap), act on the real path.
+	target = strings.TrimSuffix(target, ".previous")
 	if !f.check {
 		release, err := Lock(target)
 		if err != nil {
@@ -192,7 +197,7 @@ func (a App) run(cmd *cobra.Command, f flags) (result, error) {
 	if f.check {
 		switch {
 		case !known:
-			return done("checked", fmt.Sprintf("%s %s: this release does not state its version and differs from the installed binary.\nOptions: [1 recommended] %s upgrade (downloads, verifies and shows the version before asking); [2] keep the current version", a.Program, a.Current, a.Program))
+			return done("checked", fmt.Sprintf("%s %s: this release does not state its version and differs from the installed binary.\nOptions: [1 recommended] %s upgrade (downloads, verifies the checksum and asks before running it); [2] keep the current version", a.Program, a.Current, a.Program))
 		case r.UpdateAvailable:
 			return done("checked", fmt.Sprintf("%s %s is available (installed: %s).\nOptions: [1 recommended] %s upgrade; [2] keep the current version", a.Program, latest, a.Current, a.Program))
 		}
@@ -222,7 +227,12 @@ func (a App) run(cmd *cobra.Command, f flags) (result, error) {
 	if to == "" {
 		to = "this download (the release does not state its version)"
 	}
-	if ok, err := a.confirm(cmd, f, out, target, fmt.Sprintf("replace %s %s with %s", a.Program, a.Current, to)); err != nil {
+	expected := f.version
+	if expected == "" && known {
+		expected = latest
+	}
+	warned := a.caution(expected)
+	if ok, err := a.confirm(cmd, f, out, target, warned, fmt.Sprintf("replace %s %s with %s", a.Program, a.Current, to)); err != nil {
 		return r, err
 	} else if !ok {
 		return done("cancelled", "Nothing changed.")
@@ -234,16 +244,25 @@ func (a App) run(cmd *cobra.Command, f flags) (result, error) {
 	if _, ok := parseVersion(st.Version); !ok {
 		return r, fmt.Errorf("the new binary reports %q, which is not a version that can be compared, refusing to install", st.Version)
 	}
-	switch c, ok := Compare(st.Version, a.Current); {
-	case f.version != "":
+	if f.version != "" {
 		if c, _ := Compare(st.Version, f.version); c != 0 {
 			return r, fmt.Errorf("asked for %s but the release holds %s, refusing to install", f.version, st.Version)
 		}
-	case st.Version == a.Current || ok && c <= 0:
+	} else if c, ok := Compare(st.Version, a.Current); st.Version == a.Current || ok && c <= 0 {
 		r.UpdateAvailable = false
 		return done("up-to-date", newerNote(a.Program, a.Current, st.Version, c))
-	case known && st.Version != latest:
+	}
+	if c, ok := Compare(st.Version, latest); known && st.Version != latest && (!ok || c != 0) {
 		return r, fmt.Errorf("the release says it is %s but the binary reports %s, refusing to install", latest, st.Version)
+	}
+	if warned == "" {
+		if w := a.caution(st.Version); w != "" {
+			if ok, err := a.confirm(cmd, f, out, target, w, "install "+st.Version); err != nil {
+				return r, err
+			} else if !ok {
+				return done("cancelled", "Nothing changed.")
+			}
+		}
 	}
 	if a.AllowStaged != nil {
 		if err := a.AllowStaged(ctx, target, &st, f.version != ""); err != nil {
@@ -257,6 +276,9 @@ func (a App) run(cmd *cobra.Command, f flags) (result, error) {
 		return r, err
 	}
 	defer ch.Close()
+	if runtime.GOOS == "windows" {
+		fmt.Fprintln(out, "Note: "+RecoveryHint(target))
+	}
 	if err := Install(runtime.GOOS, target, st.Path, Previous{Version: a.Current, Schema: a.Schema}); err != nil {
 		ch.Abort(ctx)
 		return r, err
@@ -311,6 +333,13 @@ func (a App) undo(ctx context.Context, ch Change, target string, failed Staged, 
 
 func (a App) rollback(ctx context.Context, cmd *cobra.Command, f flags, target string, out io.Writer) (result, error) {
 	r := result{Program: a.Program, Current: a.Current}
+	if recovered, err := Recover(runtime.GOOS, target); err != nil {
+		return r, err
+	} else if recovered {
+		r.Action, r.Note = "rolled-back", "Nothing was at "+target+"; the previous binary is back in place. Restart the service."
+		fmt.Fprintln(out, r.Note)
+		return r, nil
+	}
 	p, err := ReadPrevious(target)
 	if err != nil {
 		return r, err
@@ -324,7 +353,8 @@ func (a App) rollback(ctx context.Context, cmd *cobra.Command, f flags, target s
 	if to == "" {
 		to = "the previous binary"
 	}
-	if ok, err := a.confirm(cmd, f, out, target, fmt.Sprintf("roll %s back from %s to %s", a.Program, a.Current, to)); err != nil {
+	warned := a.caution(p.Version)
+	if ok, err := a.confirm(cmd, f, out, target, warned, fmt.Sprintf("roll %s back from %s to %s", a.Program, a.Current, to)); err != nil {
 		return r, err
 	} else if !ok {
 		r.Action, r.Note = "cancelled", "Nothing changed."
@@ -335,6 +365,17 @@ func (a App) rollback(ctx context.Context, cmd *cobra.Command, f flags, target s
 		return r, err
 	}
 	r.Latest = st.Version
+	if warned == "" {
+		if w := a.caution(st.Version); w != "" {
+			if ok, err := a.confirm(cmd, f, out, target, w, "roll back to "+st.Version); err != nil {
+				return r, err
+			} else if !ok {
+				r.Action, r.Note = "cancelled", "Nothing changed."
+				fmt.Fprintln(out, r.Note)
+				return r, nil
+			}
+		}
+	}
 	if a.AllowPrevious != nil {
 		if err := a.AllowPrevious(ctx, target, &st); err != nil {
 			return r, err
@@ -346,6 +387,9 @@ func (a App) rollback(ctx context.Context, cmd *cobra.Command, f flags, target s
 		return r, err
 	}
 	defer ch.Close()
+	if runtime.GOOS == "windows" {
+		fmt.Fprintln(out, "Note: "+RecoveryHint(target))
+	}
 	if err := Install(runtime.GOOS, target, st.Path, Previous{Version: a.Current, Schema: a.Schema}); err != nil {
 		ch.Abort(ctx)
 		return r, err
@@ -360,10 +404,19 @@ func (a App) rollback(ctx context.Context, cmd *cobra.Command, f flags, target s
 	return r, nil
 }
 
-func (a App) confirm(cmd *cobra.Command, f flags, out io.Writer, target, what string) (bool, error) {
-	advice := ""
+func (a App) caution(version string) string {
+	if a.Caution == nil || version == "" {
+		return ""
+	}
+	return a.Caution(version)
+}
+
+func (a App) confirm(cmd *cobra.Command, f flags, out io.Writer, target, warning, what string) (bool, error) {
+	advice := warning
 	if a.Advice != nil {
-		advice = a.Advice(target)
+		advice = strings.TrimSpace(a.Advice(target) + "\n" + warning)
+	}
+	if advice != "" {
 		fmt.Fprintln(out, advice)
 	}
 	if f.yes {
@@ -378,7 +431,7 @@ func (a App) confirm(cmd *cobra.Command, f flags, out io.Writer, target, what st
 	}
 	noPrompt := func() error {
 		extra := ""
-		if a.Advice != nil {
+		if advice != "" {
 			extra = "\n" + advice
 		}
 		return fmt.Errorf("confirmation needed to %s, and there is no prompt here%s\nOptions: [1 recommended] rerun in a terminal; [2] add --yes; [3] keep the current version", what, extra)
@@ -386,8 +439,8 @@ func (a App) confirm(cmd *cobra.Command, f flags, out io.Writer, target, what st
 	if f.asJSON || !tty() {
 		return false, noPrompt()
 	}
-	if a.Advice != nil {
-		fmt.Fprintf(out, "About to %s.\n  [1] cancel and back up first (recommended, press Enter)\n  [2] type yes: I have a backup, continue\n> ", what)
+	if advice != "" {
+		fmt.Fprintf(out, "About to %s.\n  [1] cancel and prepare first (recommended, press Enter)\n  [2] type yes: I have read the note above, continue\n> ", what)
 	} else {
 		fmt.Fprintf(out, "About to %s.\n  [1] continue (recommended, press Enter)\n  [2] type n to cancel\n> ", what)
 	}
@@ -396,7 +449,7 @@ func (a App) confirm(cmd *cobra.Command, f flags, out io.Writer, target, what st
 		return false, noPrompt()
 	}
 	answer := strings.ToLower(strings.TrimSpace(line))
-	if a.Advice != nil {
+	if advice != "" {
 		return answer == "yes" || answer == "2", nil
 	}
 	return answer == "" || answer == "y" || answer == "yes" || answer == "1", nil

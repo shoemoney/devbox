@@ -223,12 +223,21 @@ func tempBinary(target, goos string) (*os.File, error) {
 	return f, writeError(target, err)
 }
 
-// fill writes r into a new temp file beside target, giving it target's mode.
-func fill(target, goos string, r io.Reader) (path, sum string, err error) {
-	st, err := os.Stat(target)
+// makeRunnable gives a verified file the target's permissions. Set-id bits are
+// deliberately not carried over to different content.
+func makeRunnable(path, like, goos string) error {
+	st, err := os.Stat(like)
 	if err != nil {
-		return "", "", err
+		return err
 	}
+	if err := os.Chmod(path, st.Mode().Perm()); err != nil && goos != "windows" {
+		return err
+	}
+	return nil
+}
+
+// fill writes r into a new private, non-executable temp file beside target.
+func fill(target, goos string, r io.Reader) (path, sum string, err error) {
 	f, err := tempBinary(target, goos)
 	if err != nil {
 		return "", "", err
@@ -249,9 +258,6 @@ func fill(target, goos string, r io.Reader) (path, sum string, err error) {
 	}
 	if n > maxBinary {
 		return "", "", fmt.Errorf("download is larger than %d bytes, refusing to install", maxBinary)
-	}
-	if err = f.Chmod(st.Mode() & (fs.ModePerm | fs.ModeSetuid | fs.ModeSetgid)); err != nil && goos != "windows" {
-		return "", "", err
 	}
 	if err = f.Sync(); err != nil {
 		return "", "", err
@@ -304,6 +310,10 @@ func (s Source) Stage(ctx context.Context, target string) (Staged, error) {
 		st.Remove()
 		return Staged{}, fmt.Errorf("checksum mismatch for %s (expected %s, got %s), refusing to install", s.Asset(), want, got)
 	}
+	if err := makeRunnable(path, target, s.GOOS); err != nil {
+		st.Remove()
+		return Staged{}, err
+	}
 	return st, nil
 }
 
@@ -335,8 +345,17 @@ func ReadPrevious(target string) (Previous, error) {
 // Install moves staged over target, keeping the old binary as .previous.
 func Install(goos, target, staged string, old Previous) error {
 	// Drop the old record first, so it can never describe another binary.
+	saved, savedErr := os.ReadFile(previousMeta(target))
 	_ = os.Remove(previousMeta(target))
 	if err := swap(goos, target, staged); err != nil {
+		// .previous may already hold the current binary, or still the older one.
+		a, e1 := FileSHA256(PreviousPath(target))
+		b, e2 := FileSHA256(target)
+		if e1 == nil && e2 == nil && a == b {
+			writePrevious(target, old)
+		} else if savedErr == nil {
+			_ = os.WriteFile(previousMeta(target), saved, 0o644)
+		}
 		return err
 	}
 	writePrevious(target, old)
@@ -381,7 +400,7 @@ func swap(goos, target, staged string) error {
 		}
 		if err := os.Rename(staged, target); err != nil {
 			if back := os.Rename(prev, target); back != nil {
-				return fmt.Errorf("%w; restoring also failed: %v; rename %s back to %s by hand", err, back, prev, target)
+				return fmt.Errorf("%w; restoring also failed: %v; %s", err, back, RecoveryHint(target))
 			}
 			return err
 		}
@@ -397,6 +416,10 @@ func swap(goos, target, staged string) error {
 		path, _, err := fill(target, goos, f)
 		f.Close()
 		if err != nil {
+			return err
+		}
+		if err := makeRunnable(path, target, goos); err != nil {
+			_ = os.Remove(path)
 			return err
 		}
 		tmp = path
@@ -419,7 +442,41 @@ func StagePrevious(goos, target string) (Staged, error) {
 	if err != nil {
 		return Staged{}, err
 	}
+	if err := makeRunnable(path, target, goos); err != nil {
+		_ = os.Remove(path)
+		return Staged{}, err
+	}
 	return Staged{Path: path}, nil
+}
+
+// RecoveryHint is how to get a binary back if a swap was cut off between
+// moving the old one aside and putting the new one in place (Windows only).
+func RecoveryHint(target string) string {
+	return fmt.Sprintf("if %s is ever missing, restore it with: copy \"%s\" \"%s\"", target, PreviousPath(target), target)
+}
+
+// Recover puts .previous back when nothing is at target.
+func Recover(goos, target string) (bool, error) {
+	if _, err := os.Stat(target); !errors.Is(err, fs.ErrNotExist) {
+		return false, err
+	}
+	f, err := os.Open(PreviousPath(target))
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	path, _, err := fill(target, goos, f)
+	if err != nil {
+		return false, err
+	}
+	if err := makeRunnable(path, PreviousPath(target), goos); err == nil {
+		err = os.Rename(path, target)
+	}
+	if err != nil {
+		_ = os.Remove(path)
+		return false, err
+	}
+	return true, nil
 }
 
 // Executable is the running binary with symlinks resolved.

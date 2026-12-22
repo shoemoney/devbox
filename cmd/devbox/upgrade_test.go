@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/shoemoney/devbox/internal/config"
+	"github.com/shoemoney/devbox/internal/upgrade"
 )
 
 // fakeHost is a systemd or launchd box whose service and daemon are pretend.
@@ -54,6 +55,15 @@ func newFakeHost(t *testing.T, goos, exe string) *fakeHost {
 		}
 	}
 	return h
+}
+
+// restart is Begin followed by Start, without a swap.
+func (s clientService) restart(ctx context.Context, exe string) (string, error) {
+	c, err := clientApp(func() (clientService, error) { return s, nil }).Begin(ctx, exe, upgrade.Previous{})
+	if err != nil {
+		return "", err
+	}
+	return c.Start(ctx, "v2.0.0")
 }
 
 func TestServiceRestart(t *testing.T) {

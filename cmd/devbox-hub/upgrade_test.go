@@ -46,7 +46,7 @@ func TestHubRollbackRefusesNewerSchema(t *testing.T) {
 	}
 	for _, schema := range []int{0, meta.SchemaVersion() - 1} {
 		err := h.schemaFits("/x/devbox-hub", schema)
-		if err == nil || !strings.Contains(err.Error(), "Options:") || !strings.Contains(err.Error(), "pre-upgrade") {
+		if err == nil || !strings.Contains(err.Error(), "Options:") || strings.Contains(err.Error(), "pre-upgrade") != (schema != 0) {
 			t.Fatal(schema, err)
 		}
 	}
@@ -57,6 +57,9 @@ func TestHubRollbackRefusesNewerSchema(t *testing.T) {
 	}
 	// A guessed location does not wave anything through.
 	h.data, h.dataSet = filepath.Join(t.TempDir(), "absent"), false
+	if _, err := h.restart(context.Background(), "/x/devbox-hub", "v2.0.0"); err == nil || !strings.Contains(err.Error(), "--data") {
+		t.Fatal(err)
+	}
 	if err := h.schemaFits("/x/devbox-hub", meta.SchemaVersion()); err == nil || !strings.Contains(err.Error(), "--data") {
 		t.Fatal(err)
 	}
@@ -71,7 +74,7 @@ func TestHubDataComesFromUnit(t *testing.T) {
 	if err != nil || got != filepath.Join("/srv", "hubdata", "devbox-hub.db") {
 		t.Fatal(got, err)
 	}
-	if !strings.Contains(h.advice("/srv/devbox-hub"), "devbox-hub backup") {
+	if !strings.Contains(h.advice("/srv/devbox-hub"), "no backup will be made") {
 		t.Fatal(h.advice("/srv/devbox-hub"))
 	}
 	// Drop-ins override the unit.
@@ -115,6 +118,9 @@ func TestHubRestart(t *testing.T) {
 	var calls []string
 	h.run = func(name string, args ...string) ([]byte, error) {
 		calls = append(calls, name+" "+strings.Join(args, " "))
+		if strings.Contains(strings.Join(args, " "), "MainPID") {
+			return []byte("42\n"), nil
+		}
 		return []byte("active\n"), nil
 	}
 	exe := filepath.Join(t.TempDir(), "devbox-hub")

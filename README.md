@@ -750,7 +750,15 @@ binary is restored. When the check is not possible (a tailnet-only hub without a
 local dashboard, say) the command says health is unverified. Without a service,
 restart it yourself (`devbox stop`, then `devbox start`). A system-level hub unit
 needs root to restart, and under `sudo` the command prints how to restart your
-own user service. Older releases are installed only with `--version`. `--release-url` or
+own user service. A hub with no installed service needs `--data`, so that the
+right database is checked and backed up.
+
+On Windows the running `.exe` is renamed aside before the new one takes its
+name. If the machine dies exactly in between, restore it with
+`copy devbox.exe.previous devbox.exe` (or rerun `install.ps1`).
+
+Going below v2.7.0 (`--version` or `--rollback`) asks you to run
+`devbox links prepare-downgrade` first, and to confirm. Older releases are installed only with `--version`. `--release-url` or
 `DEVBOX_RELEASE_URL` points at a mirror, and `--yes` skips the question.
 Nothing upgrades on its own; `devbox doctor` only tells you, and
 `[update] disable_check = true` in `config.toml` stops that. A Docker hub is
@@ -768,7 +776,8 @@ the hub, keep a copy of the database, restore a backup over `devbox-hub.db`
 (delete its `-wal` and `-shm` files), then roll back. Changes made since that
 backup are lost.
 
-`devbox-hub device ls` shows what version and platform each box runs.
+`devbox-hub device ls` shows the version and platform each box reports for
+itself.
 
 ## 🏗️ Build and release
 

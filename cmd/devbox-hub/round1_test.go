@@ -115,6 +115,9 @@ func TestFailedUpgradeRestoresBinaryAndDatabase(t *testing.T) {
 				d.Close()
 			}
 		}
+		if strings.Contains(strings.Join(args, " "), "MainPID") {
+			return []byte("42\n"), nil
+		}
 		return []byte("active\n"), nil
 	}
 	app := h.app()
@@ -187,7 +190,7 @@ func TestDatabaseFollowsTheRunningUnit(t *testing.T) {
 // Item 9: a tailnet-only hub that cannot be probed is not called healthy.
 func TestTailnetHubIsUnverified(t *testing.T) {
 	h, _ := newHubUpgrade(t)
-	h.run = func(string, ...string) ([]byte, error) { return []byte("active\n"), nil }
+	h.run = fakeSystemd("active", func() string { return "42" })
 	exe := filepath.Join(t.TempDir(), "devbox-hub")
 	os.WriteFile(exe, nil, 0o700)
 	os.WriteFile(filepath.Join(h.userDir, "devbox-hub.service"), []byte("[Service]\nExecStart="+exe+" serve --data "+h.data+" --tailscale\n"), 0o600)
