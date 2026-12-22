@@ -486,7 +486,8 @@ func membersCmd() *cobra.Command {
 }
 
 func restoreCmd() *cobra.Command {
-	return &cobra.Command{
+	var mountDir string
+	cmd := &cobra.Command{
 		Use:   "restore <share> <snapshot> [path]",
 		Short: "↩️  restore a share (or one path) to an older snapshot",
 		Args:  cobra.RangeArgs(2, 3),
@@ -507,7 +508,11 @@ func restoreCmd() *cobra.Command {
 			if d.Hub == "" || d.Bearer == "" {
 				return fmt.Errorf("not joined — run: devbox join <hub> <token>")
 			}
-			m, err := findRestoreMount(d.Mounts, share)
+			cwd, err := os.Getwd()
+			if err != nil {
+				return err
+			}
+			m, err := findRestoreMount(d.Mounts, share, mountDir, cwd)
 			if err != nil {
 				return err
 			}
@@ -539,7 +544,7 @@ func restoreCmd() *cobra.Command {
 			if onlyPath != "" {
 				what = share + "/" + onlyPath
 			}
-			fmt.Fprintf(out, "↩️  restored %s -> snapshot %s\n", what, short(res.Snapshot))
+			fmt.Fprintf(out, "↩️  restored %s -> snapshot %s in %s\n", what, short(res.Snapshot), m.Local)
 			for _, p := range res.Kept {
 				fmt.Fprintf(out, "   %s: restored on the hub; your local file was left alone (ignored or secret on this box)\n", p)
 			}
@@ -547,6 +552,8 @@ func restoreCmd() *cobra.Command {
 			return nil
 		},
 	}
+	cmd.Flags().StringVar(&mountDir, "mount", "", "mounted folder to restore into (needed when a share is mounted more than once)")
+	return cmd
 }
 
 func unmountCmd() *cobra.Command {

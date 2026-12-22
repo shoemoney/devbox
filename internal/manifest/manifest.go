@@ -234,15 +234,16 @@ func BuildWithSources(root string, ig *ignore.Matcher, guard *secret.Guard) (Man
 // or replaced by a directory — since callers that hold a snapshot from an
 // earlier Build have no lock on the tree in between; that's not an error, just
 // "nothing here to compare".
-func BuildFile(root, relPath string) (Entry, bool, error) {
+// A link entry is synthesised only for a link this device syncs (SyncedLink).
+func BuildFile(root, relPath string, ig *ignore.Matcher, guard *secret.Guard) (Entry, bool, error) {
 	if HasLinkParent(root, relPath) {
 		return Entry{}, false, nil
 	}
 	p := filepath.Join(root, filepath.FromSlash(relPath))
 	info, err := os.Lstat(p)
 	if os.IsNotExist(err) {
-		if q, ok := LinkPath(relPath); ok && SymlinksEnabled() && IsLink(root, q) {
-			if content, why := ReadLink(root, q); why == "" {
+		if q, ok := LinkPath(relPath); ok && IsLink(root, q) {
+			if content, why := SyncedLink(root, q, ig, guard); why == "" {
 				e, _, err := linkEntry(relPath, content)
 				return e, err == nil, err
 			}

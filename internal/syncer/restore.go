@@ -139,7 +139,7 @@ func Restore(c *transport.Client, root, share, subpath, base, snapshot, onlyPath
 	endangered := map[string][]string{}
 	for attempt := 0; ; attempt++ {
 		var got map[string][]byte
-		got, err = captureUncommitted(c, root, subpath, parent, base, target, paths)
+		got, err = captureUncommitted(c, root, subpath, parent, base, target, paths, guard)
 		for p, data := range got {
 			if !slices.Contains(endangered[p], string(data)) {
 				endangered[p] = append(endangered[p], string(data))
@@ -165,7 +165,7 @@ func Restore(c *transport.Client, root, share, subpath, base, snapshot, onlyPath
 	// fail: these bytes exist only in memory.
 	err = errors.Join(err, keepEdits(root, endangered, host, now))
 	if err == nil {
-		err = clearRestoredWithheld(c, root, share, subpath, snapshot, onlyPath)
+		err = clearRestoredWithheld(c, root, share, subpath, snapshot, onlyPath, ig, guard)
 	}
 	if err != nil {
 		return res, fmt.Errorf("the hub now has the restored content, but this box could not finish applying it: %w. "+
@@ -428,7 +428,7 @@ func clearable(root, rel string, gone func(string) bool) bool {
 // clearRestoredWithheld drops pending markers for paths the restore actually
 // wrote, so a later push publishes the restored bytes instead of carrying the
 // hub's entry forward. Markers for paths still not matching stay.
-func clearRestoredWithheld(c *transport.Client, root, share, subpath, snapshot, onlyPath string) error {
+func clearRestoredWithheld(c *transport.Client, root, share, subpath, snapshot, onlyPath string, ig *ignore.Matcher, guard *secret.Guard) error {
 	unlock := lockWithheld(root, share, subpath)
 	defer unlock()
 	w, err := loadWithheld(root, share, subpath)
@@ -443,7 +443,7 @@ func clearRestoredWithheld(c *transport.Client, root, share, subpath, snapshot, 
 		if !w[e.Path] || (onlyPath != "" && e.Path != onlyPath) {
 			continue
 		}
-		if cur, ok, err := manifest.BuildFile(root, e.Path); err == nil && ok && manifest.SameContent(cur, e) {
+		if cur, ok, err := manifest.BuildFile(root, e.Path, ig, guard); err == nil && ok && manifest.SameContent(cur, e) {
 			delete(w, e.Path)
 		}
 	}
@@ -454,7 +454,7 @@ func clearRestoredWithheld(c *transport.Client, root, share, subpath, snapshot, 
 // lose among paths: content that differs from the snapshot, from head (the one
 // the restore was built on) and from base, so it exists nowhere in history. It
 // reads the paths directly, so rules the restore itself brought cannot hide one.
-func captureUncommitted(c *transport.Client, root, subpath, head, base string, target map[string]manifest.Entry, paths map[string]bool) (map[string][]byte, error) {
+func captureUncommitted(c *transport.Client, root, subpath, head, base string, target map[string]manifest.Entry, paths map[string]bool, guard *secret.Guard) (map[string][]byte, error) {
 	var committed []map[string]manifest.Entry
 	for _, id := range []string{head, base} {
 		if id == "" {
@@ -480,7 +480,7 @@ next:
 		data, isLink := linkStub(root, p)
 		if info, serr := os.Lstat(dst); serr == nil && info.Mode().IsRegular() {
 			var ok bool
-			if cur, ok, err = manifest.BuildFile(root, p); err != nil {
+			if cur, ok, err = manifest.BuildFile(root, p, nil, guard); err != nil {
 				return out, err
 			} else if !ok {
 				continue

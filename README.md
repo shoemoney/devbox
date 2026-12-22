@@ -447,11 +447,16 @@ probes the host-network API, so it must be replaced for tailnet-only mode.
 | `devbox invite revoke <token>` | Revoke a pending invite before it is redeemed |
 | `devbox members <share>` | List memberships |
 
-`devbox restore` adds a new snapshot on top of the current one, so it can be
-undone and is safe on a box that is behind. With a path, only that path changes.
-Without one, the mounted tree matches the snapshot; bytes that exist nowhere in
-history are kept as `.conflict-*` copies. Files this box ignores are not
-overwritten on disk. Read-only mounts cannot restore: use `devbox deploy`.
+`devbox restore` puts the old snapshot's files on top of the current one as a new
+snapshot, so it can be undone and is safe on a box that is behind. With a path,
+only that path changes. Without one, the mounted tree matches the snapshot,
+except for what this box cannot see: paths it ignores, holds as secrets, has not
+applied yet, or that sit behind a link it does not sync are carried forward on
+the hub and left alone on disk. Ignored and secret files are never overwritten
+or deleted here. Bytes that exist nowhere in history are kept as `.conflict-*`
+copies. Read-only mounts cannot restore: use `devbox deploy`. If a share is
+mounted more than once, run the command inside the folder you mean or pass
+`--mount <dir>`.
 
 Hub administration includes `token`, `readonly`, `revoke`, `member`, `principal`,
 `share ls`, `device ls`, `backup`, `fsck`, and `gc`. Run `<command> --help` for
@@ -653,7 +658,9 @@ used. Symlinked ignore files are not followed, matching Git.
 Device-local `--exclude` patterns apply relative to the mount root, after all
 shared rules; optional `settings.sync.ignore_defaults` patterns apply last,
 just as for root-only shares. Neither can reopen an excluded parent directory.
-Secret filtering stays independent and case-insensitive. Newly ignored local
+Secret filtering stays independent and case-insensitive. A guarded file that
+already exists here is never overwritten, moved aside or uploaded, even if the
+hub holds another version of it. Newly ignored local
 files are left untouched, including during pull; existing ignored entries in
 the hub head are retained (exclusion is not deletion). Files never uploaded
 remain absent from the hub. Unchanged rule files reuse cached compiled patterns;

@@ -34,7 +34,7 @@ func TestRestoreRefusesLinkThatBuildDoesNotSync(t *testing.T) {
 			if err == nil {
 				t.Fatalf("Deploy claimed success (written %d) without dir/file", res.Written)
 			}
-			if _, err := Restore(a.c, a.root, "s", "", v1, "", "a", 9, ig, guard, nil); err == nil {
+			if _, err := Restore(a.c, a.root, "s", "", "", v1, "", "a", 9, ig, guard, nil); err == nil {
 				t.Fatal("Restore claimed success without dir/file")
 			}
 			if h.head(a.c) != head {
@@ -170,7 +170,7 @@ func TestRestoreAttemptsEveryConflictCopy(t *testing.T) {
 	}
 	ig, _ := LoadIgnore(a.root)
 	guard, _ := secret.New(nil)
-	if _, err := Restore(a.c, a.root, "s", "", v1, "", "a", 3, ig, guard, nil); err == nil {
+	if _, err := Restore(a.c, a.root, "s", "", "", v1, "", "a", 3, ig, guard, nil); err == nil {
 		t.Fatal("want the failed copy reported")
 	}
 	for _, n := range names[1:] {
@@ -243,7 +243,7 @@ func TestNearStubFilesAreNeverTouched(t *testing.T) {
 	stable(h, a, b, late)
 	ig, _ := LoadIgnore(b.root)
 	guard, _ := secret.New(nil)
-	if _, err := Restore(b.c, b.root, "s", "", b.base, "", "b", 4, ig, guard, nil); err != nil {
+	if _, err := Restore(b.c, b.root, "s", "", "", b.base, "", "b", 4, ig, guard, nil); err != nil {
 		t.Fatal(err)
 	}
 	for _, x := range []*box{a, b, late} {

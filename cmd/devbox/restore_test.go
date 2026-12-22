@@ -1,22 +1,48 @@
 package main
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/shoemoney/devbox/internal/config"
 )
 
-func TestFindRestoreMountRefusesReadOnly(t *testing.T) {
-	ro := config.Mount{Share: "s", Local: "/ro", ReadOnly: true}
-	rw := config.Mount{Share: "s", Local: "/rw"}
-	if m, err := findRestoreMount([]config.Mount{ro, rw}, "s"); err != nil || m.Local != "/rw" {
-		t.Fatalf("got %+v, %v; want the writable mount", m, err)
-	}
-	if _, err := findRestoreMount([]config.Mount{ro}, "s"); err == nil || !strings.Contains(err.Error(), "read-only") {
-		t.Fatalf("err = %v, want a read-only refusal", err)
-	}
-	if _, err := findRestoreMount(nil, "s"); err == nil {
-		t.Fatal("want an error for a share that is not mounted")
+func TestFindRestoreMount(t *testing.T) {
+	root := t.TempDir()
+	ro := config.Mount{Share: "s", Local: filepath.Join(root, "ro"), ReadOnly: true}
+	rw := config.Mount{Share: "s", Local: filepath.Join(root, "rw"), Subpath: "sub"}
+	two := []config.Mount{ro, rw, {Share: "other", Local: root}}
+	inside := func(m config.Mount) string { return filepath.Join(m.Local, "deep", "er") }
+
+	for _, c := range []struct {
+		name, flag, cwd string
+		mounts          []config.Mount
+		want            string   // Local of the chosen mount
+		errHas          []string // otherwise
+	}{
+		{name: "only mount", mounts: []config.Mount{rw}, cwd: root, want: rw.Local},
+		{name: "cwd inside writable", mounts: two, cwd: inside(rw), want: rw.Local},
+		{name: "cwd is the mount", mounts: two, cwd: rw.Local, want: rw.Local},
+		{name: "cwd inside read-only", mounts: two, cwd: inside(ro), errHas: []string{"read-only", ro.Local}},
+		{name: "flag", mounts: two, cwd: inside(ro), flag: rw.Local, want: rw.Local},
+		{name: "flag read-only", mounts: two, cwd: root, flag: ro.Local, errHas: []string{"read-only"}},
+		{name: "flag unknown", mounts: two, cwd: root, flag: root + "/no", errHas: []string{"--mount", rw.Local, ro.Local}},
+		{name: "never pick silently", mounts: two, cwd: root, errHas: []string{"--mount " + rw.Local, ro.Local, "nothing was changed"}},
+		{name: "only read-only", mounts: []config.Mount{ro}, cwd: root, errHas: []string{"read-only", "devbox deploy"}},
+		{name: "not mounted", cwd: root, errHas: []string{"devbox mount"}},
+	} {
+		m, err := findRestoreMount(c.mounts, "s", c.flag, c.cwd)
+		if c.want != "" {
+			if err != nil || m.Local != c.want {
+				t.Errorf("%s: got %q, %v; want %q", c.name, m.Local, err, c.want)
+			}
+			continue
+		}
+		for _, s := range c.errHas {
+			if err == nil || !strings.Contains(err.Error(), s) {
+				t.Errorf("%s: err = %v, want it to mention %q", c.name, err, s)
+			}
+		}
 	}
 }

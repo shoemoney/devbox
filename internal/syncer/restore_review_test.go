@@ -349,7 +349,7 @@ func TestRestoreReportsTheOnDiskName(t *testing.T) {
 func TestOldBoxPullsARestoredHead(t *testing.T) {
 	h := newLinkHub(t)
 	alice, old := h.box("alice"), h.box("old")
-	old.old = true
+	old.plain = true
 	alice.write("a.txt", "v1\n")
 	link(t, alice.root, "l", "a.txt")
 	alice.sync()

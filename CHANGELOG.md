@@ -12,8 +12,11 @@ All notable changes to devbox. Newest first. Dates are release dates.
 ### Fixed
 - `devbox restore` on a box that is behind no longer undoes other boxes' work. It used to push the box's whole tree on top of the current head, which reverted or deleted their newer changes. A single-path restore now changes only that path; a whole-share restore is built from the current head. Your other unsynced edits are no longer pushed by the restore; the next sync sends them.
 - A restore that raced another push used to be silently dropped. It is now recomputed on the new head.
-- A restore no longer overwrites this box's ignored or secret files, and is refused on a read-only mount.
+- A restore no longer overwrites or deletes this box's ignored or secret files, including when the snapshot brings back an older `.devignore`. A restore that cannot be applied here (a file where a folder is needed, an unsafe path, unreadable ignore rules) is refused before the hub changes.
+- A whole-share restore removes links the snapshot lacks instead of leaving them on the hub.
+- A read-only mount refuses restore. With several mounts of one share, restore uses the one containing the current directory or asks for `--mount <dir>`, and always prints the folder it restored.
 - A directory replaced by a symlink no longer stalls its mount (every push was refused as a mass delete), and hub files are no longer written through it to wherever it points. Files behind a link stay on the hub and return when the link is removed; to delete them everywhere, delete the directory, let it sync, then create the link.
+- A pull, restore or deploy no longer overwrites a local file the secret guard protects when another box holds a file of that name. It is left alone, the hub keeps its version, and no conflict copy of a guarded path is made or uploaded.
 - A symlink pointing at a looping or unreadable directory no longer aborts the sync.
 - `devbox restore` keeps your uncommitted edits as conflict copies even when the restore itself fails partway.
 - Several boxes adding different files to one share at the same moment no longer fail with "sync: too many conflict retries": a push conflict now retries up to 20 times with a jittered backoff (at most about 10 s), outside any lock.
