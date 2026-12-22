@@ -1,0 +1,371 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/user"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/shoemoney/devbox/internal/config"
+	"github.com/shoemoney/devbox/internal/control"
+	"github.com/shoemoney/devbox/internal/transport"
+	"github.com/shoemoney/devbox/internal/upgrade"
+)
+
+func init() {
+	transport.Version = version // the hub shows what each box runs
+	control.Version = version   // upgrade checks the daemon runs what it installed
+}
+
+func upgradeCmd() *cobra.Command { return upgrade.Command(clientApp(hostService)) }
+
+func clientApp(host func() (clientService, error)) upgrade.App {
+	return upgrade.App{Program: "devbox", Current: version, Caution: linksCaution,
+		Begin: func(_ context.Context, target string, _ upgrade.Previous) (upgrade.Change, error) {
+			s, err := host()
+			if err != nil {
+				return &clientChange{reason: "Installed. Restart the daemon yourself: devbox stop, then devbox start (" + err.Error() + ")"}, nil
+			}
+			// Find the service now: after a failed start it no longer looks alive.
+			c := &clientChange{s: s, target: target}
+			switch {
+			case s.sudo != nil:
+				c.reason = s.underSudo()
+			default:
+				c.svc, c.reason = s.find(target)
+			}
+			return c, nil
+		}}
+}
+
+// linksCaution guards a downgrade below the first release that syncs symlinks.
+func linksCaution(to string) string {
+	if c, ok := upgrade.Compare(to, "v2.7.0"); !ok || c >= 0 {
+		return ""
+	}
+	return "⚠️  " + to + " predates symlink sync. Run `devbox links prepare-downgrade` first, or links may be damaged."
+}
+
+type clientChange struct {
+	s      clientService
+	target string
+	svc    installedService
+	reason string
+}
+
+func (c *clientChange) Start(ctx context.Context, want string) (string, error) {
+	if c.svc.name == "" {
+		if c.s.sudo == nil && c.s.daemonPid != nil && c.s.daemonPid() > 0 {
+			return c.reason + " A daemon is running now and still uses the old version.", nil
+		}
+		return c.reason, nil
+	}
+	return c.s.restartService(ctx, c.svc, c.target, want)
+}
+func (*clientChange) Revert(context.Context) (string, error) { return "", nil }
+func (*clientChange) Abort(context.Context)                  {}
+func (*clientChange) Close()                                 {}
+
+// clientService is what restarting the background daemon needs from the host.
+type clientService struct {
+	goos, home, dir, uid string
+	run                  func(name string, args ...string) ([]byte, error)
+	daemonPid            func() int                       // 0 when no daemon runs
+	answers              func() (version string, ok bool) // the control socket replies
+	wait, settle         time.Duration
+	sudo                 *upgrade.Invoker
+}
+
+func hostService() (clientService, error) {
+	dir, err := config.Dir()
+	if err != nil {
+		return clientService{}, err
+	}
+	if dir, err = filepath.Abs(dir); err != nil {
+		return clientService{}, err
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return clientService{}, err
+	}
+	u, err := user.Current()
+	if err != nil {
+		return clientService{}, err
+	}
+	return clientService{
+		goos: runtime.GOOS, home: home, dir: dir, uid: u.Uid,
+		run: upgrade.RunBounded,
+		daemonPid: func() int {
+			pid, _ := runningPid(dir)
+			return pid
+		},
+		answers: func() (string, bool) {
+			st, err := control.DialState(dir)
+			return st.Version, err == nil
+		},
+		wait: 30 * time.Second, settle: 3 * time.Second,
+		sudo: upgrade.SudoInvoker(),
+	}, nil
+}
+
+type installedService struct {
+	name    string
+	restart [][]string
+}
+
+// find returns the installed service that is running or crash-looping and that starts exe. reason says why
+// there is none.
+func (s clientService) find(exe string) (found installedService, reason string) {
+	names := []string{serviceName(s.dir)}
+	if legacyApplies(s.goos, s.home, s.dir) {
+		names = append(names, "devbox") // what install.sh and install.ps1 create
+	}
+	reason = "No background service is installed. Restart a running daemon with devbox stop, then devbox start."
+	for _, name := range names {
+		var unit string
+		var active bool
+		var restart [][]string
+		switch s.goos {
+		case "linux":
+			b, err := os.ReadFile(filepath.Join(filepath.Dir(s.dir), "systemd", "user", name+".service"))
+			if err != nil {
+				continue
+			}
+			unit = string(b)
+			out, err := s.run("systemctl", "--user", "is-active", name+".service")
+			state := strings.TrimSpace(string(out))
+			active = err == nil || state == "activating" || state == "reloading" || state == "failed"
+			restart = [][]string{{"systemctl", "--user", "restart", name + ".service"}}
+		case "darwin":
+			label := "ai.shoemoney." + name
+			b, err := os.ReadFile(filepath.Join(s.home, "Library", "LaunchAgents", label+".plist"))
+			if err != nil {
+				continue
+			}
+			unit = string(b)
+			out, err := s.run("launchctl", "print", "gui/"+s.uid+"/"+label)
+			active = err == nil && (strings.Contains(string(out), "state = running") || strings.Contains(string(out), "state = spawn scheduled"))
+			restart = [][]string{{"launchctl", "kickstart", "-k", "gui/" + s.uid + "/" + label}}
+		case "windows":
+			out, err := s.powershell(`$t=Get-ScheduledTask -TaskName ` + servicePS(name) + ` -ErrorAction Stop; $t.State; "result=$((Get-ScheduledTaskInfo -TaskName ` + servicePS(name) + `).LastTaskResult)"; $t.Actions.Execute`)
+			if err != nil {
+				continue
+			}
+			unit = string(out)
+			state := strings.TrimSpace(unit)
+			active = strings.HasPrefix(state, "Running") || !strings.HasPrefix(state, "Disabled") && crashedTask(unit)
+			restart = [][]string{{"powershell.exe", "-NoProfile", "-NonInteractive", "-Command", windowsRestart(name)}}
+		default:
+			continue
+		}
+		switch {
+		case !unitRuns(unit, exe, s.goos):
+			reason = fmt.Sprintf("The service %s starts a different binary, so it was not restarted. Run devbox service install to point it at %s.", name, exe)
+		case !active:
+			reason = fmt.Sprintf("The service %s is installed but not running; it starts on the new version next time.", name)
+		default:
+			return installedService{name, restart}, ""
+		}
+	}
+	return installedService{}, reason
+}
+
+func (s clientService) powershell(script string) ([]byte, error) {
+	return s.run("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script)
+}
+
+// unitRuns reports whether a unit, plist or task starts exe, directly or
+// through a symlink.
+func unitRuns(unit, exe, goos string) bool {
+	// "=" is legal in a path, so only the key itself is cut off.
+	for _, field := range strings.FieldsFunc(unit, func(r rune) bool { return r == '\n' || r == '\r' || r == '"' || r == '<' || r == '>' }) {
+		if k, v, ok := strings.Cut(field, "="); ok && strings.TrimSpace(k) == "ExecStart" {
+			field = strings.TrimLeft(strings.TrimSpace(v), "-@:+!")
+		}
+		for _, p := range []string{field, strings.TrimSuffix(field, " start")} {
+			p = strings.NewReplacer(`%%`, `%`, `$$`, `$`, `&amp;`, `&`, `&#39;`, `'`, `\\`, `\`).Replace(strings.TrimSpace(p))
+			if p == exe || goos == "windows" && strings.EqualFold(p, exe) {
+				return true
+			}
+			if resolved, err := filepath.EvalSymlinks(p); err == nil && filepath.IsAbs(p) && resolved == exe {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// crashedTask reports a task waiting to be retried after failing: its last
+// result is neither success, running, never run nor stopped by the user.
+func crashedTask(info string) bool {
+	_, rest, ok := strings.Cut(info, "result=")
+	if !ok {
+		return false
+	}
+	line, _, _ := strings.Cut(rest, "\n")
+	switch strings.TrimSpace(line) {
+	case "", "0", "267009", "267011", "267014":
+		return false
+	}
+	return true
+}
+
+// windowsRestart waits for the task to stop before starting it: Stop returns at
+// once, and Task Scheduler drops a start while the old instance still runs.
+func windowsRestart(name string) string {
+	n := servicePS(name)
+	return `$ErrorActionPreference='Stop'; Stop-ScheduledTask -TaskName ` + n +
+		`; $until=(Get-Date).AddSeconds(30); while ((Get-ScheduledTask -TaskName ` + n + `).State -eq 'Running') { if ((Get-Date) -gt $until) { throw 'the task did not stop' }; Start-Sleep -Milliseconds 250 }` +
+		`; Start-ScheduledTask -TaskName ` + n
+}
+
+// windowsProcesses lists other processes running a binary named like exe.
+func (s clientService) windowsProcesses(exe string) (map[int]bool, bool) {
+	base := exe[strings.LastIndexAny(exe, `\/`)+1:]
+	if n := len(base) - 4; n > 0 && strings.EqualFold(base[n:], ".exe") {
+		base = base[:n]
+	}
+	out, err := s.powershell(fmt.Sprintf(`Get-Process -Name %s -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne %d } | ForEach-Object { $_.Id }; exit 0`, servicePS(base), os.Getpid()))
+	if err != nil {
+		return nil, false
+	}
+	pids := map[int]bool{}
+	for _, f := range strings.Fields(string(out)) {
+		if pid, err := strconv.Atoi(f); err == nil {
+			pids[pid] = true
+		}
+	}
+	return pids, true
+}
+
+// underSudo names the commands for the person behind sudo, whose session and
+// services this process cannot see.
+func (s clientService) underSudo() string {
+	u := s.sudo
+	dir := filepath.Join(u.Home, ".config", "devbox")
+	var cmds []string
+	for _, name := range []string{serviceName(dir), "devbox"} {
+		switch s.goos {
+		case "linux":
+			if _, err := os.Stat(filepath.Join(u.Home, ".config", "systemd", "user", name+".service")); err == nil {
+				cmds = append(cmds, fmt.Sprintf("sudo -u %s XDG_RUNTIME_DIR=/run/user/%s systemctl --user restart %s.service", u.Name, u.UID, name))
+			}
+		case "darwin":
+			if _, err := os.Stat(filepath.Join(u.Home, "Library", "LaunchAgents", "ai.shoemoney."+name+".plist")); err == nil {
+				cmds = append(cmds, fmt.Sprintf("sudo -u %s launchctl kickstart -k gui/%s/ai.shoemoney.%s", u.Name, u.UID, name))
+			}
+		}
+	}
+	if len(cmds) == 0 {
+		cmds = []string{fmt.Sprintf("sudo -u %s devbox stop, then start it again as %s", u.Name, u.Name)}
+	}
+	return fmt.Sprintf("Installed, not restarted and unverified: sudo cannot see %s's session. Run:\n  %s", u.Name, strings.Join(cmds, "\n  "))
+}
+
+// restartService restarts svc, whatever state it is in now, and waits for the
+// new process to answer.
+func (s clientService) restartService(ctx context.Context, svc installedService, exe, want string) (string, error) {
+	if s.goos == "linux" { // a crash loop may have hit the start limit
+		_, _ = s.run("systemctl", "--user", "reset-failed", svc.name+".service")
+	}
+	old := s.daemonPid()
+	var before map[int]bool
+	listed := false
+	if s.goos == "windows" {
+		before, listed = s.windowsProcesses(exe)
+	}
+	for _, c := range svc.restart {
+		if out, err := s.run(c[0], c[1:]...); err != nil {
+			return "", fmt.Errorf("restart %s: %w: %s", svc.name, err, strings.TrimSpace(string(out)))
+		}
+	}
+	running := "" // what the daemon says it is
+	unverified := func(why string) string {
+		return fmt.Sprintf("Service %s restarted; health is unverified (%s). Check with devbox status.", svc.name, why)
+	}
+	healthy := func() (int, bool) {
+		if s.goos == "windows" { // no control socket there: a running task with a new process
+			out, err := s.powershell(`(Get-ScheduledTask -TaskName ` + servicePS(svc.name) + `).State`)
+			if err != nil || strings.TrimSpace(string(out)) != "Running" {
+				return 0, false
+			}
+			if !listed {
+				return 0, true
+			}
+			now, ok := s.windowsProcesses(exe)
+			newest := 0
+			for pid := range now {
+				if !before[pid] {
+					newest = max(newest, pid)
+				}
+			}
+			return newest, ok && newest > 0
+		}
+		pid := s.daemonPid()
+		if pid <= 0 || pid == old {
+			return pid, false
+		}
+		v, ok := s.answers()
+		running = v
+		return pid, ok
+	}
+	deadline := time.Now().Add(s.wait)
+	for {
+		pid, ok := healthy()
+		if ok {
+			// A crash loop can answer once; require the same process to stay up.
+			time.Sleep(s.settle)
+			if again, still := healthy(); still && again == pid {
+				switch {
+				case s.goos == "windows" && !listed:
+					return unverified("processes cannot be listed"), nil
+				case s.goos == "windows":
+					return unverified("Windows has no control socket to ask which build runs"), nil
+				case running == "":
+					return unverified("the daemon does not say which build it runs"), nil
+				case running != want:
+					return unverified("the daemon answers as " + running + ", not " + want + "; does the service start another binary?"), nil
+				}
+				return fmt.Sprintf("Service %s restarted and answering as %s.", svc.name, running), nil
+			}
+		}
+		if time.Now().After(deadline) {
+			return "", errors.New("the daemon did not answer after restarting " + svc.name)
+		}
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+}
+
+// updateCheckTimeout keeps doctor quick when the release host is slow.
+var updateCheckTimeout = 2 * time.Second
+
+// checkUpdate adds doctor's update line. It never fails doctor and says nothing
+// when it cannot tell (development build, offline, release without VERSION).
+func checkUpdate(ctx context.Context, dir string, check func(ok, warn bool, name, detail string)) {
+	if s, err := config.LoadSettings(dir); err != nil || s.Update.DisableCheck || !upgrade.IsRelease(version) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, updateCheckTimeout)
+	defer cancel()
+	latest, ok, err := upgrade.NewSource(upgrade.ReleaseURL(""), "devbox").Version(ctx)
+	if err != nil || !ok {
+		return
+	}
+	if upgrade.Outdated(version, latest) {
+		check(false, true, "update", latest+" is available — run: devbox upgrade (opt out: [update] disable_check = true in config.toml)")
+		return
+	}
+	check(true, false, "update", version+" is current")
+}

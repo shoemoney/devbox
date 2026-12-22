@@ -56,6 +56,7 @@ type Server struct {
 	version          string               // build version, surfaced at /healthz (set via SetVersion)
 
 	chunks       chunkIndex
+	clients      sync.Map // device id -> when its client build was last recorded
 	streamMu     sync.Mutex
 	streams      map[string]map[chan struct{}]struct{}
 	metricsToken string // optional; "" = open (default, matches existing behaviour)
@@ -190,6 +191,7 @@ func (s *Server) auth(next func(http.ResponseWriter, *http.Request, string)) htt
 		if holder, ok := r.Context().Value(deviceKey).(*string); ok {
 			*holder = deviceID
 		}
+		s.recordClient(deviceID, r)
 		next(w, r, deviceID)
 	}
 }
@@ -220,6 +222,7 @@ func (s *Server) handleJoin(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnauthorized, "invalid or expired join token")
 		return
 	}
+	s.clients.Delete(deviceID) // a box removed and enrolled again starts unrecorded
 	if err := s.db.AddDevice(deviceID, req.Name, req.Pubkey, now); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return

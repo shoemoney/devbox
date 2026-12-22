@@ -184,6 +184,10 @@ CREATE INDEX snapshots_manifest ON snapshots(manifest_hash);
 	// 9: tombstones for deleted shares. A name in here is refused for publish, push
 	// and reads until the dashboard explicitly creates the share again.
 	`CREATE TABLE deleted_shares (name TEXT PRIMARY KEY, deleted_at INTEGER NOT NULL);`,
+	// 10: the build each box last reported ("" until a client that sends it connects).
+	`ALTER TABLE devices ADD COLUMN client_version TEXT NOT NULL DEFAULT '';
+ ALTER TABLE devices ADD COLUMN client_os TEXT NOT NULL DEFAULT '';
+ ALTER TABLE devices ADD COLUMN client_arch TEXT NOT NULL DEFAULT '';`,
 }
 
 // Role levels on a share (higher = more authority). A device's effective write
@@ -1087,11 +1091,13 @@ type DeviceRow struct {
 	Principal string
 	LastSeen  int64
 	Revoked   bool
+
+	ClientVersion, ClientOS, ClientArch string
 }
 
 // Devices lists every device with detail (newest-name order), for the dashboard.
 func (d *DB) Devices() ([]DeviceRow, error) {
-	rows, err := d.sql.Query(`SELECT id, name, COALESCE(last_seen,0), revoked, principal_id FROM devices ORDER BY name`)
+	rows, err := d.sql.Query(`SELECT id, name, COALESCE(last_seen,0), revoked, principal_id, client_version, client_os, client_arch FROM devices ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
@@ -1100,7 +1106,7 @@ func (d *DB) Devices() ([]DeviceRow, error) {
 	for rows.Next() {
 		var r DeviceRow
 		var revoked int
-		if err := rows.Scan(&r.ID, &r.Name, &r.LastSeen, &revoked, &r.Principal); err != nil {
+		if err := rows.Scan(&r.ID, &r.Name, &r.LastSeen, &revoked, &r.Principal, &r.ClientVersion, &r.ClientOS, &r.ClientArch); err != nil {
 			return nil, err
 		}
 		r.Revoked = revoked != 0

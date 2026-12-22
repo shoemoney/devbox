@@ -436,6 +436,7 @@ type Client struct {
 	Rate
 	History      []Rate    `json:"history"`
 	LastTransfer *Activity `json:"last_transfer"`
+	clientBuild
 }
 
 func (d *Dashboard) handleClients(w http.ResponseWriter, r *http.Request) {
@@ -487,6 +488,7 @@ func (d *Dashboard) handleClients(w http.ResponseWriter, r *http.Request) {
 			ss = []meta.DeviceShare{}
 		}
 		x := Client{Shares: ss, Revoked: dv.Revoked, Principal: dv.Principal, LastSeen: dv.LastSeen, ID: dv.ID, Name: dv.Name, Rate: c.rate, History: append([]Rate{}, c.history...), LastTransfer: c.last}
+		x.clientBuild = d.build(dv)
 		x.BytesUp = c.up.Load()
 		x.BytesDown = c.down.Load()
 		x.StreamCount = len(c.streams)

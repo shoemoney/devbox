@@ -113,7 +113,10 @@ type Settings struct {
 	Secrets struct {
 		ExtraPatterns []string `toml:"extra_patterns"`
 	} `toml:"secrets"`
-	Sync SyncSettings `toml:"sync"`
+	Sync   SyncSettings `toml:"sync"`
+	Update struct {
+		DisableCheck bool `toml:"disable_check"` // skip doctor's update-available check
+	} `toml:"update"`
 }
 
 // SyncSettings is the [sync] table of config.toml.

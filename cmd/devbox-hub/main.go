@@ -52,11 +52,8 @@ func main() {
 		SilenceErrors: true,
 	}
 	root.AddCommand(
-		&cobra.Command{
-			Use:   "version",
-			Short: "print version",
-			Run:   func(c *cobra.Command, _ []string) { fmt.Fprintln(c.OutOrStdout(), "devbox-hub", version) },
-		},
+		versionCmd(),
+		upgradeCmd(),
 		serveCmd(),
 		tokenCmd(),
 		readonlyCmd(),
@@ -851,6 +848,7 @@ func checkDangling(db *meta.DB, store blobstore.Store) ([]danglingEntry, error) 
 func fsckCmd() *cobra.Command {
 	var data string
 	var asJSON bool
+	var dbDir string // restore checks a copy of the database against the real blobs
 	cmd := &cobra.Command{
 		Use:   "fsck",
 		Short: "🔍 at-rest blob integrity scan (re-hash every blob + dangling snapshot check)",
@@ -888,7 +886,7 @@ func fsckCmd() *cobra.Command {
 				return walkErr
 			}
 
-			db, err := openDB(data)
+			db, err := openDB(cmp.Or(dbDir, data))
 			if err != nil {
 				return err
 			}
@@ -941,6 +939,8 @@ func fsckCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&data, "data", "./devbox-hub-data", "hub data directory")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "output as JSON")
+	cmd.Flags().StringVar(&dbDir, "db-dir", "", "read the database from this directory instead")
+	_ = cmd.Flags().MarkHidden("db-dir")
 	return cmd
 }
 
@@ -1024,10 +1024,11 @@ func deviceCmd() *cobra.Command {
 					Principal string `json:"principal"`
 					LastSeen  int64  `json:"last_seen"`
 					Revoked   bool   `json:"revoked"`
+					clientView
 				}
 				out := make([]deviceView, len(devices))
 				for i, d := range devices {
-					out[i] = deviceView{d.ID, d.Name, d.Principal, d.LastSeen, d.Revoked}
+					out[i] = deviceView{d.ID, d.Name, d.Principal, d.LastSeen, d.Revoked, viewClient(d)}
 				}
 				enc := json.NewEncoder(cmd.OutOrStdout())
 				enc.SetIndent("", "  ")
@@ -1047,7 +1048,7 @@ func deviceCmd() *cobra.Command {
 				if d.LastSeen > 0 {
 					lastSeen = time.Unix(d.LastSeen, 0).UTC().Format(time.RFC3339)
 				}
-				fmt.Fprintf(w, "%-12s %-20s %-20s %s%s\n", id, d.Name, d.Principal, lastSeen, rev)
+				fmt.Fprintf(w, "%-12s %-20s %-20s %s %s%s\n", id, d.Name, d.Principal, lastSeen, viewClient(d), rev)
 			}
 			return nil
 		},
