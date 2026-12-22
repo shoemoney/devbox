@@ -1,6 +1,9 @@
 package meta
 
-import "errors"
+import (
+	"database/sql"
+	"errors"
+)
 
 // ErrSourceGone means the snapshot being restored left the share: it was pruned,
 // or the share was deleted and created again.
@@ -20,7 +23,11 @@ func (d *DB) AcceptRestore(s Snapshot, chunks []ChunkRef, source string, audit A
 	if _, err := tx.Exec(`UPDATE shares SET head_snapshot=head_snapshot WHERE name=?`, s.Share); err != nil {
 		return result, 0, err
 	}
-	if err := tx.QueryRow(`SELECT COALESCE(head_snapshot,'') FROM shares WHERE name=?`, s.Share).Scan(&result.Head); err != nil {
+	err = tx.QueryRow(`SELECT COALESCE(head_snapshot,'') FROM shares WHERE name=?`, s.Share).Scan(&result.Head)
+	if errors.Is(err, sql.ErrNoRows) { // the share was deleted meanwhile
+		return result, 0, ErrSourceGone
+	}
+	if err != nil {
 		return result, 0, err
 	}
 	if result.Head == s.ID {
