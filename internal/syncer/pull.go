@@ -255,7 +255,22 @@ restart:
 		}
 	}
 	defer finish()
+	folders := map[string]bool{} // names the hub holds files under
+	for p := range ti {
+		for d := path.Dir(p); d != "." && d != "/" && !folders[d]; d = path.Dir(d) {
+			folders[d] = true
+		}
+	}
 	for _, p := range paths {
+		// The hub has p as a file and as a folder (an old share can). Moving the
+		// folder here aside for the file would delete what is inside it from the
+		// hub, so the file waits.
+		if _, ok := ti[p]; ok && folders[p] {
+			if info, err := os.Lstat(diskPath(root, p)); err == nil && info.IsDir() {
+				res.skip(w, ti, p)
+				continue
+			}
+		}
 		if _, isLink := manifest.LinkPath(p); isLink && rank(p) == 2 {
 			finish() // never create links while files are still being written
 		}

@@ -465,3 +465,33 @@ func TestStubOfAnIgnoredLink(t *testing.T) {
 		t.Errorf("head = %q", got)
 	}
 }
+
+// An old share can hold one name as a file and as a folder. A pull must not
+// move the folder aside for the file: the next push would delete what the hub
+// has inside it. (Found by the model test.)
+func TestPullKeepsAFolderTheHubAlsoHoldsAsAFile(t *testing.T) {
+	h := newLinkHub(t)
+	alice, bob := h.box("alice"), h.box("bob")
+	alice.write("d", "file\n")
+	alice.write("z", "inside\n")
+	alice.sync()
+	bob.sync()
+	bob.rm("d")
+	bob.write("d/y", "inside\n") // bob made it a folder
+	inject(t, alice, func(es []manifest.Entry) []manifest.Entry {
+		byName := map[string]manifest.Entry{}
+		for _, e := range es {
+			byName[e.Path] = e
+		}
+		d, y := byName["z"], byName["z"]
+		d.Path, y.Path = "d", "d/y"
+		return []manifest.Entry{d, y, byName["z"]}
+	})
+	bob.sync()
+	bob.write("other", "o\n")
+	bob.sync()
+	if got := headPaths(t, bob); !slices.Equal(got, []string{"d", "d/y", "other", "z"}) {
+		t.Errorf("head = %q", got)
+	}
+	bob.wantFile("d/y", "inside\n")
+}
