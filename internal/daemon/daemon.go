@@ -6,6 +6,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"log"
 	"math/rand"
 	"sync"
@@ -396,10 +397,23 @@ func (d *Daemon) StateSnapshot() control.State {
 
 func (d *Daemon) syncMount(c *transport.Client, m config.Mount) {
 	excludes := ignore.WithDefaults(m.Exclude, d.ignoreDefaults)
-	ig, err := syncer.LoadIgnoreWith(m.Local, excludes)
+	real, err := manifest.RealRoot(m.Local)
+	if err != nil {
+		d.logf("mount %s: %v", m.Local, err)
+		d.recordErr(m, err)
+		return
+	}
+	// Reports name the mount as configured, never the folder behind it.
+	asMount := func(err error) error {
+		if real == m.Local {
+			return err
+		}
+		return errors.New(replacePath(err.Error(), real, m.Local))
+	}
+	ig, err := syncer.LoadIgnoreWith(real, excludes)
 	if err != nil {
 		d.logf("ignore %s: %v", m.Local, err)
-		d.recordErr(m, err)
+		d.recordErr(m, asMount(err))
 		return
 	}
 	base := d.getBase(m)
@@ -407,10 +421,10 @@ func (d *Daemon) syncMount(c *transport.Client, m config.Mount) {
 	hk := hooks.New(m.Local, m.Share, d.host, m.Hub)
 
 	if m.ReadOnly {
-		pr, err := syncer.Pull(c, m.Local, m.Share, m.Subpath, base, d.host, now, ig, d.guard, hk)
+		pr, err := syncer.Pull(c, real, m.Share, m.Subpath, base, d.host, now, ig, d.guard, hk)
 		if err != nil {
 			d.logf("pull %s: %v", m.Share, err)
-			d.recordErr(m, err)
+			d.recordErr(m, asMount(err))
 			return
 		}
 		d.setBase(m, pr.Base)
@@ -422,7 +436,7 @@ func (d *Daemon) syncMount(c *transport.Client, m config.Mount) {
 	newBase, pr, err := d.pushGuard().Sync(c, m, base, now, excludes, hk)
 	if err != nil {
 		d.logf("sync %s: %v", m.Share, err)
-		d.recordErr(m, err)
+		d.recordErr(m, asMount(err))
 		return
 	}
 	d.setBase(m, newBase)

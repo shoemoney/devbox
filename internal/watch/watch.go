@@ -36,6 +36,11 @@ func NewWithIgnore(root string, debounce time.Duration, extra []string) (*Watche
 	if err != nil {
 		return nil, err
 	}
+	// A mount folder may be a symlink, which a walk does not enter. The rescan
+	// covers one that cannot be followed yet, such as an unmounted drive.
+	if real, err := filepath.EvalSymlinks(root); err == nil {
+		root = real
+	}
 	ig, err := ignore.Load(root, extra)
 	if err != nil {
 		return nil, err

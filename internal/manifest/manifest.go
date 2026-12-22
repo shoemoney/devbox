@@ -8,8 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -78,21 +80,44 @@ var caches = struct {
 	roots map[string]*treeCache
 }{roots: map[string]*treeCache{}}
 
-// Forget releases a mount's hash metadata when its daemon worker stops.
-func Forget(root string) {
+// RealRoot is the folder a mount stands for: absolute, and followed when the
+// mount folder itself is a symlink. A walk does not enter a symlink, so without
+// this such a mount looks empty and its files look deleted. A missing folder or
+// a dangling link is an error, never an empty mount.
+func RealRoot(root string) (string, error) {
 	root, err := filepath.Abs(root)
 	if err != nil {
-		return
+		return "", err
+	}
+	return filepath.EvalSymlinks(root)
+}
+
+// Forget releases a mount's hash metadata when its daemon worker stops.
+func Forget(root string) {
+	gone := []string{}
+	if real, err := RealRoot(root); err == nil {
+		gone = append(gone, real)
+	} else { // its folder is gone, so its real name is too: drop every folder that is
+		caches.Lock()
+		roots := slices.Collect(maps.Keys(caches.roots))
+		caches.Unlock()
+		for _, r := range roots {
+			if _, err := os.Stat(r); err != nil {
+				gone = append(gone, r)
+			}
+		}
 	}
 	caches.Lock()
-	delete(caches.roots, root)
+	for _, r := range gone {
+		delete(caches.roots, r)
+	}
 	caches.Unlock()
 }
 
 // BuildWithSources reuses hashes only for stable stat identities. Caches contain
 // metadata, never file bytes; the root count is capped at sixteen.
 func BuildWithSources(root string, ig *ignore.Matcher, guard *secret.Guard) (Manifest, []string, map[string]Source, error) {
-	root, err := filepath.Abs(root)
+	root, err := RealRoot(root)
 	if err != nil {
 		return Manifest{}, nil, nil, err
 	}

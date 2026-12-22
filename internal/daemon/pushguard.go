@@ -136,6 +136,13 @@ func protectPatterns(paths []string) []string {
 // never deletes: whatever the pull could not place locally is carried forward.
 // Otherwise only real mass loss is refused.
 func (g *Guard) Sync(c *transport.Client, m config.Mount, base string, now int64, excludes []string, hk *hooks.Runner) (string, syncer.PullResult, error) {
+	// The check and the push must see the same folder, also when the mount is a
+	// symlink that is pointed elsewhere in between.
+	real, err := manifest.RealRoot(m.Local)
+	if err != nil {
+		return base, syncer.PullResult{}, err
+	}
+	m.Local = real
 	ig, err := syncer.LoadIgnoreWith(m.Local, excludes)
 	if err != nil {
 		return base, syncer.PullResult{}, err

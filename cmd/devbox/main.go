@@ -711,12 +711,16 @@ func conflictsCmd() *cobra.Command {
 			}
 			found := []conflict{}
 			for _, m := range d.Mounts {
-				_ = filepath.WalkDir(m.Local, func(p string, e fs.DirEntry, err error) error {
+				root, err := manifest.RealRoot(m.Local)
+				if err != nil {
+					continue
+				}
+				_ = filepath.WalkDir(root, func(p string, e fs.DirEntry, err error) error {
 					if err != nil || e.IsDir() {
 						return nil
 					}
 					if syncer.IsConflictName(e.Name(), "") {
-						rel, _ := filepath.Rel(m.Local, p)
+						rel, _ := filepath.Rel(root, p)
 						found = append(found, conflict{Share: m.Share, Path: filepath.ToSlash(rel), abs: p})
 					}
 					return nil
