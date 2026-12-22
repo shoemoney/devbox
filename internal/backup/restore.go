@@ -36,11 +36,24 @@ func identityFile(ctx context.Context, d Dest, s Snapshot, f fileInfo) ([]byte, 
 // Verify hashes the database, every referenced blob and any identity file of the
 // snapshots matching at, or of all of them when at is empty. An empty result
 // means there is nothing to verify. With repair (a verified reader of the hub's
-// blobs), bad or missing blobs are copied again.
-func Verify(ctx context.Context, d Dest, at string, repair func(string) ([]byte, error)) ([]Check, error) {
+// blobs), bad or missing blobs are copied again. Scratch space is taken beside
+// a local destination, else in scratch (default: the working directory).
+func Verify(ctx context.Context, d Dest, at string, repair func(string) ([]byte, error), scratch ...string) ([]Check, error) {
 	lock := func() (func(), error) { return readLock(ctx, d) }
-	if l, ok := d.(localDest); ok && repair != nil {
-		lock = func() (func(), error) { return lockDir(l.root, ".backup.lock") }
+	if repair != nil {
+		// Repair writes: never into a hub's data directory.
+		if err := refuseHubDir(ctx, d); err != nil {
+			return nil, err
+		}
+		if l, ok := d.(localDest); ok {
+			found, err := holdsBackup(ctx, d)
+			if err != nil {
+				return nil, err
+			}
+			if found {
+				lock = func() (func(), error) { return lockDir(l.root, ".backup.lock") }
+			}
+		}
 	}
 	release, err := lock()
 	if err != nil {
@@ -70,7 +83,10 @@ func Verify(ctx context.Context, d Dest, at string, repair func(string) ([]byte,
 			return nil, err
 		}
 	}
-	tmp, err := os.MkdirTemp("", "devbox-verify-*")
+	if len(targets) == 0 {
+		return []Check{}, nil
+	}
+	tmp, err := scratchDir(d, scratch)
 	if err != nil {
 		return nil, err
 	}
@@ -120,7 +136,7 @@ func Verify(ctx context.Context, d Dest, at string, repair func(string) ([]byte,
 			continue
 		}
 		before := repaired
-		_, refs, err := load(ctx, d, s, tmp, readManifest)
+		_, refs, err := load(ctx, d, s, tmp, false, readManifest)
 		if err != nil {
 			c.Problems = append(c.Problems, err.Error())
 		}
@@ -147,6 +163,25 @@ func Verify(ctx context.Context, d Dest, at string, repair func(string) ([]byte,
 	return out, nil
 }
 
+// scratchDir makes a temp directory for database copies, never in the system
+// temp directory, which is often small or held in memory.
+func scratchDir(d Dest, fallback []string) (tmp string, err error) {
+	var parents []string
+	if l, ok := d.(localDest); ok {
+		parents = append(parents, l.root)
+	}
+	parents = append(append(parents, fallback...), ".")
+	for _, p := range parents {
+		if p == "" {
+			continue
+		}
+		if tmp, err = os.MkdirTemp(p, ".verify-tmp-*"); err == nil {
+			return tmp, nil
+		}
+	}
+	return "", fmt.Errorf("no scratch space: %w; options: 1) run verify from a writable directory (recommended); 2) pass --data with the hub's data directory", err)
+}
+
 // Restored describes what Restore wrote.
 type Restored struct {
 	Snapshot  string    `json:"snapshot"`
@@ -158,14 +193,28 @@ type Restored struct {
 
 const serveLockName = ".serve.lock"
 
-// requireEmpty allows only the lock file a previous attempt left behind.
+// restoringName marks a directory a restore is filling. Left without a
+// database, it says everything else there is a killed restore's debris.
+const restoringName = ".restore-in-progress"
+
+// debris reports whether name is something an unfinished restore writes.
+func debris(name string) bool {
+	switch name {
+	case restoringName, "blobs", "tailscale", hubIDFile:
+		return true
+	}
+	return strings.HasPrefix(name, ".tmp-") || strings.HasPrefix(name, ".backup-tmp-")
+}
+
+// requireEmpty allows only what a previous restore attempt left behind.
 func requireEmpty(dataDir string) error {
 	entries, err := os.ReadDir(dataDir)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
+	killed := slices.ContainsFunc(entries, func(e os.DirEntry) bool { return e.Name() == restoringName })
 	for _, e := range entries {
-		if e.Name() != serveLockName {
+		if e.Name() != serveLockName && !(killed && debris(e.Name())) {
 			return fmt.Errorf("%s is not empty; options: 1) restore into a new directory, then point the hub at it (recommended); 2) stop the hub and move the old directory aside first", dataDir)
 		}
 	}
@@ -211,6 +260,23 @@ func Restore(ctx context.Context, d Dest, dataDir, at string) (res Restored, ret
 	if err := os.Chmod(dataDir, 0o700); err != nil {
 		return res, err
 	}
+	// Under the lock, what a killed restore left is safe to clear.
+	leftovers, err := os.ReadDir(dataDir)
+	if err != nil {
+		return res, err
+	}
+	for _, e := range leftovers {
+		if e.Name() != serveLockName {
+			if err := os.RemoveAll(filepath.Join(dataDir, e.Name())); err != nil {
+				return res, err
+			}
+		}
+	}
+	mark := filepath.Join(dataDir, restoringName)
+	if err := writeAtomic(mark, strings.NewReader("")); err != nil {
+		return res, err
+	}
+	defer os.Remove(mark) // deferred first, so it runs after the cleanup below
 	tmp, err := os.MkdirTemp(dataDir, tmpPattern)
 	if err != nil {
 		return res, err
@@ -225,7 +291,7 @@ func Restore(ctx context.Context, d Dest, dataDir, at string) (res Restored, ret
 		}
 	}()
 	manifests := map[string][]byte{}
-	db, refs, err := load(ctx, d, s, tmp, func(h string) ([]byte, error) {
+	db, refs, err := load(ctx, d, s, tmp, true, func(h string) ([]byte, error) {
 		b, err := getBlob(ctx, d, h)
 		manifests[h] = b
 		return b, err

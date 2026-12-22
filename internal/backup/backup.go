@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -157,8 +158,9 @@ func HubBlobs(dataDir string) (func(string) ([]byte, error), error) {
 }
 
 // snapshotIDs lists the snapshot (manifest blob) ids a database file refers to.
-// It works on a private copy: opening a database may migrate it.
-func snapshotIDs(db, dir string) ([]string, error) {
+// Opening a database may migrate it, so with keep set it works on a copy in dir
+// and leaves db as it was.
+func snapshotIDs(db, dir string, keep bool) ([]string, error) {
 	f, err := os.Open(db)
 	if err != nil {
 		return nil, err
@@ -169,14 +171,17 @@ func snapshotIDs(db, dir string) ([]string, error) {
 	if err != nil || string(header) != "SQLite format 3\x00" {
 		return nil, errors.New("not a SQLite database")
 	}
-	tmp, err := os.MkdirTemp(dir, "open-*")
-	if err != nil {
-		return nil, err
-	}
-	defer os.RemoveAll(tmp)
-	p := filepath.Join(tmp, dbName)
-	if err := copyFile(p, db); err != nil {
-		return nil, err
+	p := db
+	if keep {
+		tmp, err := os.MkdirTemp(dir, "open-*")
+		if err != nil {
+			return nil, err
+		}
+		defer os.RemoveAll(tmp)
+		p = filepath.Join(tmp, dbName)
+		if err := copyFile(p, db); err != nil {
+			return nil, err
+		}
 	}
 	m, err := meta.Open(p)
 	if err != nil {
@@ -289,6 +294,10 @@ func Run(ctx context.Context, o Options) (Result, error) {
 	if err := CheckDest(o.Dest, o.DataDir, o.TailscaleDir); err != nil {
 		return res, err
 	}
+	// A refused directory gets no lock file or anything else.
+	if _, err := admit(ctx, o.Dest, o.AdoptLegacy); err != nil {
+		return res, err
+	}
 	if l, ok := o.Dest.(localDest); ok {
 		release, err := lockDir(l.root, ".backup.lock")
 		if err != nil {
@@ -307,6 +316,11 @@ func Run(ctx context.Context, o Options) (Result, error) {
 	if err := identify(ctx, o.Dest, o.AdoptLegacy); err != nil {
 		return res, err
 	}
+	unlock, err := writeLock(ctx, o.Dest)
+	if err != nil {
+		return res, err
+	}
+	defer unlock()
 	owners, err := hubIDs(o.DataDir)
 	if err != nil {
 		return res, err
@@ -404,7 +418,7 @@ func copyState(ctx context.Context, o Options, tmp string, res *Result, sm *snap
 	if err != nil {
 		return fail(fmt.Errorf("snapshot database: %w", err))
 	}
-	ids, err := snapshotIDs(db, tmp)
+	ids, err := snapshotIDs(db, tmp, true) // db is uploaded afterwards
 	if err != nil {
 		return fail(fmt.Errorf("read database snapshot: %w", err))
 	}
@@ -510,7 +524,7 @@ func sourceError(err error) error {
 }
 
 func copyTailscale(ctx context.Context, o Options, res *Result, sm *snapshotManifest) error {
-	err := walkFiles(o.TailscaleDir, "", 0, func(rel, p string, _ int64) error {
+	add := func(rel, p string) error {
 		b, err := os.ReadFile(p)
 		if err != nil {
 			return err
@@ -522,7 +536,8 @@ func copyTailscale(ctx context.Context, o Options, res *Result, sm *snapshotMani
 		res.Bytes += int64(len(b))
 		res.Tailscale = true
 		return nil
-	})
+	}
+	err := walkIdentity(o.TailscaleDir, add)
 	if err == nil && !res.Tailscale {
 		err = fmt.Errorf("%s holds no identity files", o.TailscaleDir)
 	}
@@ -530,6 +545,42 @@ func copyTailscale(ctx context.Context, o Options, res *Result, sm *snapshotMani
 		return fmt.Errorf("copy Tailscale identity: %w; options: 1) point --tailscale-state-dir at the hub's identity and run as the hub's user (recommended); 2) drop --include-tailscale and re-join after restore", err)
 	}
 	return nil
+}
+
+// walkIdentity visits the identity files. Only dir itself may be a link out:
+// anything below that resolves elsewhere would put unrelated, possibly secret,
+// files into the backup.
+func walkIdentity(dir string, add func(rel, path string) error) error {
+	root, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return err
+	}
+	return filepath.WalkDir(root, func(p string, e fs.DirEntry, err error) error {
+		if err != nil || e.IsDir() {
+			return err
+		}
+		if e.Type()&fs.ModeSymlink != 0 {
+			target, err := filepath.EvalSymlinks(p)
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if !within(root, target) {
+				return fmt.Errorf("%s links outside the identity directory, to %s", p, target)
+			}
+		}
+		// A link to a directory inside is walked under its real name.
+		if info, err := os.Stat(p); err != nil || !info.Mode().IsRegular() {
+			return err
+		}
+		rel, err := filepath.Rel(root, p)
+		if err != nil {
+			return err
+		}
+		return add(filepath.ToSlash(rel), p)
+	})
 }
 
 // Snapshot describes one entry at a destination.
@@ -606,14 +657,18 @@ func List(ctx context.Context, d Dest) ([]Snapshot, error) {
 	return out, nil
 }
 
-// load downloads a snapshot's database into dir, checks it against the
-// manifest, and returns its path and blob references.
-func load(ctx context.Context, d Dest, s Snapshot, dir string, read func(string) ([]byte, error)) (db string, refs []string, err error) {
+// load downloads a snapshot's database into dir, checks it against the manifest
+// if it has one, and returns its path and blob references. keep leaves the
+// downloaded file unmodified.
+func load(ctx context.Context, d Dest, s Snapshot, dir string, keep bool, read func(string) ([]byte, error)) (db string, refs []string, err error) {
 	db = filepath.Join(dir, "load-"+dbName)
+	for _, side := range []string{"-wal", "-shm"} {
+		_ = os.Remove(db + side) // of the previous snapshot read here
+	}
 	if err := d.GetFile(ctx, snapKey(s.Name, dbName), db); err != nil {
 		return "", nil, fmt.Errorf("database: %w", err)
 	}
-	if s.Name != Legacy {
+	if s.Complete && s.Name != Legacy {
 		sum, _, err := shaFile(db)
 		if err != nil {
 			return "", nil, err
@@ -622,7 +677,7 @@ func load(ctx context.Context, d Dest, s Snapshot, dir string, read func(string)
 			return "", nil, errors.New("database: corrupt (checksum mismatch)")
 		}
 	}
-	ids, err := snapshotIDs(db, dir)
+	ids, err := snapshotIDs(db, dir, keep)
 	if err != nil {
 		return "", nil, fmt.Errorf("database: %w", err)
 	}
@@ -638,7 +693,7 @@ func prune(ctx context.Context, d Dest, keep int, owners []string, tmp string, l
 	if err != nil {
 		return err
 	}
-	var complete, drop, kept []Snapshot
+	var complete, drop, kept, unfinished []Snapshot
 	for _, s := range all {
 		if s.Problem != "" {
 			return fmt.Errorf("nothing pruned: snapshot %s has an %s", s.Name, s.Problem)
@@ -654,6 +709,8 @@ func prune(ctx context.Context, d Dest, keep int, owners []string, tmp string, l
 			complete = append(complete, s)
 		case time.Since(s.CreatedAt) > staleAfter:
 			drop = append(drop, s)
+		default:
+			unfinished = append(unfinished, s)
 		}
 	}
 	if n := len(complete) - keep; n > 0 {
@@ -688,9 +745,21 @@ func prune(ctx context.Context, d Dest, keep int, owners []string, tmp string, l
 		}
 		return b, err
 	}
+	// A recent unfinished snapshot may still be completed, so once its database
+	// is there, what it refers to is live too.
+	for _, s := range unfinished {
+		key := snapKey(s.Name, dbName)
+		objs, err := d.List(ctx, key)
+		if err != nil {
+			return err
+		}
+		if _, ok := objs[key]; ok {
+			kept = append(kept, s)
+		}
+	}
 	live := map[string]bool{}
 	for _, s := range kept {
-		_, refs, err := load(ctx, d, s, tmp, read)
+		_, refs, err := load(ctx, d, s, tmp, false, read)
 		if err != nil {
 			return fmt.Errorf("nothing pruned: kept snapshot %s is unreadable: %w", s.Name, err)
 		}
@@ -698,6 +767,26 @@ func prune(ctx context.Context, d Dest, keep int, owners []string, tmp string, l
 			live[blobKey(h)] = true
 		}
 	}
+	// Blobs first, then snapshots again: a writer records its snapshot before
+	// its first blob, so whoever put a listed blob there shows up now.
+	blobs, err := d.ListTimes(ctx, "blobs/")
+	if err != nil {
+		return err
+	}
+	again, err := List(ctx, d)
+	if err != nil {
+		return err
+	}
+	seen := map[string]Snapshot{}
+	for _, s := range all {
+		seen[s.Name] = s
+	}
+	for _, s := range again {
+		if was, ok := seen[s.Name]; !ok || was.HubID != s.HubID || was.Complete != s.Complete {
+			return fmt.Errorf("nothing pruned: snapshot %s appeared or changed while retention ran, so another backup is writing here; retention runs again with the next backup", s.Name)
+		}
+	}
+	_, locked := d.(localDest)
 	for _, s := range drop {
 		files, err := d.List(ctx, "snapshots/"+s.Name+"/")
 		if err != nil {
@@ -727,11 +816,12 @@ func prune(ctx context.Context, d Dest, keep int, owners []string, tmp string, l
 		}
 		res.PrunedSnapshots++
 	}
-	blobs, err := d.List(ctx, "blobs/")
-	if err != nil {
-		return err
-	}
-	for key := range blobs {
+	for key, written := range blobs {
+		// Without a file lock, a blob newer than a lease may belong to a writer
+		// whose lease this run has not seen.
+		if !locked && time.Since(written) < leaseTTL {
+			continue
+		}
 		if live[key] || !validHash(path.Base(key)) || blobKey(path.Base(key)) != key {
 			continue
 		}

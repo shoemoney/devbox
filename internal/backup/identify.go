@@ -37,38 +37,61 @@ func refuseHubDir(ctx context.Context, d Dest) error {
 	return nil
 }
 
+// holdsBackup reports whether d has anything a restore could read.
+func holdsBackup(ctx context.Context, d Dest) (bool, error) {
+	for _, key := range []string{markerKey, dbName, "snapshots/"} {
+		objs, err := d.List(ctx, key)
+		if err != nil {
+			return false, err
+		}
+		if _, ok := objs[key]; ok || (key == "snapshots/" && len(objs) > 0) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // identify makes sure d may be written to and pruned, marking it on first use.
-// An old-format backup looks exactly like a stopped hub's data directory, so it
-// needs adoptLegacy.
 func identify(ctx context.Context, d Dest, adoptLegacy bool) error {
+	marked, err := admit(ctx, d, adoptLegacy)
+	if err != nil || marked {
+		return err
+	}
+	return d.Put(ctx, markerKey, []byte("devbox hub backup destination\n"))
+}
+
+// admit decides, without writing anything, whether d may be backed up into, and
+// whether it is marked already. An old-format backup looks exactly like a
+// stopped hub's data directory, so it needs adoptLegacy.
+func admit(ctx context.Context, d Dest, adoptLegacy bool) (marked bool, err error) {
 	if err := refuseHubDir(ctx, d); err != nil {
-		return err
+		return false, err
 	}
-	marked, err := d.List(ctx, markerKey)
+	objs, err := d.List(ctx, markerKey)
 	if err != nil {
-		return err
+		return false, err
 	}
-	if _, ok := marked[markerKey]; ok {
-		return nil
+	if _, ok := objs[markerKey]; ok {
+		return true, nil
 	}
 	legacy, err := d.List(ctx, dbName)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if _, ok := legacy[dbName]; ok {
 		if !adoptLegacy {
-			return fmt.Errorf("%s holds %s and no backup marker: it is either a backup made by an older devbox or ANOTHER HUB'S DATA DIRECTORY. Nothing was changed. Options: 1) choose a new, empty destination (recommended); 2) if you are sure it is a backup, run `devbox-hub backup %s --data <dir> --adopt-legacy` once", d, dbName, d)
+			return false, fmt.Errorf("%s holds %s and no backup marker: it is either a backup made by an older devbox or ANOTHER HUB'S DATA DIRECTORY. Nothing was changed. Options: 1) choose a new, empty destination (recommended); 2) if you are sure it is a backup, run `devbox-hub backup %s --data <dir> --adopt-legacy` once", d, dbName, d)
 		}
 	} else {
 		for _, prefix := range []string{"blobs/", "snapshots/"} {
 			objs, err := d.List(ctx, prefix)
 			if err != nil {
-				return err
+				return false, err
 			}
 			if len(objs) > 0 {
-				return fmt.Errorf("%s already holds %s that devbox backup did not mark. Options: 1) choose a new, empty destination (recommended); 2) move that data elsewhere first", d, prefix)
+				return false, fmt.Errorf("%s already holds %s that devbox backup did not mark. Options: 1) choose a new, empty destination (recommended); 2) move that data elsewhere first", d, prefix)
 			}
 		}
 	}
-	return d.Put(ctx, markerKey, []byte("devbox hub backup destination\n"))
+	return false, nil
 }

@@ -157,8 +157,18 @@ S3 credentials come only from the standard AWS environment or shared config.`,
 				if source, err = backup.HubBlobs(repairData); err != nil {
 					return err
 				}
+				// gc must not sweep the blobs while they are being read.
+				release, err := dataLock(repairData)
+				if err != nil {
+					return err
+				}
+				defer release()
 			}
-			checks, err := backup.Verify(cmd.Context(), dest, at, source)
+			var scratch string
+			if _, err := os.Stat(filepath.Join(repairData, "devbox-hub.db")); err == nil {
+				scratch = repairData
+			}
+			checks, err := backup.Verify(cmd.Context(), dest, at, source, scratch)
 			if err != nil {
 				return err
 			}
@@ -199,7 +209,7 @@ S3 credentials come only from the standard AWS environment or shared config.`,
 	}
 	verify.Flags().StringVar(&at, "at", "", "verify only this snapshot")
 	verify.Flags().BoolVar(&repair, "repair", false, "copy damaged or missing blobs again from the hub given by --data")
-	verify.Flags().StringVar(&repairData, "data", "./devbox-hub-data", "hub data directory (with --repair)")
+	verify.Flags().StringVar(&repairData, "data", "./devbox-hub-data", "hub data directory (--repair reads it; also used for scratch space)")
 	cmd.AddCommand(ls, verify)
 	return cmd
 }

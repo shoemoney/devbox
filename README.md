@@ -823,6 +823,12 @@ waits for the blob copy to finish. Each run is logged, and `/metrics` has
   `leases/` on S3 (it expires after ten minutes if its owner dies, so keep clocks
   in sync). With read-only S3 credentials they warn and continue unprotected.
   `serve` refuses to start on a directory that is being restored.
+- **Writers on S3:** a backup holds a write lease for the whole run, so a second
+  one to the same prefix is refused (a killed run's lease expires after ten
+  minutes). Retention stops if a snapshot appears while it runs, and never
+  deletes a blob newer than ten minutes.
+- **Unfinished snapshots** younger than a day keep the blobs their database
+  refers to.
 - **Blocked retention:** a snapshot with an unreadable manifest, or one written
   by a newer devbox, stops all pruning. `backup ls` and
   `devbox_backup_retention_blocked` show it.
@@ -850,7 +856,8 @@ waits for the blob copy to finish. Each run is logged, and `/metrics` has
   `tailscale/`), or `blobs/` it did not write.
 - **Tailscale identity:** secret, so left out by default; a restored `--tailscale`
   hub then asks to join again. `--include-tailscale` (or
-  `--backup-include-tailscale`) stores it. Never run a restored identity while the
+  `--backup-include-tailscale`) stores it; links inside the identity directory
+  that point out of it are refused. Never run a restored identity while the
   original hub is up.
 - **Clients** reconnect with their current credentials when the restored hub
   answers at the same address. Changes made after the snapshot are not in it.

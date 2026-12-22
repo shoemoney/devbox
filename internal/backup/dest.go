@@ -24,6 +24,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // ErrNotFound is returned by Dest.Get for a missing object.
@@ -33,6 +34,8 @@ var ErrNotFound = errors.New("backup: object not found")
 type Dest interface {
 	// List returns every object whose key starts with prefix, with its size.
 	List(ctx context.Context, prefix string) (map[string]int64, error)
+	// ListTimes is List with each object's last modification instead of its size.
+	ListTimes(ctx context.Context, prefix string) (map[string]time.Time, error)
 	Get(ctx context.Context, key string) ([]byte, error)
 	// GetFile and PutFile stream objects too large to hold in memory.
 	GetFile(ctx context.Context, key, dst string) error
@@ -87,9 +90,9 @@ func (l localDest) file(key string) (string, error) {
 }
 
 // walkFiles visits every regular file under dir, following symlinks: a
-// destination, its blobs/ or an identity directory may each be a link to another
-// disk, and skipping one would make its contents look absent.
-func walkFiles(dir, rel string, depth int, fn func(rel, path string, size int64) error) error {
+// destination or its blobs/ may be a link to another disk, and skipping one
+// would make its contents look absent.
+func walkFiles(dir, rel string, depth int, fn func(rel string, info fs.FileInfo) error) error {
 	if depth > 32 {
 		return fmt.Errorf("%s: too deep (symlink loop?)", dir)
 	}
@@ -110,7 +113,7 @@ func walkFiles(dir, rel string, depth int, fn func(rel, path string, size int64)
 		case info.IsDir():
 			err = walkFiles(p, r, depth+1, fn)
 		case info.Mode().IsRegular():
-			err = fn(r, p, info.Size())
+			err = fn(r, info)
 		}
 		if err != nil {
 			return err
@@ -121,9 +124,20 @@ func walkFiles(dir, rel string, depth int, fn func(rel, path string, size int64)
 
 func (l localDest) List(ctx context.Context, prefix string) (map[string]int64, error) {
 	out := map[string]int64{}
-	add := func(key string, size int64) {
+	err := l.each(ctx, prefix, func(key string, info fs.FileInfo) { out[key] = info.Size() })
+	return out, err
+}
+
+func (l localDest) ListTimes(ctx context.Context, prefix string) (map[string]time.Time, error) {
+	out := map[string]time.Time{}
+	err := l.each(ctx, prefix, func(key string, info fs.FileInfo) { out[key] = info.ModTime() })
+	return out, err
+}
+
+func (l localDest) each(ctx context.Context, prefix string, fn func(string, fs.FileInfo)) error {
+	add := func(key string, info fs.FileInfo) {
 		if strings.HasPrefix(key, prefix) && !strings.HasPrefix(path.Base(key), ".tmp-") {
-			out[key] = size
+			fn(key, info)
 		}
 	}
 	// Walk only the directory the prefix names, so an unrelated neighbour of the
@@ -132,30 +146,30 @@ func (l localDest) List(ctx context.Context, prefix string) (map[string]int64, e
 	if i < 0 {
 		p, err := l.file(prefix)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		info, err := os.Stat(p)
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
 		case err != nil:
-			return nil, err
+			return err
 		case info.Mode().IsRegular():
-			add(prefix, info.Size())
+			add(prefix, info)
 		}
-		return out, nil
+		return nil
 	}
 	dir, err := l.file(prefix[:i])
 	if err != nil {
-		return nil, err
+		return err
 	}
-	err = walkFiles(dir, prefix[:i], 0, func(key, _ string, size int64) error {
-		add(key, size)
+	err = walkFiles(dir, prefix[:i], 0, func(key string, info fs.FileInfo) error {
+		add(key, info)
 		return ctx.Err()
 	})
 	if errors.Is(err, fs.ErrNotExist) {
 		err = nil
 	}
-	return out, err
+	return err
 }
 
 func (l localDest) Get(_ context.Context, key string) ([]byte, error) {

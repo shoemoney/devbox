@@ -189,6 +189,17 @@ var emptySHA256 = sha(nil)
 
 func (s *s3Dest) List(ctx context.Context, prefix string) (map[string]int64, error) {
 	out := map[string]int64{}
+	err := s.each(ctx, prefix, func(key string, size int64, _ time.Time) { out[key] = size })
+	return out, err
+}
+
+func (s *s3Dest) ListTimes(ctx context.Context, prefix string) (map[string]time.Time, error) {
+	out := map[string]time.Time{}
+	err := s.each(ctx, prefix, func(key string, _ int64, mod time.Time) { out[key] = mod })
+	return out, err
+}
+
+func (s *s3Dest) each(ctx context.Context, prefix string, fn func(string, int64, time.Time)) error {
 	token := ""
 	for {
 		q := url.Values{"list-type": {"2"}, "prefix": {s.prefix + prefix}}
@@ -197,8 +208,9 @@ func (s *s3Dest) List(ctx context.Context, prefix string) (map[string]int64, err
 		}
 		var page struct {
 			Contents []struct {
-				Key  string
-				Size int64
+				Key          string
+				Size         int64
+				LastModified string
 			}
 			IsTruncated           bool
 			NextContinuationToken string
@@ -210,16 +222,20 @@ func (s *s3Dest) List(ctx context.Context, prefix string) (map[string]int64, err
 			return nil
 		})
 		if err != nil {
-			return nil, err
+			return err
 		}
 		for _, o := range page.Contents {
-			out[strings.TrimPrefix(o.Key, s.prefix)] = o.Size
+			mod, err := time.Parse(time.RFC3339, o.LastModified)
+			if err != nil {
+				mod = time.Now() // unknown age counts as new, so it is not deleted
+			}
+			fn(strings.TrimPrefix(o.Key, s.prefix), o.Size, mod)
 		}
 		if !page.IsTruncated {
-			return out, nil
+			return nil
 		}
 		if page.NextContinuationToken == "" || page.NextContinuationToken == token {
-			return nil, fmt.Errorf("S3 list: truncated page without a new continuation token")
+			return fmt.Errorf("S3 list: truncated page without a new continuation token")
 		}
 		token = page.NextContinuationToken
 	}

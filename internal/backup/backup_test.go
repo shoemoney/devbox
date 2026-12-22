@@ -346,6 +346,15 @@ func TestRefusesUnsafeSources(t *testing.T) {
 type fakeS3 struct {
 	mu      sync.Mutex
 	objects map[string][]byte
+	times   map[string]time.Time // LastModified
+}
+
+// put stores an object as though it was written at when.
+func (s *fakeS3) put(key string, b []byte, when time.Time) {
+	if s.times == nil {
+		s.times = map[string]time.Time{}
+	}
+	s.objects[key], s.times[key] = b, when
 }
 
 func (s *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -367,7 +376,7 @@ func (s *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "bad digest", http.StatusBadRequest)
 			return
 		}
-		s.objects[key] = b
+		s.put(key, b, time.Now())
 	case r.Method == http.MethodDelete:
 		delete(s.objects, key)
 		w.WriteHeader(http.StatusNoContent)
@@ -382,8 +391,9 @@ func (s *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		from, _ := strconv.Atoi(r.URL.Query().Get("continuation-token"))
 		to := min(from+2, len(keys))
 		type obj struct {
-			Key  string
-			Size int
+			Key          string
+			Size         int
+			LastModified string
 		}
 		page := struct {
 			XMLName               xml.Name `xml:"ListBucketResult"`
@@ -392,7 +402,7 @@ func (s *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			NextContinuationToken string
 		}{IsTruncated: to < len(keys), NextContinuationToken: strconv.Itoa(to)}
 		for _, k := range keys[from:to] {
-			page.Contents = append(page.Contents, obj{k, len(s.objects[k])})
+			page.Contents = append(page.Contents, obj{k, len(s.objects[k]), s.times[k].UTC().Format(time.RFC3339)})
 		}
 		xml.NewEncoder(w).Encode(page)
 	default:
