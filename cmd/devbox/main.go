@@ -610,6 +610,12 @@ func unmountCmd() *cobra.Command {
 			if len(removed) == 0 {
 				return fmt.Errorf("no mount for share %q", share)
 			}
+			// Every mark is read before any is removed: a failure leaves them all.
+			for _, m := range removed {
+				if err := syncer.CheckPin(m.Local, m.Share, m.Subpath); err != nil {
+					return fmt.Errorf("%s was not unmounted, nothing was changed: %w\nRecommended: fix its permissions and run this again", m.Local, err)
+				}
+			}
 			for _, m := range removed {
 				if _, _, err := syncer.Unpin(m.Local, m.Share, m.Subpath); err != nil {
 					return fmt.Errorf("%s was not unmounted: %w\nRecommended: fix its permissions and run this again", m.Local, err)

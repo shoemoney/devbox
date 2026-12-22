@@ -30,6 +30,12 @@ func pinned(root, share, subpath string) (string, bool, error) {
 	return strings.TrimSpace(string(b)), true, nil
 }
 
+// CheckPin reads a mount's deploy mark, to fail before anything is removed.
+func CheckPin(root, share, subpath string) error {
+	_, _, err := pinned(root, share, subpath)
+	return err
+}
+
 // Unpin lets a deployed mount sync again and returns the snapshot it holds.
 func Unpin(root, share, subpath string) (snapshot string, ok bool, err error) {
 	snapshot, ok, err = pinned(root, share, subpath)

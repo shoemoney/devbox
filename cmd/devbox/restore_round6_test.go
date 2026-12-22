@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/shoemoney/devbox/internal/chunk"
 	"github.com/shoemoney/devbox/internal/config"
@@ -40,7 +41,7 @@ func TestDowngradeChecksTheHubAsItIsNow(t *testing.T) {
 	mustRun(t, publishCmd(), src, "proj")
 	mustRun(t, mountCmd(), "proj", box)
 	mustRun(t, linksCmd(), "prepare-downgrade")
-	gate := linksGate(func() (clientService, error) { return clientService{}, os.ErrNotExist })
+	gate := linksGate(noServices)
 	ctx := context.Background()
 	if err := gate.Refuse(ctx, "/x/devbox", "v2.6.3"); err != nil {
 		t.Fatal("prepared:", err)
@@ -104,5 +105,94 @@ func TestDowngradeChecksEveryConfigurationOfTheBinary(t *testing.T) {
 	put(t, unit, "[Service]\nExecStart=\""+exe+"\" something else\n")
 	if err := gate.Refuse(context.Background(), exe, "v2.6.3"); err == nil {
 		t.Fatal("a service with an unknown configuration was ignored")
+	}
+}
+
+func noServices() (clientService, error) {
+	return clientService{goos: "plan9", home: os.TempDir()}, nil
+}
+
+// Asking whether a downgrade is safe changes nothing.
+func TestDowngradeGateWritesNothing(t *testing.T) {
+	joinedConfig(t)
+	src, box := t.TempDir(), t.TempDir()
+	put(t, filepath.Join(src, "f"), "f\n")
+	if err := os.Symlink("f", filepath.Join(src, "l")); err != nil {
+		t.Skip(err)
+	}
+	mustRun(t, publishCmd(), src, "proj")
+	mustRun(t, mountCmd(), "proj", box)
+	mustRun(t, linksCmd(), "prepare-downgrade")
+	stub := filepath.Join(box, "l.devboxlink")
+	if err := os.Remove(stub); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(box, ".devbox", "keep-stubs")
+	before, err := os.Stat(marker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(20 * time.Millisecond)
+	if err := linksGate(noServices).Refuse(context.Background(), "/x/devbox", "v2.6.3"); err == nil {
+		t.Error("passed with a stub missing")
+	}
+	if _, err := os.Lstat(stub); err == nil {
+		t.Error("the check wrote the stub")
+	}
+	if after, _ := os.Stat(marker); !after.ModTime().Equal(before.ModTime()) {
+		t.Error("the check rewrote the marker")
+	}
+}
+
+// Not knowing which services exist is not the same as there being none.
+func TestDowngradeGateRefusesWhenServicesCannotBeListed(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("linux service fixture")
+	}
+	joinedConfig(t)
+	ctx := context.Background()
+	broken := func() (clientService, error) { return clientService{}, os.ErrPermission }
+	if err := linksGate(broken).Refuse(ctx, "/x/devbox", "v2.6.3"); err == nil {
+		t.Error("no host: passed")
+	}
+	h := newFakeHost(t, "linux", "/x/devbox")
+	units := filepath.Join(h.s.home, ".config", "systemd", "user")
+	if err := os.MkdirAll(filepath.Join(units, "devbox-dir.service"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := linksGate(func() (clientService, error) { return h.s, nil }).Refuse(ctx, "/x/devbox", "v2.6.3"); err == nil {
+		t.Error("unreadable unit: passed")
+	}
+	w := newFakeHost(t, "windows", "")
+	w.s.run = func(string, ...string) ([]byte, error) { return nil, os.ErrDeadlineExceeded }
+	if err := linksGate(func() (clientService, error) { return w.s, nil }).Refuse(ctx, `C:\x\devbox.exe`, "v2.6.3"); err == nil {
+		t.Error("powershell failed: passed")
+	}
+}
+
+// Unmount removes no deploy mark unless it can read all of them.
+func TestUnmountReadsEveryMarkFirst(t *testing.T) {
+	joinedConfig(t)
+	src, one, two := t.TempDir(), t.TempDir(), t.TempDir()
+	put(t, filepath.Join(src, "a"), "a\n")
+	mustRun(t, publishCmd(), src, "proj")
+	mustRun(t, mountCmd(), "proj", one)
+	mustRun(t, mountCmd(), "proj", two)
+	name := "pinned-" + chunk.Hash([]byte("proj\x00"))
+	put(t, filepath.Join(one, ".devbox", name), "x\n")
+	if err := os.MkdirAll(filepath.Join(two, ".devbox", name), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := unmountCmd()
+	cmd.SetArgs([]string{"proj"})
+	var out strings.Builder
+	cmd.SetOut(&out)
+	cmd.SetErr(&out)
+	cmd.SilenceUsage = true
+	if err := cmd.Execute(); err == nil {
+		t.Fatal("want an error")
+	}
+	if _, err := os.Stat(filepath.Join(one, ".devbox", name)); err != nil {
+		t.Error("the first mount lost its mark although nothing was unmounted")
 	}
 }

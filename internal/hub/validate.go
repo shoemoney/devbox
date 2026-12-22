@@ -15,19 +15,11 @@ const (
 	maxPathDepth = 255
 )
 
-// pathNode is one name in the tree a manifest describes.
-type pathNode struct {
-	children map[string]*pathNode
-	file     bool
-	fresh    bool // a new or changed entry is here or below
-	newFile  bool // the entry here is new or changed
-}
-
 // checkManifest refuses what a new push may not add: a path no box may write, a
 // path listed twice, a file that is also a folder, mode bits beyond the ordinary
 // permissions, or an absurdly long path. What the parent snapshot already holds
 // unchanged passes, or a share holding such an entry could never be pushed to
-// again. The work is linear in the length of the paths.
+// again. It holds one flat sorted list, however deep the paths are.
 func checkManifest(next, parent manifest.Manifest) error {
 	old := map[string][]manifest.Entry{}
 	for _, e := range parent.Entries {
@@ -38,11 +30,11 @@ func checkManifest(next, parent manifest.Manifest) error {
 			return o.Mode == e.Mode && o.Size == e.Size && slices.Equal(o.Chunks, e.Chunks)
 		})
 	}
-	root, count := &pathNode{}, map[string]int{}
-	clash := func(p string) error { return fmt.Errorf("%.200q would be both a file and a folder", p) }
+	paths := make([]string, 0, len(next.Entries))
+	fresh, count := map[string]bool{}, map[string]int{}
 	for _, e := range next.Entries {
-		fresh := !unchanged(e)
-		if fresh {
+		isNew := !unchanged(e)
+		if isNew {
 			if len(e.Path) > maxPathBytes || strings.Count(e.Path, "/") >= maxPathDepth {
 				return fmt.Errorf("path %.200q is longer than %d bytes or deeper than %d folders", e.Path, maxPathBytes, maxPathDepth)
 			}
@@ -56,30 +48,27 @@ func checkManifest(next, parent manifest.Manifest) error {
 		if count[e.Path]++; count[e.Path] > max(1, len(old[e.Path])) {
 			return fmt.Errorf("path %q is listed twice", e.Path)
 		}
-		n := root
-		for rest, more := e.Path, true; more; {
-			var name string
-			name, rest, more = strings.Cut(rest, "/")
-			child := n.children[name]
-			if child == nil {
-				child = &pathNode{}
-				if n.children == nil {
-					n.children = map[string]*pathNode{}
-				}
-				n.children[name] = child
-			}
-			n = child
-			if more {
-				if n.file && (n.newFile || fresh) {
-					return clash(e.Path)
-				}
-				n.fresh = n.fresh || fresh
-			}
+		if count[e.Path] == 1 {
+			paths = append(paths, e.Path)
 		}
-		if len(n.children) > 0 && (fresh || n.fresh) {
-			return clash(e.Path)
+		fresh[e.Path] = fresh[e.Path] || isNew
+	}
+	// A file is a folder too if some path starts with its name and a slash.
+	// In sorted order those are one run, ending before name+"0" ('/'+1).
+	slices.Sort(paths)
+	news := make([]int, len(paths)+1) // new entries before each position
+	for i, p := range paths {
+		news[i+1] = news[i]
+		if fresh[p] {
+			news[i+1]++
 		}
-		n.file, n.newFile = true, n.newFile || fresh
+	}
+	for _, p := range paths {
+		lo, _ := slices.BinarySearch(paths, p+"/")
+		hi, _ := slices.BinarySearch(paths, p+"0")
+		if hi > lo && (fresh[p] || news[hi] > news[lo]) {
+			return fmt.Errorf("%.200q would be both a file and a folder", p)
+		}
 	}
 	return nil
 }

@@ -45,3 +45,37 @@ func TestFileAndFolderCannotBeMergedByTwoPushes(t *testing.T) {
 		}
 	}
 }
+
+// An old share's deep paths cost no allocation per folder.
+func TestManifestCheckIsCompact(t *testing.T) {
+	m := manifest.Manifest{Entries: []manifest.Entry{{Path: strings.Repeat("a/", 100_000) + "f"}, {Path: "b"}}}
+	if n := testing.AllocsPerRun(1, func() {
+		if err := checkManifest(m, m); err != nil {
+			t.Fatal(err)
+		}
+	}); n > 100 {
+		t.Fatalf("%.0f allocations for two entries", n)
+	}
+}
+
+func TestManifestClashesAmongManyNames(t *testing.T) {
+	entry := func(p string) manifest.Entry { return manifest.Entry{Path: p} }
+	list := func(paths ...string) (m manifest.Manifest) {
+		for _, p := range paths {
+			m.Entries = append(m.Entries, entry(p))
+		}
+		return m
+	}
+	// Neighbours in byte order that are not inside "x".
+	if err := checkManifest(list("x", "x-y", "x.devboxlink", "x0", "xy/z", "x.d/e"), manifest.Manifest{}); err != nil {
+		t.Error(err)
+	}
+	for _, m := range []manifest.Manifest{list("x", "x-y", "x/z"), list("x/a/b", "x-y", "x"), list("q/x", "q/x/y/z")} {
+		if checkManifest(m, manifest.Manifest{}) == nil {
+			t.Errorf("accepted %v", m.Entries)
+		}
+		if err := checkManifest(m, m); err != nil {
+			t.Errorf("unchanged clash refused: %v", err)
+		}
+	}
+}

@@ -288,7 +288,7 @@ func TestPrintedCommandsQuoteNames(t *testing.T) {
 		t.Fatal(err)
 	}
 	all := strings.Join(d.Failed, "\n")
-	if strings.Contains(all, "rm "+name) || strings.Contains(all, "> '"+name) || !strings.Contains(all, `rm -- 'l'\''; touch OWNED; #'`) {
+	if strings.Contains(all, "rm "+name) || strings.Contains(all, "> '"+name) || !strings.Contains(all, "cd '"+bob.root+"' && ") || !strings.Contains(all, `rm -- 'l'\''; touch OWNED; #'`) {
 		t.Fatalf("unquoted: %s", all)
 	}
 }

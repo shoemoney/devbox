@@ -235,6 +235,30 @@ func (m mountDowngrade) problem() string {
 	return strings.Join(m.Failed, "; ")
 }
 
+// checkMount is why a prepared mount is not safe any more, or "". It writes
+// nothing: it runs before the user has agreed to anything.
+func checkMount(ctx context.Context, d config.Daemon, scan linkScan, m config.Mount) string {
+	ig, err := scan.ignore(m)
+	if err != nil {
+		return err.Error()
+	}
+	c := transport.New(m.Hub)
+	c.SetBearer(d.Bearer)
+	problems, err := syncer.CheckDowngrade(c.WithContext(ctx), m.Local, m.Share, m.Subpath, ig, scan.guard)
+	if err != nil {
+		return err.Error()
+	}
+	if len(problems) > 0 {
+		return strings.Join(problems, "; ")
+	}
+	if missing, err := scan.missingStubs(m); err != nil {
+		return err.Error()
+	} else if len(missing) > 0 {
+		return "stub files are missing: " + strings.Join(missing, ", ")
+	}
+	return ""
+}
+
 // unpreparedMounts names the mounts of the configuration in dir whose links an
 // old daemon would delete or write through. The marker alone is not proof: the
 // hub may have gained files under a link since, so prepared mounts are checked
@@ -251,10 +275,8 @@ func unpreparedMounts(ctx context.Context, dir string) (left []string, _ error) 
 	for _, m := range d.Mounts {
 		if !syncer.KeepsStubs(m.Local) {
 			left = append(left, m.Local)
-		} else if why := prepareMount(ctx, d, scan, m, false).problem(); why != "" {
+		} else if why := checkMount(ctx, d, scan, m); why != "" {
 			left = append(left, m.Local+": "+why)
-		} else if missing, err := scan.missingStubs(m); err != nil || len(missing) > 0 {
-			left = append(left, m.Local+": stub files are missing")
 		}
 	}
 	return left, nil

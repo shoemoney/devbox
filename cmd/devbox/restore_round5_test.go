@@ -135,7 +135,7 @@ func TestDowngradeNeedsPreparedMounts(t *testing.T) {
 		if err := os.WriteFile(upgrade.PreviousPath(target)+".json", []byte(`{"version":"v2.6.3"}`), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		app := clientApp(func() (clientService, error) { return clientService{}, os.ErrNotExist })
+		app := clientApp(noServices)
 		app.Current, app.Target = "v2.7.0", target
 		cmd := upgrade.Command(app)
 		cmd.SetArgs(args)

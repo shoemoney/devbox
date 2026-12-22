@@ -143,14 +143,13 @@ func linksOnDisk(root string) (links []string, err error) {
 // shellQuote makes a name safe in a command someone pastes.
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
-// PrepareDowngrade writes the identical stub file beside every synced link of a
-// mount, then verifies each. With a client it also covers links that only the hub
-// still lists as links here (ignored, unsyncable or opted out). It is idempotent.
-func PrepareDowngrade(c *transport.Client, root, share, subpath string, ig *ignore.Matcher, guard *secret.Guard) (Downgrade, error) {
+// planDowngrade finds the stubs a mount needs, writing nothing. A nil want
+// means the mount is refused, for the reasons in Failed.
+func planDowngrade(c *transport.Client, root, share, subpath string, ig *ignore.Matcher, guard *secret.Guard) (Downgrade, map[string][]byte, error) {
 	out := Downgrade{Ready: []string{}, Failed: []string{}}
 	list, err := manifest.ListLinks(root, ig, guard)
 	if err != nil {
-		return out, err
+		return out, nil, err
 	}
 	want := map[string][]byte{}
 	for _, l := range list.Synced {
@@ -171,7 +170,7 @@ func PrepareDowngrade(c *transport.Client, root, share, subpath string, ig *igno
 		// writes through any of them.
 		all, err := linksOnDisk(root)
 		if err != nil {
-			return out, err
+			return out, nil, err
 		}
 		links = append(links, all...)
 		for _, l := range list.Skipped {
@@ -181,22 +180,51 @@ func PrepareDowngrade(c *transport.Client, root, share, subpath string, ig *igno
 		links = slices.Compact(links)
 		over, err := hubStubs(c, root, share, subpath, guard, want, links)
 		if err != nil {
-			return out, err
+			return out, nil, err
 		}
 		for _, q := range over {
-			fix := "rm -- " + shellQuote(q) + " (the link only)"
+			fix := "rm -- " + shellQuote(q)
 			if content := want[q+manifest.LinkSuffix]; content != nil {
 				// Keep the link as its stub file, or removing it would delete it everywhere.
 				target, _ := manifest.DecodeLink(content)
 				fix = "printf 'devbox-symlink v1\\n%s\\n' " + shellQuote(target) + " > " + shellQuote(q+manifest.LinkSuffix) + " && rm -- " + shellQuote(q)
 			}
+			// The command names paths inside the mount: go there first.
 			out.Failed = append(out.Failed, q+": the hub holds files under this link, and the old release would write them into its target. "+
-				"next (recommended): "+fix+", then run this again")
+				"next (recommended, removes only the link):\n       cd "+shellQuote(root)+" && "+fix+"\n     then run this again")
 		}
 		if len(over) > 0 {
 			sort.Strings(out.Failed)
-			return out, nil
+			return out, nil, nil
 		}
+	}
+	return out, want, nil
+}
+
+// CheckDowngrade reports why a mount is not safe for a release without symlink
+// sync, as the hub stands now. It only reads.
+func CheckDowngrade(c *transport.Client, root, share, subpath string, ig *ignore.Matcher, guard *secret.Guard) ([]string, error) {
+	out, want, err := planDowngrade(c, root, share, subpath, ig, guard)
+	if err != nil {
+		return nil, err
+	}
+	problems := out.Failed
+	for p, content := range want {
+		if got, err := os.ReadFile(diskPath(root, p)); err != nil || !bytes.Equal(got, content) {
+			problems = append(problems, p+": the stub file is missing or differs")
+		}
+	}
+	sort.Strings(problems)
+	return problems, nil
+}
+
+// PrepareDowngrade writes the identical stub file beside every synced link of a
+// mount, then verifies each. With a client it also covers links that only the hub
+// still lists as links here (ignored, unsyncable or opted out). It is idempotent.
+func PrepareDowngrade(c *transport.Client, root, share, subpath string, ig *ignore.Matcher, guard *secret.Guard) (Downgrade, error) {
+	out, want, err := planDowngrade(c, root, share, subpath, ig, guard)
+	if err != nil || want == nil {
+		return out, err
 	}
 	kept := keptStubs(root)
 	if err := saveKeptStubs(root, kept); err != nil {

@@ -70,12 +70,17 @@ func linksGate(host func() (clientService, error)) *upgrade.Gate {
 			}
 			dirs := []string{own}
 			var left []string
-			if s, err := host(); err == nil {
-				others, unreadable := s.otherConfigs(target, own)
-				dirs = append(dirs, others...)
-				for _, name := range unreadable {
-					left = append(left, "service "+name+" runs this binary and its configuration cannot be read")
-				}
+			var others, unreadable []string
+			s, err := host()
+			if err == nil {
+				others, unreadable, err = s.otherConfigs(target, own)
+			}
+			if err != nil {
+				left = append(left, "other configurations of this binary cannot be ruled out: "+err.Error())
+			}
+			dirs = append(dirs, others...)
+			for _, name := range unreadable {
+				left = append(left, "service "+name+" runs this binary and its configuration cannot be read")
 			}
 			for _, dir := range dirs {
 				bad, err := unpreparedMounts(ctx, dir)
@@ -181,7 +186,10 @@ func (s clientService) prepareForOldDaemon(ctx context.Context, exe string) erro
 	if err != nil {
 		return err
 	}
-	others, unreadable := s.otherConfigs(exe, dir)
+	others, unreadable, err := s.otherConfigs(exe, dir)
+	if err != nil {
+		return err
+	}
 	if len(unreadable) > 0 {
 		return fmt.Errorf("cannot read the configuration of %s", strings.Join(unreadable, ", "))
 	}
