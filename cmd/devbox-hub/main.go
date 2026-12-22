@@ -70,6 +70,7 @@ func main() {
 		deviceCmd(),
 		fsckCmd(),
 		shareCmd(),
+		alertCmd(),
 	)
 	if err := root.Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
@@ -98,6 +99,7 @@ func serveCmd() *cobra.Command {
 	var gcEvery time.Duration
 	var gcKeep int
 	var tailnet tailnetOptions
+	var alerts alertOptions
 	cmd := &cobra.Command{
 		Use:   "serve",
 		Short: "🚀 run the hub server",
@@ -114,6 +116,9 @@ func serveCmd() *cobra.Command {
 				if err := dashboard.ValidateHubURL(dashPublic); err != nil {
 					return fmt.Errorf("--dashboard-public-url: %w; options: 1) provide an http(s) hub API URL (recommended); 2) omit the flag; 3) use the printed tailnet URL", err)
 				}
+			}
+			if err := alerts.parse(); err != nil {
+				return err
 			}
 			var dashNode *tsnet.Server
 			var dashName string
@@ -196,6 +201,8 @@ func serveCmd() *cobra.Command {
 					}()
 				}
 			}
+
+			alerts.start(ctx, srv, d, db, data, cmd.ErrOrStderr())
 
 			// Optional in-process periodic GC: the same mark-and-sweep as the
 			// `gc` subcommand, run on a timer so the hub self-maintains — and, when
@@ -303,6 +310,7 @@ func serveCmd() *cobra.Command {
 	cmd.Flags().IntVar(&gcKeep, "gc-keep", 10, "snapshots to keep per share when --gc-every sweeps")
 	cmd.Flags().StringVar(&metricsToken, "metrics-token", "", "require this token to access /metrics (empty = open)")
 	cmd.Flags().BoolVar(&accessLog, "access-log", false, "log one line per request to stderr (method, path, status, bytes, addr, duration)")
+	alerts.flags(cmd)
 	return cmd
 }
 

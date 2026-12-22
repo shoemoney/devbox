@@ -4,6 +4,8 @@ All notable changes to devbox. Newest first. Dates are release dates.
 
 ## [Unreleased]
 ### Added
+- Alerts when sync breaks: the hub sends a webhook (`--alert-webhook`, JSON, Slack, ntfy or Uptime Kuma) when a box goes offline, a mount keeps failing, or a box or the hub's data disk runs low, and another when it recovers. One message per incident, simultaneous ones grouped, mutable per box and per kind. `devbox-hub alert test` checks a webhook. The dashboard serves `GET /api/alerts`, and `/metrics` adds `devbox_alerts_active` and `devbox_devices_connected`.
+- Clients report health to the hub about once a minute (paused flag, per-mount error and last sync, free disk space; no local paths). Clients against an older hub ask again only once an hour.
 - `devbox-hub device rm <id> --data DIR` deletes a revoked box's record for good. It accepts the short ID `device ls` prints, refuses active or unknown boxes, keeps a private share private even when the removed box was its last assignee, and leaves snapshot and activity history with the bare id.
 - `devbox-hub token --hub <url>` prints the same one-line install, join and background-service command the dashboard shows. Without `--hub` it still prints the bare token.
 - Resource budget harness (`scripts/perf-budget.sh`, method in `docs/resource-budget-method.md`) with blob and watcher benchmarks.

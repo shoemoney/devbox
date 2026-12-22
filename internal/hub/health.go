@@ -1,0 +1,85 @@
+package hub
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+
+	"github.com/shoemoney/devbox/internal/alert"
+	"github.com/shoemoney/devbox/pkg/proto"
+)
+
+// HealthSink receives daemon health reports; alert.Alerter is the implementation.
+type HealthSink interface {
+	Report(device string, r proto.HealthReport)
+	ActiveCount() int
+}
+
+// SetHealthSink must be called before serving requests.
+func (s *Server) SetHealthSink(h HealthSink) *Server { s.health = h; return s }
+
+// StreamingDevices lists the devices with at least one live event stream.
+func (s *Server) StreamingDevices() []string {
+	s.streamMu.Lock()
+	defer s.streamMu.Unlock()
+	out := []string{}
+	for id, streams := range s.streams {
+		if len(streams) > 0 {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+func (s *Server) healthRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("POST "+proto.PathHealth, s.auth(s.handleHealth))
+}
+
+func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request, deviceID string) {
+	if revoked, err := s.db.Revoked(deviceID); err != nil || revoked {
+		writeErr(w, http.StatusUnauthorized, "device revoked")
+		return
+	}
+	var rep proto.HealthReport
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, proto.MaxHealthBytes)).Decode(&rep); err != nil {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			writeErr(w, http.StatusRequestEntityTooLarge, "health report too large")
+			return
+		}
+		writeErr(w, http.StatusBadRequest, "invalid health report")
+		return
+	}
+	_, _ = io.Copy(io.Discard, r.Body)
+	if len(rep.Mounts) > proto.MaxHealthMounts {
+		writeErr(w, http.StatusBadRequest, "too many mounts")
+		return
+	}
+	for i := range rep.Mounts {
+		m := &rep.Mounts[i]
+		m.Share, m.Subpath = alert.Clean(m.Share, 128), alert.Clean(m.Subpath, 256)
+		m.Error = alert.Clean(m.Error, proto.MaxHealthError)
+	}
+	if s.health != nil {
+		s.health.Report(deviceID, rep)
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) writeAlertMetrics(w io.Writer) {
+	active := 0
+	if s.health != nil {
+		active = s.health.ActiveCount()
+	}
+	for _, g := range []struct {
+		name, help string
+		val        int
+	}{
+		{"devbox_alerts_active", "Current unmuted alert incidents.", active},
+		{"devbox_devices_connected", "Devices with a live event stream.", len(s.StreamingDevices())},
+	} {
+		fmt.Fprintf(w, "# HELP %s %s\n# TYPE %s gauge\n%s %d\n", g.name, g.help, g.name, g.name, g.val)
+	}
+}

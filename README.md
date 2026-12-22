@@ -599,6 +599,30 @@ clients generating mixed-size file edits and deletions. It prints its dashboard
 URL; Ctrl-C stops every demo process and removes its data. Set `PORT=8288` for the
 hub and `DASH=8299` (or pass the dashboard port as the first argument).
 
+## 🔔 Alerts
+
+The hub can tell you when sync breaks, and again when it recovers.
+
+```bash
+export DEVBOX_ALERT_WEBHOOK=https://ntfy.sh/your-private-topic   # or --alert-webhook <url>, repeatable
+devbox-hub alert test                                            # send a sample first
+devbox-hub serve --data ./hub-data
+```
+
+| Alert | Starts when |
+|---|---|
+| Box offline (`offline`) | a box that was connected has been gone longer than `--alert-offline-after` (10m) |
+| Mount failing (`mount`) | a mount's error is in more than 2 reports in a row (about 2 minutes) |
+| Low disk (`disk`, `hub-disk`) | a box or the hub's data disk has less than `--alert-disk-free-mb` (1024) free |
+
+- **Formats:** JSON, Slack, ntfy and Uptime Kuma, guessed from the URL; `--alert-format` overrides.
+- **Muting:** `--alert-ignore-device <id or name>` (laptops sleep) and `--alert-ignore-kind <kind>`, both repeatable. A paused box does not count as failing, and revoked boxes never alert.
+- **No storms:** one message per incident, changes within 30 seconds share a message, and nothing is sent for 3 minutes after a hub restart. Incidents are held in memory: an incident still true after a restart is sent once more, one that ended while the hub was down sends no recovery, and a box that has not connected since the restart is not reported offline.
+- **Uptime Kuma:** use a Push monitor URL. The hub reports `up` or `down` every minute, so set the monitor's heartbeat interval to 300 seconds to ride out hub restarts.
+- **Secrets:** the URL is never logged or served. Prefer the environment variable (space-separated for several), which keeps it out of the process list. Redirects are not followed.
+
+The dashboard serves current and recent incidents at `GET /api/alerts`, and `/metrics` has `devbox_alerts_active` and `devbox_devices_connected`. Mount and box-disk alerts need clients of this version; older ones still get offline alerts.
+
 ## ⚙️ Configuration
 
 Machine configuration lives at `$XDG_CONFIG_HOME/devbox`, otherwise
