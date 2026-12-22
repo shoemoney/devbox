@@ -3,6 +3,7 @@ package alert
 import (
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -19,14 +20,12 @@ var (
 	bareUserinfo  = regexp.MustCompile(`[^\s"'/@=]+:[^\s"'/@]+@`)
 	authorization = regexp.MustCompile(`(?i)(authorization["']?\s*[:=]\s*["']?)(?:(?:bearer|basic|token)\s+)?[^\s,;"'<]+`)
 	bearer        = regexp.MustCompile(`(?i)\b(bearer|basic)(\s+)[A-Za-z0-9._~+/=-]{8,}`)
-	// name=value for secret-sounding names. A colon counts only where the name
-	// cannot be ordinary prose: quoted, compound (api_key), password/secret, or
-	// the bare word a header or config line would use.
-	assignment = regexp.MustCompile(`(?i)([\w-]*(?:token|key|password|passwd|pwd|secret|signature|session|sessionid|cookie)\s*=\s*|` +
-		`\b(?:token|key|apikey|api-key|session|cookie)\s*:\s*|` +
-		`["'][\w-]*(?:token|key|password|passwd|pwd|secret|signature)["']\s*:\s*|` +
-		`(?:[\w-]*[_-](?:token|key|secret)|[\w-]*(?:password|passwd|secret))\s*:\s*)` +
-		`("[^"]*"|'[^']*'|[^\s&,;"'}]+)`)
+	// name=value and name: value for any name that plausibly holds a secret.
+	assignment = regexp.MustCompile(`(?i)((?:[\w.-]*(?:token|password|passwd|passphrase|passcode|pwd|secret|signature|` +
+		`credential|creds|cookie|session|auth|(?:api|access|private|secret)[ _-]?key)[\w-]*|[\w.-]*[_.-]key|\bkey|\bsig)` +
+		`["']?)(\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s&,;"'}]+)`)
+	// A name merely ending in "key" is secret-sounding only before "=".
+	keySuffix = regexp.MustCompile(`(?i)([\w-]*key\s*=\s*)("[^"]*"|'[^']*'|[^\s&,;"'}]+)`)
 	// Shapes that are credentials wherever they appear.
 	knownToken = regexp.MustCompile(`\b(?:sk-|gh[pousr]_|github_pat_|xox[abposr]-|AKIA|tk_|eyJ)[A-Za-z0-9_.-]{8,}|\b[0-9a-fA-F]{32,}\b`)
 	word       = regexp.MustCompile(`[A-Za-z0-9_+=-]{20,}`)
@@ -45,7 +44,8 @@ func Scrub(msg string) string {
 	msg = bareUserinfo.ReplaceAllString(msg, redacted+"@")
 	msg = authorization.ReplaceAllString(msg, "${1}"+redacted)
 	msg = bearer.ReplaceAllString(msg, "${1}${2}"+redacted)
-	msg = assignment.ReplaceAllString(msg, "${1}"+redacted)
+	msg = scrubAssignments(msg)
+	msg = keySuffix.ReplaceAllString(msg, "${1}"+redacted)
 	msg = knownToken.ReplaceAllString(msg, redacted)
 	msg = word.ReplaceAllStringFunc(msg, func(s string) string {
 		if looksRandom(s) {
@@ -54,6 +54,35 @@ func Scrub(msg string) string {
 		return s
 	})
 	return localPath.ReplaceAllString(msg, "${1}<path>")
+}
+
+// fileReasons follow a file's name in an error, so what precedes them is a
+// file, not a secret's name.
+var fileReasons = []string{"permission denied", "access is denied", "no such", "not a directory", "is a directory",
+	"file exists", "file name too long", "file too large", "too many", "read-only", "operation not permitted",
+	"input/output", "no space left", "disk quota", "directory not empty", "device or resource", "invalid argument",
+	"the system cannot", "text file busy", "resource temporarily", "cross-device"}
+
+func scrubAssignments(msg string) string {
+	var out strings.Builder
+	done := 0
+	for _, m := range assignment.FindAllStringSubmatchIndex(msg, -1) {
+		start, sep, value := m[0], msg[m[4]:m[5]], msg[m[6]:m[7]]
+		if strings.Contains(value, redacted) {
+			continue
+		}
+		if strings.Contains(sep, ":") {
+			rest := strings.ToLower(msg[m[6]:])
+			isPath := start > 0 && (msg[start-1] == '/' || msg[start-1] == '\\')
+			if isPath || slices.ContainsFunc(fileReasons, func(r string) bool { return strings.HasPrefix(rest, r) }) {
+				continue
+			}
+		}
+		out.WriteString(msg[done:m[6]])
+		out.WriteString(redacted)
+		done = m[7]
+	}
+	return out.String() + msg[done:]
 }
 
 // scrubURL keeps scheme and host, and the path only when it is a hub route.
