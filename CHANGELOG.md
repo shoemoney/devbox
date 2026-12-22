@@ -4,6 +4,11 @@ All notable changes to devbox. Newest first. Dates are release dates.
 
 ## [Unreleased]
 ### Added
+- `devbox upgrade` and `devbox-hub upgrade` replace the running binary with a release asset after checking its SHA-256 (a release without `SHA256SUMS` is refused), keep the old one as `.previous`, restart the installed background service and roll back by themselves if it does not come back. `--check`, `--version vX.Y.Z`, `--release-url`, `--rollback`, `--yes` and `--json`. Nothing upgrades on its own.
+- The hub shows what each box runs: `devbox-hub device ls` (and `--json`) and `GET /api/clients` carry `client_version`, `client_os`, `client_arch` and `update_available`. Boxes on 2.6.3 or older show as unknown. The hub database moves to schema version 10.
+- `devbox doctor` warns when a newer release exists; turn it off with `[update] disable_check = true` in `config.toml`.
+- `devbox-hub version --schema` prints the newest database version that build opens.
+- Releases publish a `VERSION` asset.
 - `devbox-hub device rm <id> --data DIR` deletes a revoked box's record for good. It accepts the short ID `device ls` prints, refuses active or unknown boxes, keeps a private share private even when the removed box was its last assignee, and leaves snapshot and activity history with the bare id.
 - `devbox-hub token --hub <url>` prints the same one-line install, join and background-service command the dashboard shows. Without `--hub` it still prints the bare token.
 - Resource budget harness (`scripts/perf-budget.sh`, method in `docs/resource-budget-method.md`) with blob and watcher benchmarks.

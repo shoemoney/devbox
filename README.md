@@ -436,6 +436,7 @@ probes the host-network API, so it must be replaced for tailnet-only mode.
 | `devbox pause` / `resume` | Pause or resume daemon sync |
 | `devbox status --json` | Inspect device and mount status |
 | `devbox doctor --json` | Diagnose config, connection, and filesystem issues |
+| `devbox upgrade [--check] [--version vX.Y.Z] [--rollback]` | Install a checksum-verified release, or go back ([details](#upgrading)) |
 | `devbox log <share>` | List snapshots |
 | `devbox restore <share> <snapshot> [path]` | Restore a file or share |
 | `devbox deploy <share> <snapshot>` | Pin a mount to a snapshot |
@@ -727,6 +728,35 @@ gated upgrade flow: migration check on a copy, isolated auth smoke, backup,
 binary replacement, live verification, and rollback on failure. Review its host
 settings before running it. For embedded mode, preserve the Tailscale directory
 and the hub service's `--tailscale` arguments during upgrades.
+
+### Upgrading
+
+```sh
+devbox upgrade --check                 # is there a newer release?
+devbox upgrade                         # verify, confirm, swap, restart the service
+devbox upgrade --rollback              # back to the binary it replaced
+devbox-hub upgrade --data ./hub-data   # same for the hub; prints the backup command first
+```
+
+The new binary must match the release's `SHA256SUMS` (a release without that
+file is refused) and must run before it replaces anything. Downloads use HTTPS,
+except from loopback. The old binary stays beside the new one as `.previous`.
+The installed background service is restarted and checked; if it does not come
+back, the old binary is restored. Without a service, restart it yourself
+(`devbox stop`, then `devbox start`). A system-level hub unit needs root to
+restart. Older releases are installed only with `--version`. `--release-url` or
+`DEVBOX_RELEASE_URL` points at a mirror, and `--yes` skips the question.
+Nothing upgrades on its own; `devbox doctor` only tells you, and
+`[update] disable_check = true` in `config.toml` stops that. A Docker hub is
+upgraded by rebuilding the image.
+
+Hub databases only migrate forward. `devbox-hub upgrade --rollback` refuses when
+the database is newer than the previous binary can open. To go back anyway, stop
+the hub, restore the backup taken before the upgrade over `devbox-hub.db`
+(delete its `-wal` and `-shm` files), then roll back. Changes made since that
+backup are lost.
+
+`devbox-hub device ls` shows what version and platform each box runs.
 
 ## 🏗️ Build and release
 

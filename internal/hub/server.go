@@ -180,6 +180,7 @@ func (s *Server) auth(next func(http.ResponseWriter, *http.Request, string)) htt
 		if holder, ok := r.Context().Value(deviceKey).(*string); ok {
 			*holder = deviceID
 		}
+		s.recordClient(deviceID, r)
 		next(w, r, deviceID)
 	}
 }

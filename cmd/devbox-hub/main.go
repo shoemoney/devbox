@@ -54,11 +54,8 @@ func main() {
 		SilenceErrors: true,
 	}
 	root.AddCommand(
-		&cobra.Command{
-			Use:   "version",
-			Short: "print version",
-			Run:   func(c *cobra.Command, _ []string) { fmt.Fprintln(c.OutOrStdout(), "devbox-hub", version) },
-		},
+		versionCmd(),
+		upgradeCmd(),
 		serveCmd(),
 		tokenCmd(),
 		readonlyCmd(),
@@ -1070,10 +1067,11 @@ func deviceCmd() *cobra.Command {
 					Principal string `json:"principal"`
 					LastSeen  int64  `json:"last_seen"`
 					Revoked   bool   `json:"revoked"`
+					clientView
 				}
 				out := make([]deviceView, len(devices))
 				for i, d := range devices {
-					out[i] = deviceView{d.ID, d.Name, d.Principal, d.LastSeen, d.Revoked}
+					out[i] = deviceView{d.ID, d.Name, d.Principal, d.LastSeen, d.Revoked, viewClient(d)}
 				}
 				enc := json.NewEncoder(cmd.OutOrStdout())
 				enc.SetIndent("", "  ")
@@ -1093,7 +1091,7 @@ func deviceCmd() *cobra.Command {
 				if d.LastSeen > 0 {
 					lastSeen = time.Unix(d.LastSeen, 0).UTC().Format(time.RFC3339)
 				}
-				fmt.Fprintf(w, "%-12s %-20s %-20s %s%s\n", id, d.Name, d.Principal, lastSeen, rev)
+				fmt.Fprintf(w, "%-12s %-20s %-20s %s %s%s\n", id, d.Name, d.Principal, lastSeen, viewClient(d), rev)
 			}
 			return nil
 		},
