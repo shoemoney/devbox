@@ -302,9 +302,13 @@ func mountCmd() *cobra.Command {
 }
 
 // loadGuard builds the secret guard with the user's extra_patterns from config.toml,
-// so CLI upload paths block the same secrets the daemon does. Missing settings → defaults only.
+// so CLI upload paths block the same secrets the daemon does. Missing settings → defaults;
+// unreadable settings fail, as in the daemon, so no opt-out is silently lost.
 func loadGuard(dir string) (*secret.Guard, error) {
-	s, _ := config.LoadSettings(dir) // absent/parse-error → zero Settings → default patterns
+	s, err := config.LoadSettings(dir)
+	if err != nil {
+		return nil, fmt.Errorf("reading %s: %w\nnext (recommended): fix config.toml and retry\nor move it aside to run with defaults (symlink sync on)", filepath.Join(dir, "config.toml"), err)
+	}
 	manifest.SetSymlinks(s.Sync.SymlinksOn())
 	return secret.New(s.Secrets.ExtraPatterns)
 }
@@ -539,6 +543,7 @@ func restoreCmd() *cobra.Command {
 				what = share + "/" + onlyPath
 			}
 			fmt.Fprintf(out, "↩️  restored %s -> snapshot %s\n", what, short(res.Snapshot))
+			printUnwritten(out, res.Skipped)
 			return nil
 		},
 	}
@@ -769,6 +774,7 @@ func deployCmd() *cobra.Command {
 
 			out := cmd.OutOrStdout()
 			fmt.Fprintf(out, "🚀 deployed %s -> snapshot %s (%d files) at %s [pinned]\n", share, short(res.Snapshot), res.Written, m.Local)
+			printUnwritten(out, res.Skipped)
 			if !m.ReadOnly {
 				fmt.Fprintln(out, "⚠️  this is a read-write mount; local edits here are now isolated until you re-mount")
 			}
@@ -829,15 +835,16 @@ func startCmd() *cobra.Command {
 }
 
 type statusMount struct {
-	Share        string `json:"share"`
-	Subpath      string `json:"subpath,omitempty"`
-	Local        string `json:"local"`
-	ReadOnly     bool   `json:"readonly"`
-	Pinned       bool   `json:"pinned"`
-	BaseSnapshot string `json:"base_snapshot,omitempty"`
-	LastSyncUnix int64  `json:"last_sync_unix,omitempty"`
-	LastErr      string `json:"last_err,omitempty"`
-	SkippedLinks int    `json:"skipped_links"` // symlinks left out of sync
+	Share             string `json:"share"`
+	Subpath           string `json:"subpath,omitempty"`
+	Local             string `json:"local"`
+	ReadOnly          bool   `json:"readonly"`
+	Pinned            bool   `json:"pinned"`
+	BaseSnapshot      string `json:"base_snapshot,omitempty"`
+	LastSyncUnix      int64  `json:"last_sync_unix,omitempty"`
+	LastErr           string `json:"last_err,omitempty"`
+	SkippedLinks      int    `json:"skipped_links"` // symlinks left out of sync; -1 if unknown
+	SkippedLinksError string `json:"skipped_links_error,omitempty"`
 }
 
 type statusJSON struct {

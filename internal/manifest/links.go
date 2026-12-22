@@ -74,9 +74,13 @@ func UnsafeLink(q, target string) string {
 	}
 	parts := strings.Split(q, "/")
 	base := parts[len(parts)-1]
+	// Any depth: nested mounts keep their hooks in their own .devbox.
+	for _, c := range parts {
+		if isPrivate(c) {
+			return "inside .devbox"
+		}
+	}
 	switch {
-	case isPrivate(parts[0]):
-		return "inside .devbox"
 	case base == ".devignore":
 		return "a .devignore must be a regular file"
 	case strings.HasSuffix(base, LinkSuffix) || strings.HasPrefix(base, ".devbox-tmp-"):
@@ -118,6 +122,13 @@ func UnsafeLink(q, target string) string {
 		}
 	}
 	return ""
+}
+
+// GuardedTarget reports a link whose in-mount target the secret guard blocks.
+// The target must already have passed UnsafeLink.
+func GuardedTarget(guard *secret.Guard, q, target string) bool {
+	to := path.Join(path.Dir(q), target)
+	return guard != nil && to != "." && guard.Blocked(to)
 }
 
 // isPrivate matches .devbox the way case-insensitive and Windows filesystems do.
@@ -171,7 +182,20 @@ func linkEntry(rel string, content []byte) (Entry, []chunk.Chunk, error) {
 	for _, c := range cs {
 		hashes = append(hashes, c.Hash)
 	}
-	return Entry{Path: rel, Mode: stubMode, Size: int64(len(content)), Chunks: hashes}, cs, nil
+	return Entry{Path: rel, Mode: stubMode, Size: int64(len(content)), Chunks: hashes, Stub: true}, cs, nil
+}
+
+// isStubFile reports a regular file that is exactly a stub.
+func isStubFile(p, rel string, size int64) bool {
+	if _, ok := LinkPath(rel); !ok || size > MaxStubSize {
+		return false
+	}
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return false
+	}
+	_, ok := DecodeLink(b)
+	return ok
 }
 
 // SkippedLink is a symlink on disk that is not being synced.
@@ -211,7 +235,7 @@ func SkippedLinks(root string, ig *ignore.Matcher, guard *secret.Guard) ([]Skipp
 		if ig != nil && (ig.Match(rel, false) || ig.Match(rel+LinkSuffix, false)) {
 			return nil
 		}
-		if _, why := syncableLink(root, rel, guard); why != "" {
+		if _, why := SyncedLink(root, rel, ig, guard); why != "" {
 			target, _ := os.Readlink(p)
 			out = append(out, SkippedLink{Path: rel, Target: filepath.ToSlash(target), Reason: why})
 		}
@@ -220,20 +244,37 @@ func SkippedLinks(root string, ig *ignore.Matcher, guard *secret.Guard) ([]Skipp
 	return out, err
 }
 
-// syncableLink applies every send-side rule to the link at q.
-func syncableLink(root, q string, guard *secret.Guard) ([]byte, string) {
-	if !SymlinksEnabled() {
+// SyncedLink is the one rule for "the link at q is synced". Build sends by it,
+// and nothing replaces or removes a link on disk unless it holds: the stub it
+// returns then captures the link completely. Otherwise it says why not.
+func SyncedLink(root, q string, ig *ignore.Matcher, guard *secret.Guard) ([]byte, string) {
+	switch {
+	case !SymlinksEnabled():
 		return nil, "symlink sync is off ([sync] symlinks = false)"
-	}
-	if guard != nil && guard.Blocked(q) {
+	case HasLinkParent(root, q):
+		return nil, "behind a symlinked directory"
+	case guard != nil && (guard.Blocked(q) || guard.Blocked(q+LinkSuffix)):
 		return nil, "blocked by the secret guard"
+	case ig != nil && (ig.Match(q, false) || ig.Match(q+LinkSuffix, false)):
+		return nil, "hidden by .devignore"
 	}
 	content, why := ReadLink(root, q)
 	if why != "" {
 		return nil, why
 	}
-	if _, err := os.Lstat(filepath.Join(root, filepath.FromSlash(q+LinkSuffix))); err == nil {
-		return nil, "a file named " + path.Base(q) + LinkSuffix + " is in the way"
+	if target, _ := DecodeLink(content); GuardedTarget(guard, q, target) {
+		return nil, "the secret guard blocks its target"
+	}
+	// A leftover stub file holding exactly this link is the same entry.
+	stub := filepath.Join(root, filepath.FromSlash(q+LinkSuffix))
+	if info, err := os.Lstat(stub); !os.IsNotExist(err) {
+		var have []byte
+		if err == nil && info.Mode().IsRegular() && info.Size() <= MaxStubSize {
+			have, err = os.ReadFile(stub)
+		}
+		if err != nil || !bytes.Equal(have, content) {
+			return nil, "a file named " + path.Base(q) + LinkSuffix + " is in the way"
+		}
 	}
 	return content, ""
 }

@@ -675,6 +675,16 @@ Mode, or a path already taken by a file or a non-empty directory (both are
 kept). The `.devboxlink` suffix is reserved for this. **Existing links start
 syncing when you upgrade**; set `symlinks = false` first if you do not want that.
 
+A file of your own named `*.devboxlink` is left alone unless its whole content is
+exactly a stub (the line `devbox-symlink v1`, then one safe relative target and a
+newline). Such a file is treated as a stub and **becomes a symlink**, including
+one that existed before you upgraded.
+
+A link is also not synced when the secret guard blocks its target, when
+`.devignore` matches the link or its `.devboxlink` name, or while a different
+file of that name sits beside it. An incoming link never replaces a directory:
+remove the empty directory and the link appears on the next sync.
+
 On macOS, grant the `devbox` binary Full Disk Access when syncing protected
 folders such as Desktop, Documents, Downloads, or iCloud. `devbox doctor` checks
 mount access and reports failures.

@@ -7,6 +7,7 @@ import (
 	"io"
 	"math/rand"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -61,7 +62,7 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 		return PullResult{}, err
 	}
 	res := PullResult{Base: base}
-	rules := linkRules{ig, guard}
+	rules := newLinkRules(ig, guard)
 	convKey := root + "\x00" + share + "\x00" + subpath
 	if head == "" || (head == base && len(w) == 0) {
 		// Nothing to merge, but a box that just gained symlink support still
@@ -182,7 +183,7 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 		if _, isLink := manifest.LinkPath(p); isLink && rank(p) == 2 {
 			finish() // never create links while files are still being written
 		}
-		if ignored(ig, p) {
+		if Ignored(ig, p) {
 			if _, ok := ti[p]; ok {
 				w[p] = true
 			} else if _, ok := bi[p]; ok {
@@ -228,8 +229,8 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 		_, isLink := manifest.LinkPath(p)
 		if isLink && !oursCh && tOK && !oOK {
 			// A link made since the snapshot is a local edit too.
-			if cur, ok, serr := manifest.BuildFile(root, p); serr == nil && ok && !manifest.SameContent(cur, te) {
-				oursCh = true
+			if cur, ok, serr := manifest.BuildFile(root, p); serr == nil && ok {
+				oe, oOK, oursCh = cur, true, true
 			}
 		}
 
@@ -248,6 +249,12 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 			if cur, ok, serr := manifest.BuildFile(root, p); serr == nil && ok && !manifest.SameContent(cur, oe) {
 				oursCh = true
 			}
+		}
+
+		if oursCh && tOK && rules.holdsUnsynced(root, p) {
+			w[p] = true // moving the file aside would let the hub replace the link
+			res.Skipped = append(res.Skipped, p)
+			continue
 		}
 
 		switch {
@@ -408,32 +415,40 @@ func Restore(c *transport.Client, root, share, subpath, snapshot, onlyPath, host
 	if err != nil {
 		return Result{}, err
 	}
-	if _, err := applySnapshot(c, root, subpath, snapshot, onlyPath, ig, guard); err != nil {
+	applied, err := applySnapshot(c, root, subpath, snapshot, onlyPath, ig, guard)
+	if err != nil {
 		// Part of the snapshot may be in place: the captured edits must survive.
 		// (A preflight refusal changed nothing, so it needs no copies.)
 		if errors.Is(err, errRefused) {
 			endangered = nil
 		}
-		for path, data := range endangered {
-			if _, cerr := writeConflictCopy(root, path, data, host, now); cerr != nil {
-				return Result{}, errors.Join(err, cerr)
-			}
-		}
+		return Result{}, errors.Join(err, keepEdits(root, endangered, host, now))
+	}
+	// Before anything else can fail: these bytes exist only in memory.
+	if err := keepEdits(root, endangered, host, now); err != nil {
 		return Result{}, err
 	}
 	if err := clearRestoredWithheld(c, root, share, subpath, snapshot, onlyPath); err != nil {
 		return Result{}, err
 	}
-	for path, data := range endangered {
-		if _, err := writeConflictCopy(root, path, data, host, now); err != nil {
-			return Result{}, err
-		}
-	}
 	head, err := c.Head(share)
 	if err != nil {
 		return Result{}, err
 	}
-	return Push(c, root, share, subpath, ig, guard, head, hk)
+	res, err := Push(c, root, share, subpath, ig, guard, head, hk)
+	res.Skipped = applied.Skipped
+	return res, err
+}
+
+// keepEdits writes every captured edit, however many of them fail.
+func keepEdits(root string, edits map[string][]byte, host string, now int64) error {
+	var errs []error
+	for path, data := range edits {
+		if _, err := writeConflictCopy(root, path, data, host, now); err != nil {
+			errs = append(errs, fmt.Errorf("keeping your edit of %q: %w", path, err))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // clearRestoredWithheld drops pending markers for paths the restore actually
@@ -463,8 +478,9 @@ func clearRestoredWithheld(c *transport.Client, root, share, subpath, snapshot, 
 
 // DeployResult summarizes pinning a mount to a snapshot.
 type DeployResult struct {
-	Snapshot string // the snapshot now applied (== its manifest blob hash)
-	Written  int    // files written from the snapshot
+	Snapshot string   // the snapshot now applied (== its manifest blob hash)
+	Written  int      // entries written from the snapshot
+	Skipped  []string // entries left unwritten because a symlink is kept there
 }
 
 // Deploy rewrites the mounted subtree to match a snapshot WITHOUT pushing — it
@@ -473,54 +489,53 @@ type DeployResult struct {
 // exactly as-is on the hub and history is untouched. The caller pins the mount
 // (config.Mount.Pinned) so the daemon won't live-advance it back to head.
 func Deploy(c *transport.Client, root, subpath, snapshot string, ig *ignore.Matcher, guard *secret.Guard) (DeployResult, error) {
-	n, err := applySnapshot(c, root, subpath, snapshot, "", ig, guard)
-	if err != nil {
-		return DeployResult{}, err
-	}
-	return DeployResult{Snapshot: snapshot, Written: n}, nil
+	return applySnapshot(c, root, subpath, snapshot, "", ig, guard)
 }
 
 // applySnapshot rewrites root to match a snapshot's manifest (filtered+stripped
 // to subpath): writes every entry and, when onlyPath is empty, deletes any local
 // path the snapshot doesn't contain. With onlyPath set, only that one entry is
-// written (no deletes). Returns the number of entries written. A bad onlyPath
+// written (no deletes). The result counts what was written and names what was
+// left unwritten beside a link. A bad onlyPath
 // (not in the snapshot) errors without touching the tree.
-func applySnapshot(c *transport.Client, root, subpath, snapshot, onlyPath string, ig *ignore.Matcher, guard *secret.Guard) (int, error) {
+func applySnapshot(c *transport.Client, root, subpath, snapshot, onlyPath string, ig *ignore.Matcher, guard *secret.Guard) (DeployResult, error) {
+	res := DeployResult{Snapshot: snapshot}
 	full, err := fetchManifest(c, snapshot)
 	if err != nil {
-		return 0, err
+		return res, err
 	}
 	target := filterStrip(full, subpath)
 	idx := indexEntries(target)
-	rules := linkRules{ig, guard}
+	rules := newLinkRules(ig, guard)
 	if _, ok := idx[onlyPath]; onlyPath != "" && !ok {
-		return 0, fmt.Errorf("path %q not in snapshot %s", onlyPath, snapshot)
+		return res, fmt.Errorf("path %q not in snapshot %s", onlyPath, snapshot)
 	}
 	if err := rules.preflight(root, idx, onlyPath); err != nil {
-		return 0, err
+		return res, err
 	}
 
 	if onlyPath != "" {
 		e := idx[onlyPath]
 		if manifest.HasLinkParent(root, e.Path) {
-			return 0, fmt.Errorf("a symlinked directory is in the way of %q", e.Path)
+			return res, fmt.Errorf("a symlinked directory is in the way of %q", e.Path)
 		}
 		if _, err := writeEntry(c, root, e, rules); err != nil {
-			return 0, err
+			return res, err
 		}
-		return 1, nil
+		res.Written = 1
+		return res, nil
 	}
 
 	// Links the snapshot lacks go first, so no file is written through one.
 	before, _, err := manifest.Build(root, ig, guard)
 	if err != nil {
-		return 0, err
+		return res, err
 	}
 	for _, e := range before.Entries {
 		if _, isLink := manifest.LinkPath(e.Path); isLink {
 			if _, keep := idx[e.Path]; !keep {
 				if err := deleteFile(root, e.Path, rules); err != nil {
-					return 0, err
+					return res, err
 				}
 			}
 		}
@@ -532,11 +547,18 @@ func applySnapshot(c *transport.Client, root, subpath, snapshot, onlyPath string
 			continue
 		}
 		if manifest.HasLinkParent(root, e.Path) {
-			continue // kept beside a link the snapshot also has
+			// Only beside a link the snapshot itself has may a file stay
+			// unwritten; anything else must not pass for success.
+			if !linkedInSnapshot(root, e.Path, idx) {
+				return res, fmt.Errorf("a symlinked directory is in the way of %q. Recommended: move the link aside and retry", e.Path)
+			}
+			res.Skipped = append(res.Skipped, e.Path)
+			continue
 		}
 		if _, err := writeEntry(c, root, e, rules); err != nil {
-			return 0, err
+			return res, err
 		}
+		res.Written++
 	}
 	// Delete tracked files present locally but absent from the snapshot. We diff
 	// against manifest.Build (ignore- + secret-guard-filtered) ON PURPOSE: a
@@ -546,24 +568,42 @@ func applySnapshot(c *transport.Client, root, subpath, snapshot, onlyPath string
 	// snapshot) are still removed. ponytail: never lose a byte we didn't sync.
 	local, _, err := manifest.Build(root, ig, guard)
 	if err != nil {
-		return 0, err
+		return res, err
 	}
 	for _, e := range local.Entries {
 		if _, keep := idx[e.Path]; !keep {
 			if err := deleteFile(root, e.Path, rules); err != nil {
-				return 0, err
+				return res, err
 			}
 		}
 	}
 	for _, e := range links {
 		if manifest.HasLinkParent(root, e.Path) {
+			res.Skipped = append(res.Skipped, e.Path)
 			continue
 		}
-		if _, err := writeEntry(c, root, e, rules); err != nil {
-			return 0, err
+		if _, err := writeEntry(c, root, e, rules); errors.Is(err, errLinkClash) {
+			res.Skipped = append(res.Skipped, e.Path)
+			continue
+		} else if err != nil {
+			return res, err
+		}
+		res.Written++
+	}
+	return res, nil
+}
+
+// linkedInSnapshot reports whether the first link above p is in the snapshot.
+func linkedInSnapshot(root, p string, idx map[string]manifest.Entry) bool {
+	parts := strings.Split(p, "/")
+	for i := 1; i < len(parts); i++ {
+		at := strings.Join(parts[:i], "/")
+		if manifest.IsLink(root, at) {
+			_, ok := idx[at+manifest.LinkSuffix]
+			return ok
 		}
 	}
-	return len(target.Entries), nil
+	return false
 }
 
 // MaxConflictRetries bounds how often a sync re-pulls after the hub head moved
@@ -789,6 +829,7 @@ func deleteFile(root, relPath string, rules linkRules) error {
 			if err := os.Remove(diskPath(root, q)); err != nil && !os.IsNotExist(err) {
 				return err
 			}
+			rules.markEmptied(relPath)
 		}
 	}
 	// A link at a plain entry's own path is not that entry.
@@ -799,7 +840,16 @@ func deleteFile(root, relPath string, rules linkRules) error {
 	if os.IsNotExist(err) {
 		return nil
 	}
+	if err == nil {
+		rules.markEmptied(relPath)
+	}
 	return err
+}
+
+func (r linkRules) markEmptied(rel string) {
+	for d := path.Dir(rel); r.emptied != nil && d != "." && d != "/"; d = path.Dir(d) {
+		r.emptied[d] = true
+	}
 }
 
 // safeJoin joins a hub-supplied, slash-separated relative path under root,

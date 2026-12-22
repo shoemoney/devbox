@@ -25,6 +25,9 @@ type Entry struct {
 	Mode   uint32
 	Size   int64
 	Chunks []string
+	// Stub marks a locally read entry whose content is exactly a link stub. It
+	// is never serialized: the manifest shape is shared with older releases.
+	Stub bool `json:"-"`
 }
 
 // Manifest is the sorted set of files comprising a tree's synced state.
@@ -143,10 +146,13 @@ func BuildWithSources(root string, ig *ignore.Matcher, guard *secret.Guard) (Man
 			return nil
 		}
 		if isLink {
-			content, why := syncableLink(root, rel, guard)
+			content, why := SyncedLink(root, rel, ig, guard)
 			virtual := rel + LinkSuffix
-			if why != "" || (ig != nil && ig.Match(virtual, false)) {
+			if why != "" {
 				return nil // listed by SkippedLinks
+			}
+			if _, err := os.Lstat(p + LinkSuffix); err == nil {
+				return nil // the identical stub file is the entry
 			}
 			e, cs, err := linkEntry(virtual, content)
 			if err != nil {
@@ -201,6 +207,7 @@ func BuildWithSources(root string, ig *ignore.Matcher, guard *secret.Guard) (Man
 			Mode:   uint32(info.Mode().Perm()),
 			Size:   info.Size(),
 			Chunks: hashes,
+			Stub:   isStubFile(p, rel, info.Size()),
 		})
 		return nil
 	})
@@ -253,7 +260,7 @@ func BuildFile(root, relPath string) (Entry, bool, error) {
 	for _, c := range cs {
 		hashes = append(hashes, c.Hash)
 	}
-	return Entry{Path: relPath, Mode: uint32(info.Mode().Perm()), Size: info.Size(), Chunks: hashes}, true, nil
+	return Entry{Path: relPath, Mode: uint32(info.Mode().Perm()), Size: info.Size(), Chunks: hashes, Stub: isStubFile(p, relPath, info.Size())}, true, nil
 }
 
 // Marshal returns the manifest's canonical JSON bytes. Build sorts Entries, so
@@ -325,10 +332,11 @@ func index(m Manifest) map[string]Entry {
 // SameContent reports whether two entries have identical size, mode, and chunk
 // list (i.e. the same file content + permissions).
 // A symlink has no mode, and boxes holding its stub as a plain file report
-// whatever their filesystem gives, so mode is not compared for stubs.
+// whatever their filesystem gives, so mode is not compared when either side is
+// known to be a stub (equal chunks then make the other one too). Two entries
+// read from the hub compare mode as usual: rewriting a link for that is harmless.
 func SameContent(a, b Entry) bool {
-	_, stub := LinkPath(a.Path)
-	if a.Size != b.Size || (!stub && a.Mode != b.Mode) || len(a.Chunks) != len(b.Chunks) {
+	if a.Size != b.Size || (!a.Stub && !b.Stub && a.Mode != b.Mode) || len(a.Chunks) != len(b.Chunks) {
 		return false
 	}
 	for i := range a.Chunks {

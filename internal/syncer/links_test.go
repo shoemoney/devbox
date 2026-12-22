@@ -24,14 +24,15 @@ type linkHub struct {
 	boxes int
 }
 
-// box is one device. old simulates a v2.6.3 client: links on disk are invisible
-// to it and stubs are ordinary files (the manifest format is all it shares).
+// box is one device. plain runs this code with symlinks = false, so stubs stay
+// ordinary files: it shows what the manifest format does, not how an older
+// release behaves (cmd/devbox/interop_test.go runs a real one).
 type box struct {
 	h             *linkHub
 	c             *transport.Client
 	root, subpath string
 	name, base    string
-	old           bool
+	plain         bool
 }
 
 func newLinkHub(t *testing.T) *linkHub {
@@ -71,7 +72,7 @@ func (h *linkHub) head(c *transport.Client) string {
 func (b *box) sync() PullResult {
 	t := b.h.t
 	t.Helper()
-	manifest.SetSymlinks(!b.old)
+	manifest.SetSymlinks(!b.plain)
 	defer manifest.SetSymlinks(true)
 	ig, err := LoadIgnore(b.root)
 	if err != nil {
@@ -230,10 +231,10 @@ func TestLinkRoundTrip(t *testing.T) {
 	stable(h, a, b)
 }
 
-func TestLinkOldClientKeepsStubsAndNeverPingPongs(t *testing.T) {
+func TestLinkAsPlainFileRoundTripsAndNeverPingPongs(t *testing.T) {
 	h := newLinkHub(t)
-	a, old := h.box("a"), h.box("old")
-	old.old = true
+	a, old := h.box("a"), h.box("plain")
+	old.plain = true
 	a.write("d/f", "data")
 	a.link("l", "d/f")
 	a.link("dl", "d")
@@ -254,7 +255,7 @@ func TestLinkOldClientKeepsStubsAndNeverPingPongs(t *testing.T) {
 
 	// A fresh old box must not strip anything either.
 	old2 := h.box("old2")
-	old2.old = true
+	old2.plain = true
 	old2.sync()
 	stable(h, a, old, old2)
 
@@ -274,7 +275,7 @@ func TestLinkOldClientKeepsStubsAndNeverPingPongs(t *testing.T) {
 func TestLinkUpgradeConvertsStubs(t *testing.T) {
 	h := newLinkHub(t)
 	a, b, ro := h.box("a"), h.box("b"), h.box("ro")
-	b.old, ro.old = true, true
+	b.plain, ro.plain = true, true
 	a.write("f", "data")
 	a.link("l", "f")
 	a.sync()
@@ -286,7 +287,7 @@ func TestLinkUpgradeConvertsStubs(t *testing.T) {
 	ro.link("l", "f")
 
 	// Upgrade in place: same base, unchanged head.
-	b.old = false
+	b.plain = false
 	b.sync()
 	b.wantLink("l", "f")
 	b.wantGone("l" + sfx)
@@ -301,7 +302,7 @@ func TestLinkUpgradeConvertsStubs(t *testing.T) {
 	if h.head(a.c) != head {
 		t.Fatal("converting stubs must not change the snapshot")
 	}
-	ro.old = false
+	ro.plain = false
 	stable(h, a, b, ro)
 }
 
@@ -385,7 +386,7 @@ func TestLinkConflictsKeepBoth(t *testing.T) {
 func TestMaliciousStubsStayPlainFiles(t *testing.T) {
 	h := newLinkHub(t)
 	evil, b := h.box("evil"), h.box("b")
-	evil.old = true
+	evil.plain = true
 	bad := map[string]string{
 		"abs": "/etc/passwd", "win": `C:\Windows`, "up": "../outside", "sneaky": "d/../..",
 		"meta": ".devbox/hooks", "ignored": "d",
@@ -419,7 +420,7 @@ func TestMaliciousStubsStayPlainFiles(t *testing.T) {
 func TestNothingIsWrittenThroughAHubSuppliedLink(t *testing.T) {
 	h := newLinkHub(t)
 	evil, b := h.box("evil"), h.box("b")
-	evil.old = true
+	evil.plain = true
 	evil.write("keep/a", "a")
 	evil.write("d"+sfx, stub("keep"))
 	evil.sync()
@@ -528,7 +529,7 @@ func TestOptOutKeepsOthersLinks(t *testing.T) {
 	a.sync()
 	off.sync() // on: has a real link
 	off.wantLink("l", "f")
-	off.old = true // then symlinks = false
+	off.plain = true // then symlinks = false
 	off.link("mine", "f")
 	off.sync()
 	off.write("more", "m")
@@ -657,23 +658,37 @@ func TestGuardedLinkPathIsNeitherSentNorCreated(t *testing.T) {
 // than a box holding the link computes. Neither side may churn over it.
 func TestStubModeDoesNotPingPong(t *testing.T) {
 	h := newLinkHub(t)
-	a, old := h.box("a"), h.box("old")
-	old.old = true
+	a, win := h.box("a"), h.box("win")
+	win.plain = true
 	a.write("f", "data")
 	a.write("g", "g")
-	a.link("l", "f")
 	a.sync()
-	old.sync()
-	if err := os.Chmod(diskPath(old.root, "l"+sfx), 0o666); err != nil {
+	win.sync()
+	// The stub reaches the hub with mode 0666 first.
+	win.write("l"+sfx, stub("f"))
+	if err := os.Chmod(diskPath(win.root, "l"+sfx), 0o666); err != nil {
 		t.Fatal(err)
 	}
-	old.sync()
-	stable(h, a, old)
+	win.sync()
+	hubMode := func() uint32 {
+		m, err := fetchManifest(a.c, h.head(a.c))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return indexEntries(m)["l"+sfx].Mode
+	}
+	if got := hubMode(); got != 0o666 {
+		t.Fatalf("hub mode = %o, the case under test needs 666", got)
+	}
+	stable(h, a, win)
 	a.wantLink("l", "f")
+	if got := hubMode(); got != 0o666 {
+		t.Fatalf("hub mode churned to %o", got)
+	}
 	a.link("l", "g")
 	if pr := a.sync(); len(pr.Conflicts) != 0 {
 		t.Fatalf("mode difference made a conflict: %v", pr.Conflicts)
 	}
-	old.sync()
-	old.wantFile("l"+sfx, stub("g"))
+	win.sync()
+	win.wantFile("l"+sfx, stub("g"))
 }
