@@ -384,7 +384,8 @@ func (m *model) sync(b *modelBox, readOnlyDir string) (syncer.PullResult, error)
 			dir := b.disk(readOnlyDir)
 			if info, serr := os.Lstat(dir); serr == nil && info.IsDir() {
 				_ = os.Chmod(dir, 0o555)
-				defer os.Chmod(dir, 0o755)
+				// The sync may rename it (a conflict copy), so restore by walking.
+				defer writableDirs(b.mount.Local)
 			}
 		}
 		m.now++
@@ -399,6 +400,15 @@ func (m *model) sync(b *modelBox, readOnlyDir string) (syncer.PullResult, error)
 		m.published(b)
 	}
 	return pr, err
+}
+
+func writableDirs(root string) {
+	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && d.IsDir() {
+			_ = os.Chmod(p, 0o755)
+		}
+		return nil
+	})
 }
 
 // noteStuck remembers paths the box was told to skip, or had withheld, that
