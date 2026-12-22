@@ -48,3 +48,28 @@ func TestSkippedLinksAreListed(t *testing.T) {
 		t.Fatalf("detail = %q", detail)
 	}
 }
+
+// A config that cannot be read must not silently turn symlink sync back on.
+func TestLoadGuardFailsOnBadConfig(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "config.toml"), []byte("[sync\nsymlinks = false\n"), 0o600)
+	if _, err := loadGuard(dir); err == nil || !strings.Contains(err.Error(), "recommended") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// A scan that fails must not read as "nothing skipped".
+func TestStatusSurfacesLinkScanErrors(t *testing.T) {
+	dir := t.TempDir()
+	m := config.Mount{Share: "s", Local: filepath.Join(dir, "gone")}
+	s := []statusMount{{Share: "s", Local: m.Local}}
+	countSkippedLinks(dir, s, []config.Mount{m})
+	if s[0].SkippedLinks != -1 || s[0].SkippedLinksError == "" {
+		t.Fatalf("status = %+v", s[0])
+	}
+	var out strings.Builder
+	printSkippedLinks(&out, dir, []config.Mount{m})
+	if !strings.Contains(out.String(), "could not check symlinks") || !strings.Contains(out.String(), "recommended") {
+		t.Fatalf("status = %q", out.String())
+	}
+}

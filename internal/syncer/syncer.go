@@ -30,6 +30,7 @@ type Result struct {
 	Conflict bool     // hub rejected the push: device is behind head (pull + reconcile)
 	Vetoed   bool     // a pre-push hook aborted the push
 	Kept     []string // restore only: changed on the hub, local copy left alone (ignored or secret here)
+	Skipped  []string // restore only: entries left unwritten beside a symlink
 }
 
 // Push builds a manifest of root (filtered by ig + guard), uploads any blobs the
@@ -213,7 +214,7 @@ func splice(c *transport.Client, root string, localM manifest.Manifest, subpath,
 		}
 		local := strip(e.Path, subpath)
 		held, behind := heldByLink(root, local, present)
-		hidden := w[local] || ignored(ig, local) || behind
+		hidden := w[local] || Ignored(ig, local) || behind
 		if !blockedSet[local] && (hidden || held) {
 			// Only paths this box cannot see are left pending; a link at the
 			// path itself may be removed, which is then a real delete.

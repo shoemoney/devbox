@@ -27,7 +27,7 @@ func TestUnsafeLink(t *testing.T) {
 		{"a", ".devbox"}, {"a", ".devbox/hooks"}, {"a", ".DevBox/x"}, {"a", ".devbox./x"},
 		{"d/a", "../.devbox/x"}, {"a", "up/.devbox/hooks"}, {"a", "x\ny"}, {"a", "x\x00"},
 		{".devbox/a", "b"}, {"../a", "b"}, {"/a", "b"}, {".devignore", "b"}, {"d/.devignore", "b"},
-		{"a" + LinkSuffix, "b"}, {".", "b"}, {"..", "b"}, {"d/", "b"},
+		{"a" + LinkSuffix, "b"}, {"a/.devbox/x", "../../t"}, {"a/b/.DevBox./x", "../../../c"}, {".", "b"}, {"..", "b"}, {"d/", "b"},
 	}
 	for _, c := range unsafe {
 		if UnsafeLink(c[0], c[1]) == "" {

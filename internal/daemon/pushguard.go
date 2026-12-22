@@ -96,7 +96,7 @@ func (g *Guard) Scan(c *transport.Client, m config.Mount, parent string, ig *ign
 			p = strings.TrimPrefix(p, m.Subpath+"/")
 		}
 		total++
-		if have[p] || ig.Match(p, false) || syncer.HiddenByLink(m.Local, p, have) {
+		if have[p] || syncer.Ignored(ig, p) || syncer.HiddenByLink(m.Local, p, have) {
 			continue
 		}
 		missing = append(missing, p)

@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io/fs"
 	"math/rand"
 	"os"
 	"path"
@@ -34,10 +35,17 @@ var symlink = os.Symlink
 type linkRules struct {
 	ig    *ignore.Matcher
 	guard *secret.Guard
+	// emptied holds the directories this operation deleted files from. Only
+	// those may be pruned to make room for a link.
+	emptied map[string]bool
 }
 
-// ignored extends .devignore to stubs: a rule hiding "foo" hides the link "foo".
-func ignored(ig *ignore.Matcher, p string) bool {
+func newLinkRules(ig *ignore.Matcher, guard *secret.Guard) linkRules {
+	return linkRules{ig, guard, map[string]bool{}}
+}
+
+// Ignored extends .devignore to stubs: a rule hiding "foo" hides the link "foo".
+func Ignored(ig *ignore.Matcher, p string) bool {
 	if ig == nil {
 		return false
 	}
@@ -50,14 +58,22 @@ func diskPath(root, rel string) string { return filepath.Join(root, filepath.Fro
 // ownLink reports whether the link at q is one devbox may replace or remove,
 // because its content is fully captured by a stub entry.
 func (r linkRules) ownLink(root, q string) bool {
-	if !manifest.SymlinksEnabled() || !manifest.IsLink(root, q) || (r.guard != nil && r.guard.Blocked(q)) {
+	if !manifest.IsLink(root, q) {
 		return false
 	}
-	if r.ig != nil && r.ig.Match(q, false) {
-		return false
-	}
-	_, why := manifest.ReadLink(root, q)
+	_, why := manifest.SyncedLink(root, q, r.ig, r.guard)
 	return why == ""
+}
+
+// holdsUnsynced reports a stub file with a link beside it that the file keeps
+// from syncing. Moving or replacing the file would expose the link.
+func (r linkRules) holdsUnsynced(root, p string) bool {
+	q, ok := manifest.LinkPath(p)
+	if !ok || !manifest.IsLink(root, q) || r.ownLink(root, q) {
+		return false
+	}
+	info, err := os.Lstat(diskPath(root, p))
+	return err == nil && info.Mode().IsRegular()
 }
 
 // wanted returns the target if this stub content should become a link at q.
@@ -66,7 +82,7 @@ func (r linkRules) wanted(q string, content []byte) (string, bool) {
 	if !ok || !manifest.SymlinksEnabled() || manifest.UnsafeLink(q, target) != "" {
 		return "", false
 	}
-	if (r.guard != nil && r.guard.Blocked(q)) || (r.ig != nil && r.ig.Match(q, false)) {
+	if (r.guard != nil && r.guard.Blocked(q)) || manifest.GuardedTarget(r.guard, q, target) || (r.ig != nil && r.ig.Match(q, false)) {
 		return "", false
 	}
 	return target, true
@@ -90,8 +106,7 @@ func (r linkRules) placeLink(root, q, target string) bool {
 	case err != nil:
 		return false
 	case info.IsDir():
-		// An empty directory left behind by deletions holds nothing to lose.
-		if !removeEmptyDirs(dst) {
+		if !r.pruneEmptied(root, q) {
 			return false
 		}
 	case r.ownLink(root, q):
@@ -110,17 +125,45 @@ func (r linkRules) placeLink(root, q, target string) bool {
 	return symlink(target, dst) == nil // fails rather than replaces
 }
 
-func removeEmptyDirs(dir string) bool {
-	entries, err := os.ReadDir(dir)
+// pruneEmptied removes the directory tree at q if it holds no files and every
+// directory in it was emptied by this operation: a directory being replaced by a
+// link. Any other empty directory is local state and stays.
+func (r linkRules) pruneEmptied(root, q string) bool {
+	var dirs []string
+	err := filepath.WalkDir(diskPath(root, q), func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(root, p)
+		if err != nil || !d.IsDir() || !r.emptied[filepath.ToSlash(rel)] {
+			return errLinkClash
+		}
+		dirs = append(dirs, p)
+		return nil
+	})
 	if err != nil {
 		return false
 	}
-	for _, e := range entries {
-		if !e.IsDir() || !removeEmptyDirs(filepath.Join(dir, e.Name())) {
+	for i := len(dirs) - 1; i >= 0; i-- {
+		if os.Remove(dirs[i]) != nil {
 			return false
 		}
 	}
-	return os.Remove(dir) == nil
+	return true
+}
+
+// emptyTree reports a directory holding nothing but directories.
+func emptyTree(dir string) bool {
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() {
+		return false
+	}
+	return filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil || !d.IsDir() {
+			return errLinkClash
+		}
+		return nil
+	}) == nil
 }
 
 // writeLink materialises a stub entry. done is false when the entry should be
@@ -145,7 +188,15 @@ func writeLink(c *transport.Client, root string, e manifest.Entry, r linkRules) 
 		return true, false, fmt.Errorf("file size differs from manifest: %s", e.Path)
 	}
 	target, ok := r.wanted(q, content)
-	if !ok || !r.placeLink(root, q, target) {
+	if !ok {
+		return false, false, nil
+	}
+	if !r.placeLink(root, q, target) {
+		// An empty local directory is neither removed nor shadowed: the entry
+		// stays pending until the user clears it.
+		if emptyTree(diskPath(root, q)) {
+			return true, true, errLinkClash
+		}
 		return false, false, nil
 	}
 	// The link now represents the entry; a leftover plain stub would shadow it.
@@ -172,12 +223,11 @@ func (r linkRules) makeWay(root, rel string) error {
 	if why != "" {
 		return errLinkClash
 	}
+	// ownLink has already refused any stub path that is not absent or an
+	// identical regular file, without following it.
 	stub := diskPath(root, rel+manifest.LinkSuffix)
-	if old, err := os.ReadFile(stub); err == nil && bytes.Equal(old, content) {
-		return nil
-	}
 	if _, err := os.Lstat(stub); !os.IsNotExist(err) {
-		return errLinkClash
+		return err
 	}
 	return atomicWrite(stub, content, 0o644)
 }
@@ -191,7 +241,7 @@ func (r linkRules) convertStubs(root string, entries []manifest.Entry) {
 	}
 	for _, e := range entries {
 		q, ok := manifest.LinkPath(e.Path)
-		if !ok || e.Size > manifest.MaxStubSize || manifest.HasLinkParent(root, e.Path) || ignored(r.ig, e.Path) {
+		if !ok || e.Size > manifest.MaxStubSize || manifest.HasLinkParent(root, e.Path) || Ignored(r.ig, e.Path) {
 			continue
 		}
 		p := diskPath(root, e.Path)
@@ -274,9 +324,14 @@ func writeConflictLink(root, cp, suffix string, data []byte) bool {
 }
 
 // flatName keeps a conflict copy at the mount root when its directory has since
-// become a link, which devbox does not write through.
+// become a link (devbox does not write through one) or a file.
 func flatName(root, rel string) string {
-	if !manifest.HasLinkParent(root, rel) {
+	blocked := manifest.HasLinkParent(root, rel)
+	for d := path.Dir(rel); !blocked && d != "." && d != "/"; d = path.Dir(d) {
+		info, err := os.Lstat(diskPath(root, d))
+		blocked = err == nil && !info.IsDir()
+	}
+	if !blocked {
 		return rel
 	}
 	return strings.ReplaceAll(path.Clean(rel), "/", "_")
@@ -297,7 +352,7 @@ func (r linkRules) preflight(root string, target map[string]manifest.Entry, only
 				continue
 			}
 			_, kept := target[at+manifest.LinkSuffix]
-			if only == "" && (r.ownLink(root, at) || kept) {
+			if only == "" && (r.ownLink(root, at) || (kept && i < len(parts))) {
 				break // removed first, or deliberately kept beside the files
 			}
 			if i == len(parts) && r.ownLink(root, at) {

@@ -148,6 +148,7 @@ func TestRestoreRetriesWhenAPushRaces(t *testing.T) {
 			want["racing.txt"] = "racing\n"
 		}
 		wantTree(t, h.files(), want)
+		wantTree(t, tree(t, bob.root), map[string]string{"a.txt": "a-v1\n"})
 		bob.sync()
 		alice.sync()
 		wantTree(t, tree(t, bob.root), h.files())
@@ -317,6 +318,8 @@ func TestRestoreWhileTheMountIsSyncing(t *testing.T) {
 		}
 		guard := newGuard(t)
 		base := bob.base
+		// Bytes that exist only on this box, on a path the restore rewrites or deletes.
+		bob.write("draft", "unsynced\n")
 		done := make(chan error, 1)
 		go func() {
 			var err error
@@ -335,6 +338,15 @@ func TestRestoreWhileTheMountIsSyncing(t *testing.T) {
 		if err := <-done; err != nil {
 			t.Fatal(err)
 		}
+		if only == "" && !holds(t, bob.root, "unsynced\n") {
+			t.Fatalf("round %d: the unsynced edit is gone right after the restore", round)
+		}
+		if only != "" && !holds(t, bob.root, "unsynced\n") {
+			t.Fatalf("round %d: an edit outside the restored path is gone", round)
+		}
+		if got := readFile(t, bob.root, "f00"); got != "v1\n" {
+			t.Fatalf("round %d: local f00 = %q right after the restore", round, got)
+		}
 		bob.base = base
 		bob.sync()
 		bob.sync()
@@ -342,10 +354,10 @@ func TestRestoreWhileTheMountIsSyncing(t *testing.T) {
 		if got["f00"] != "v1\n" {
 			t.Fatalf("round %d: f00 = %q, want the restored v1", round, got["f00"])
 		}
-		if only != "" && (got["f01"] != "v2\n" || got["extra"] != "e\n") {
+		if only != "" && (got["draft"] != "unsynced\n" || got["f01"] != "v2\n" || got["extra"] != "e\n") {
 			t.Fatalf("round %d: other paths changed: %q", round, got)
 		}
-		if only == "" && got["f19"] != "v1\n" {
+		if only == "" && got["f18"] != "v1\n" {
 			t.Fatalf("round %d: f19 = %q", round, got["f19"])
 		}
 		wantTree(t, tree(t, bob.root), got)
