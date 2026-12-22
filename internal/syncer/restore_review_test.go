@@ -183,9 +183,7 @@ func TestRestoreLinkDirectoryLinkHasNoStub(t *testing.T) {
 }
 
 func TestRestoreAbortsOnIgnoreError(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root reads anything")
-	}
+	unixPermissions(t)
 	h := newLinkHub(t)
 	alice, bob := h.box("alice"), h.box("bob")
 	alice.write("a.txt", "a\n")

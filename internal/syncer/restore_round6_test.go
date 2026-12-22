@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/shoemoney/devbox/internal/chunk"
+	"github.com/shoemoney/devbox/internal/hooks"
 	"github.com/shoemoney/devbox/internal/ignore"
 	"github.com/shoemoney/devbox/internal/manifest"
 	"github.com/shoemoney/devbox/pkg/proto"
@@ -323,4 +324,74 @@ func TestWindowsSpellingsOfDevboxAreRefusedEverywhere(t *testing.T) {
 			t.Errorf("%q refused: %v", p, err)
 		}
 	}
+}
+
+// A link this box ignores is still one the old release writes through.
+func TestDowngradeSeesIgnoredLinks(t *testing.T) {
+	h := newLinkHub(t)
+	alice, bob := h.box("alice"), h.box("bob")
+	alice.write("assets/logo", "l\n")
+	alice.write("deep/dir/f", "f\n")
+	alice.sync()
+	bob.write(".devignore", "*.devboxlink\nhidden\n")
+	bob.write("data/x", "x\n")
+	bob.link("assets", "data")
+	bob.write("deep/x", "x")
+	os.RemoveAll(diskPath(bob.root, "deep"))
+	if err := os.Symlink(t.TempDir(), diskPath(bob.root, "deep")); err != nil {
+		t.Skip(err)
+	}
+	d, err := PrepareDowngrade(bob.c, bob.root, "s", "", mustIgnore(t, bob.root), newGuard(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := strings.Join(d.Failed, "\n")
+	if !strings.Contains(all, "assets:") || !strings.Contains(all, "deep:") {
+		t.Fatalf("not refused: %+v", d)
+	}
+}
+
+// The pre-push hook sees the head the restore is really built on.
+func TestRestoreHookRunsAgainWhenTheHeadMoves(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell hook")
+	}
+	_, alice, v1 := twoVersions(t)
+	h := alice.h
+	bob := h.box("bob")
+	bob.sync()
+	seen := filepath.Join(t.TempDir(), "seen")
+	writeFile(t, bob.root, ".devbox/hooks/pre-push", "#!/bin/sh\necho \"$DEVBOX_SNAPSHOT\" >>"+seen+"\n")
+	os.Chmod(diskPath(bob.root, ".devbox/hooks/pre-push"), 0o755)
+	moved := false
+	h.fail = func(r *http.Request) bool {
+		// Someone pushes between the hook's approval and the restore.
+		if !moved && r.URL.Path == proto.PathHead && fileExists(seen) {
+			moved = true
+			alice.write("new", "new\n")
+			alice.sync()
+		}
+		return false
+	}
+	before := h.head(bob.c)
+	_, err := Restore(bob.c, bob.root, "s", "", bob.base, v1, "", "bob", 9, mustIgnore(t, bob.root), newGuard(t), hooks.New(bob.root, "s", "bob", h.url))
+	h.fail = nil
+	if err != nil {
+		t.Fatal(err)
+	}
+	ran := strings.Fields(string(mustRead(t, seen)))
+	if !moved || len(ran) != 2 || ran[0] != before || ran[1] == before {
+		t.Fatalf("moved=%v, hook saw %v", moved, ran)
+	}
+}
+
+func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
+
+func mustRead(t *testing.T, p string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
 }

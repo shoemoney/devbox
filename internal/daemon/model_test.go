@@ -611,10 +611,11 @@ func (m *model) disturbed(b *modelBox, command func()) {
 func (m *model) killed(b *modelBox, n int, command func()) {
 	frozen := m.t.TempDir()
 	calls, dead := 0, false
+	var frozeErr error
 	syncer.ApplyStep = func() {
 		if calls++; calls == n {
 			dead = true
-			freezeTree(b.mount.Local, frozen)
+			frozeErr = freezeTree(b.mount.Local, frozen)
 		}
 	}
 	command()
@@ -623,8 +624,7 @@ func (m *model) killed(b *modelBox, n int, command func()) {
 		return
 	}
 	m.log = append(m.log, fmt.Sprintf("  killed before change %d, then %s syncs", n, b.name))
-	emptyDir(b.mount.Local)
-	copyTree(frozen, b.mount.Local)
+	m.restoreFrozen(b, frozen, frozeErr)
 	if snap, ok, _ := syncer.Unpin(b.mount.Local, "s", ""); ok {
 		b.base = snap
 	}

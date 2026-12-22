@@ -6,8 +6,10 @@ package daemon
 // is what turns a half-applied pull into apparent local edits.
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -59,40 +61,51 @@ func (f *fault) disarm() bool {
 	return f.tripped
 }
 
-// copyTree copies files, links and directories; temp files may vanish mid-copy.
-func copyTree(from, to string) {
-	_ = filepath.WalkDir(from, func(p string, d os.DirEntry, err error) error {
-		if err != nil {
+// copyTree copies files, links and directories. Temp files may vanish mid-copy;
+// any other failure is reported, or a scenario would run on half a tree.
+func copyTree(from, to string) error {
+	return filepath.WalkDir(from, func(p string, d os.DirEntry, err error) error {
+		if err == nil {
+			err = copyOne(from, to, p, d)
+		}
+		if errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
-		rel, _ := filepath.Rel(from, p)
-		dst := filepath.Join(to, rel)
-		switch {
-		case d.IsDir():
-			_ = os.MkdirAll(dst, 0o755)
-		case d.Type()&os.ModeSymlink != 0:
-			if target, err := os.Readlink(p); err == nil {
-				_ = os.Symlink(target, dst)
-			}
-		default:
-			in, err := os.Open(p)
-			if err != nil {
-				return nil
-			}
-			defer in.Close()
-			info, err := in.Stat()
-			if err != nil {
-				return nil
-			}
-			out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, info.Mode().Perm())
-			if err != nil {
-				return nil
-			}
-			defer out.Close()
-			_, _ = io.Copy(out, in)
-		}
-		return nil
+		return err
 	})
+}
+
+func copyOne(from, to, p string, d os.DirEntry) error {
+	rel, err := filepath.Rel(from, p)
+	if err != nil {
+		return err
+	}
+	dst := filepath.Join(to, rel)
+	switch {
+	case d.IsDir():
+		return os.MkdirAll(dst, 0o755)
+	case d.Type()&os.ModeSymlink != 0:
+		target, err := os.Readlink(p)
+		if err != nil {
+			return err
+		}
+		return os.Symlink(target, dst)
+	}
+	in, err := os.Open(p)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	info, err := in.Stat()
+	if err != nil {
+		return err
+	}
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, info.Mode().Perm())
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(out, in)
+	return errors.Join(err, out.Close())
 }
 
 func emptyDir(dir string) {
@@ -104,14 +117,16 @@ func emptyDir(dir string) {
 
 // freezeTree takes a copy of one instant. The client keeps working while the
 // copy runs, so it repeats until the tree held still around it.
-func freezeTree(from, to string) {
+func freezeTree(from, to string) error {
 	for {
 		before := fingerprint(from)
 		emptyDir(to)
-		copyTree(from, to)
+		if err := copyTree(from, to); err != nil {
+			return err
+		}
 		time.Sleep(2 * time.Millisecond)
 		if fingerprint(from) == before && fingerprint(to) == before {
-			return
+			return nil
 		}
 	}
 }
@@ -144,10 +159,11 @@ func (m *model) faultySync(b *modelBox) {
 	frozen := m.t.TempDir()
 	m.log = append(m.log, b.name+" syncs with fault: "+[]string{"network lost after request ", "killed at request ", "base never saved "}[kind]+string(rune('0'+after)))
 	m.check(b, false, func() {
+		var frozeErr error
 		if kind < 2 {
 			var freeze func()
 			if kind == 1 {
-				freeze = func() { freezeTree(b.mount.Local, frozen) }
+				freeze = func() { frozeErr = freezeTree(b.mount.Local, frozen) }
 			}
 			m.fault.arm(b.bearer, after, freeze)
 		}
@@ -157,8 +173,7 @@ func (m *model) faultySync(b *modelBox) {
 		m.noteSkipped(b, pr)
 		switch {
 		case kind == 1 && tripped: // nothing after that moment happened
-			emptyDir(b.mount.Local)
-			copyTree(frozen, b.mount.Local)
+			m.restoreFrozen(b, frozen, frozeErr)
 		case kind == 2: // the base is lost
 		case err == nil:
 			b.base = base
@@ -194,4 +209,12 @@ func (m *model) revert(snapshot string) {
 	m.land(head, man) // an old head may hold what a push may no longer add
 	m.log = append(m.log, "  the hub returns to an earlier head")
 	m.head()
+}
+
+// restoreFrozen puts b's disk back as it was at the moment of the kill.
+func (m *model) restoreFrozen(b *modelBox, frozen string, froze error) {
+	emptyDir(b.mount.Local)
+	if err := errors.Join(froze, copyTree(frozen, b.mount.Local)); err != nil {
+		m.failf("copying the frozen tree of %s: %v", b.name, err)
+	}
 }

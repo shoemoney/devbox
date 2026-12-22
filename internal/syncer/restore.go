@@ -39,6 +39,19 @@ import (
 // Nothing else on this box is pushed or pulled. The next sync does that, merging
 // from the unchanged base. A bad onlyPath errors without changing anything.
 func Restore(c *transport.Client, root, share, subpath, base, snapshot, onlyPath, host string, now int64, ig *ignore.Matcher, guard *secret.Guard, hk *hooks.Runner) (Result, error) {
+	for attempt := 0; ; attempt++ {
+		res, err := restoreOnce(c, root, share, subpath, base, snapshot, onlyPath, host, now, ig, guard, hk)
+		// The head moved past what the pre-push hook saw: ask it again.
+		if !errors.Is(err, errHeadMoved) || attempt == MaxConflictRetries {
+			return res, err
+		}
+		time.Sleep(ConflictBackoff(attempt))
+	}
+}
+
+var errHeadMoved = errors.New("the hub head kept moving past what the pre-push hook approved. Recommended: run the same restore again. Or 'devbox pause' the busy boxes first")
+
+func restoreOnce(c *transport.Client, root, share, subpath, base, snapshot, onlyPath, host string, now int64, ig *ignore.Matcher, guard *secret.Guard, hk *hooks.Runner) (Result, error) {
 	full, err := fetchManifest(c, snapshot)
 	if err != nil {
 		return Result{}, err
@@ -67,11 +80,13 @@ func Restore(c *transport.Client, root, share, subpath, base, snapshot, onlyPath
 		paths = append(paths, p)
 	}
 	sort.Strings(paths)
+	approved := func(string) bool { return true }
 	if hk.Has(hooks.PrePush) {
 		parent, err := c.Head(share)
 		if err != nil {
 			return Result{}, err
 		}
+		approved = func(head string) bool { return head == parent }
 		if err := hk.Run(hooks.PrePush, paths, parent); err != nil {
 			return Result{Vetoed: true}, fmt.Errorf("a pre-push hook vetoed the restore, nothing was changed. Recommended: check .devbox/hooks/pre-push and retry: %w", err)
 		}
@@ -166,7 +181,7 @@ func Restore(c *transport.Client, root, share, subpath, base, snapshot, onlyPath
 	if err != nil {
 		return Result{}, err
 	}
-	res, parent, err := commitRestore(c, root, share, subpath, target, onlyPath, hidden, rules)
+	res, parent, err := commitRestore(c, root, share, subpath, target, onlyPath, hidden, rules, approved)
 	if errors.Is(err, errUnconfirmed) {
 		// It may have landed, or still land: the marks stay.
 		return Result{}, fmt.Errorf("%w. This box's files were not changed. "+
@@ -401,11 +416,14 @@ func movedUnderfoot(err error) bool {
 
 // commitRestore pushes the current head with the restored entries put in, and
 // recomputes it if another push lands first. It returns the head it built on.
-func commitRestore(c *transport.Client, root, share, subpath string, target map[string]manifest.Entry, onlyPath string, hidden func(string) bool, rules linkRules) (Result, string, error) {
+func commitRestore(c *transport.Client, root, share, subpath string, target map[string]manifest.Entry, onlyPath string, hidden func(string) bool, rules linkRules, approved func(string) bool) (Result, string, error) {
 	for attempt := 0; attempt < MaxConflictRetries; attempt++ {
 		parent, err := c.Head(share)
 		if err != nil {
 			return Result{}, "", err
+		}
+		if !approved(parent) {
+			return Result{}, "", errHeadMoved
 		}
 		var head manifest.Manifest
 		if parent != "" {

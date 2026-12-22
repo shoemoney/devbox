@@ -133,9 +133,7 @@ func TestGuardedHubFileIsNeitherTakenNorScrubbed(t *testing.T) {
 // A pull that cannot record its state must not apply anything: a deletion it
 // applied and forgot is pushed as the user's own once the head returns.
 func TestPullThatCannotRecordStateChangesNothing(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("needs a non-root user")
-	}
+	unixPermissions(t)
 	h := newLinkHub(t)
 	a, b := h.box("a"), h.box("b")
 	a.write("d/old", "old")

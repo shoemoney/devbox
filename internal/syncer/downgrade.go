@@ -8,8 +8,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -117,6 +119,27 @@ type Downgrade struct {
 	Failed []string `json:"failed"` // "path: reason"
 }
 
+// linksOnDisk names every symlink in the mount, without following any.
+func linksOnDisk(root string) (links []string, err error) {
+	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() && d.Name() == ".devbox" {
+			return filepath.SkipDir
+		}
+		if d.Type()&(fs.ModeSymlink|fs.ModeIrregular) != 0 {
+			rel, err := filepath.Rel(root, p)
+			if err != nil {
+				return err
+			}
+			links = append(links, filepath.ToSlash(rel))
+		}
+		return nil
+	})
+	return links, err
+}
+
 // shellQuote makes a name safe in a command someone pastes.
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
@@ -144,9 +167,18 @@ func PrepareDowngrade(c *transport.Client, root, share, subpath string, ig *igno
 		for _, l := range list.Synced {
 			links = append(links, l.Path)
 		}
+		// Every link on disk, ignored and guarded ones too: the old release
+		// writes through any of them.
+		all, err := linksOnDisk(root)
+		if err != nil {
+			return out, err
+		}
+		links = append(links, all...)
 		for _, l := range list.Skipped {
 			links = append(links, l.Path)
 		}
+		slices.Sort(links)
+		links = slices.Compact(links)
 		over, err := hubStubs(c, root, share, subpath, guard, want, links)
 		if err != nil {
 			return out, err

@@ -233,9 +233,7 @@ func TestManifestModesKeepOnlyPermissionBits(t *testing.T) {
 // A folder the apply replaced comes back as a folder, and nothing is written
 // through the link or over the file that took its place.
 func TestRollbackRestoresAReplacedFolder(t *testing.T) {
-	if os.Getuid() == 0 {
-		t.Skip("root ignores folder permissions")
-	}
+	unixPermissions(t)
 	for _, kind := range []string{"link", "file"} {
 		h := newLinkHub(t)
 		alice := h.box("alice")
@@ -304,9 +302,7 @@ func TestCleanRollbackLeavesNoConflictCopies(t *testing.T) {
 }
 
 func TestFailedRollbackKeepsItsStagingFolder(t *testing.T) {
-	if os.Getuid() == 0 {
-		t.Skip("root ignores folder permissions")
-	}
+	unixPermissions(t)
 	_, alice, v1 := twoVersions(t)
 	dir := diskPath(alice.root, "a")
 	failSecondWrite(t, func() { os.Chmod(dir, 0o555) })
