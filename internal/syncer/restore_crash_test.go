@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/shoemoney/devbox/internal/manifest"
 )
 
 // killAt stops the apply at its nth step the way a kill would: the tree freezes
@@ -189,5 +191,47 @@ func TestRestoreRemovalSurvivesAStaleDaemonBase(t *testing.T) {
 	bob.sync()
 	if got := h.paths(bob); got != "a x" {
 		t.Fatalf("head = %q", got)
+	}
+}
+
+// Only what an apply changes is recorded as its own: an older "removed" note on
+// an untouched path must not come back to life. (Found by the model test.)
+func TestApplyDoesNotReviveOldJournalEntries(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, ".devbox"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	entry := func(p string) manifest.Entry {
+		return manifest.Entry{Path: p, Size: 1, Chunks: []string{p}}
+	}
+	old := map[string]manifest.Entry{"gone": entry("gone")}
+	finish, _, err := beginApply(root, "s", "", "b", old, nil)
+	if err == nil {
+		err = finish()
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	j, err := loadJournal(root, "s", "", "b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := j.reconciled(root, "s", ""); err != nil { // a pull brought "gone" back
+		t.Fatal(err)
+	}
+	now := map[string]manifest.Entry{"gone": entry("gone"), "new": entry("new")}
+	if finish, _, err = beginApply(root, "s", "", "b", old, now); err == nil {
+		err = finish()
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j, err = loadJournal(root, "s", "", "b"); err != nil {
+		t.Fatal(err)
+	}
+	base := map[string]manifest.Entry{"gone": entry("gone")}
+	j.rebase(base, now, func(string) bool { return false })
+	if _, ok := base["gone"]; !ok || j.Done["gone"] || j.Ours["gone"] {
+		t.Fatalf("the old note on an untouched path was revived: base %v done %v", base, j.Done)
 	}
 }

@@ -164,25 +164,28 @@ func beginApply(root, share, subpath, base string, current, target map[string]ma
 	if err != nil {
 		return nil, nil, err
 	}
+	// Only what this apply changes is its own.
+	var changed []string
 	for p := range unionKeys(current, target) {
-		delete(j.Done, p)
+		c, cOK := current[p]
+		t, tOK := target[p]
+		if cOK != tOK || (cOK && !sameBytes(c, t)) {
+			changed = append(changed, p)
+			delete(j.Done, p)
+		}
 	}
 	if err := j.record(root, share, subpath, current, target); err != nil {
 		return nil, nil, err
 	}
-	for p := range unionKeys(current, target) {
-		if len(j.Changed[p]) > 0 {
-			j.Ours[p] = true
-		}
+	for _, p := range changed {
+		j.Ours[p] = true
 	}
 	if err := j.save(root, share, subpath); err != nil {
 		return nil, nil, err
 	}
 	finish = func() error {
-		for p := range unionKeys(current, target) {
-			if len(j.Changed[p]) > 0 {
-				j.Done[p] = true
-			}
+		for _, p := range changed {
+			j.Done[p] = true
 		}
 		return j.save(root, share, subpath)
 	}
