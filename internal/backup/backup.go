@@ -406,16 +406,11 @@ func copyState(ctx context.Context, o Options, tmp string, res *Result, sm *snap
 		}
 		defer release()
 	}
-	// A separate handle: VACUUM INTO reads under WAL while the serving handle
-	// keeps committing pushes.
-	live, err := meta.Open(filepath.Join(o.DataDir, dbName))
-	if err != nil {
-		return fail(err)
-	}
+	// Its own handle reads under WAL while the serving one keeps committing. It
+	// must not migrate: a backup taken with a new release before the upgrade has
+	// to leave the old hub able to start, and be a way back to it.
 	db := filepath.Join(tmp, dbName)
-	err = live.BackupTo(db)
-	live.Close()
-	if err != nil {
+	if err := meta.CopyDatabase(filepath.Join(o.DataDir, dbName), db); err != nil {
 		return fail(fmt.Errorf("snapshot database: %w", err))
 	}
 	ids, err := snapshotIDs(db, tmp, true) // db is uploaded afterwards

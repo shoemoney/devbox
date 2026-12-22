@@ -28,6 +28,7 @@ All notable changes to devbox. Newest first. Dates are release dates.
 - Resource budget harness (`scripts/perf-budget.sh`, method in `docs/resource-budget-method.md`) with blob and watcher benchmarks.
 - Dashboard screens for history and alerts: a snapshot timeline per share (current one marked, changed files, search by path, admin-only restore with a Cancel-first confirmation and an undo), and sync alerts on the front page with a sheet of current and recently ended ones. Box cards show version, platform and a copyable `devbox upgrade` when the hub reports them. Older hubs get an explanation instead of errors, and `?demo=1` shows all of it.
 ### Fixed
+- `devbox-hub backup` no longer migrates the database it backs up. Run with a newer release before upgrading, it used to move the live database to the new version, so the installed hub could not start again and the backup was no way back. The other `devbox-hub` commands still open, and so migrate, the data directory they are given.
 - After a restore of content this box already held, a later change on the hub is followed instead of the box republishing its old copy.
 - The downgrade check before an upgrade only reads; it refuses when the installed services cannot be listed. `unmount` reads every deploy mark before removing any.
 - A restore whose push answer is lost no longer reports "nothing was changed": devbox asks the hub and finishes the restore, or says it does not know.
