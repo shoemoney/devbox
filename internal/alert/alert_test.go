@@ -35,6 +35,9 @@ func newRig(t *testing.T, tweak ...func(*Config)) *rig {
 			if m.Event != EventHeartbeat {
 				r.sent = append(r.sent, m)
 			}
+			if m.Done != nil {
+				m.Done(true)
+			}
 		},
 	}
 	for _, f := range tweak {

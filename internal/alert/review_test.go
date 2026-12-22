@@ -102,6 +102,9 @@ func TestUnreadableDeviceListStillServesTheRest(t *testing.T) {
 				return
 			}
 			r.sent = append(r.sent, m)
+			if m.Done != nil {
+				m.Done(true)
+			}
 		}
 	})
 	r.connected = []string{a}

@@ -9,6 +9,10 @@ package alert
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"slices"
 	"sort"
@@ -46,6 +50,8 @@ const (
 	// recentPerBox stops one box filling the shared history.
 	recentPerBox = 10
 	heartbeat    = time.Minute
+	// An undelivered alert is retried after 1m, 2m, 4m, up to this.
+	maxRetryWait = 30 * time.Minute
 	// minApply rate-limits reports per box; a faster one waits, newest wins.
 	minApply = 2 * time.Second
 	// mountTTL forgets a mount its box no longer reports.
@@ -76,6 +82,9 @@ type Message struct {
 	Event     string
 	Incidents []Incident
 	Active    []Incident
+	// Done is set on alerts. The receiver calls it once: true as soon as any
+	// webhook accepts the message, false when all have given up.
+	Done func(delivered bool)
 }
 
 // Snapshot is the GET /api/alerts body.
@@ -132,6 +141,9 @@ type mount struct {
 type incident struct {
 	Incident
 	changed time.Time // when the pending alert or recovery was queued
+	sending bool      // an alert is with the notifier
+	failed  int       // alerts no webhook accepted
+	retryAt time.Time
 }
 
 // Alerter tracks incidents. Create it with New.
@@ -142,6 +154,7 @@ type Alerter struct {
 	mu        sync.Mutex
 	boxes     map[string]*box
 	names     map[string]string
+	salt      [16]byte             // hides subpaths in ids
 	open      map[string]*incident // condition holds now
 	resolved  map[string]*incident // announced, recovery not yet sent
 	recent    []Incident
@@ -166,8 +179,10 @@ func New(cfg Config) *Alerter {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	return &Alerter{cfg: cfg, started: cfg.Now(), boxes: map[string]*box{}, names: map[string]string{},
+	a := &Alerter{cfg: cfg, started: cfg.Now(), boxes: map[string]*box{}, names: map[string]string{},
 		open: map[string]*incident{}, resolved: map[string]*incident{}}
+	_, _ = rand.Read(a.salt[:]) // never fails
+	return a
 }
 
 // Run ticks until ctx ends.
@@ -215,12 +230,14 @@ func (a *Alerter) apply(device string, b *box, r proto.HealthReport, now time.Ti
 	for key, m := range b.mounts {
 		if now.Sub(m.seen) >= mountTTL {
 			share, sub, _ := strings.Cut(key, "\x00")
-			a.end(mountID(device, share, sub), false)
+			a.end(a.mountID(device, share, sub), false)
 			delete(b.mounts, key)
 		}
 	}
-	if r.Paused { // an intentionally paused box is not failing
-		for _, m := range b.mounts {
+	if r.Paused { // an intentionally paused box is not failing; a full disk still is
+		for key, m := range b.mounts {
+			share, sub, _ := strings.Cut(key, "\x00")
+			a.end(a.mountID(device, share, sub), false)
 			m.fails, m.oks = 0, 0
 		}
 	}
@@ -246,13 +263,17 @@ func (a *Alerter) apply(device string, b *box, r proto.HealthReport, now time.Ti
 			}
 			continue
 		}
-		id := mountID(device, mh.Share, mh.Subpath)
+		id := a.mountID(device, mh.Share, mh.Subpath)
 		switch {
 		case mh.Error != "":
 			m.fails, m.oks, m.counted = m.fails+1, 0, now
 			if m.fails >= failReports {
-				a.raise(Incident{ID: id, Kind: KindMount, Device: device, Share: mh.Share, Subpath: mh.Subpath,
-					Message: fmt.Sprintf("cannot sync %s: %s", label(mh.Share, mh.Subpath), a.detail(mh.Error))})
+				sub := mh.Subpath
+				if a.cfg.HideFileNames {
+					sub = "" // a subpath is a folder or file name too
+				}
+				a.raise(Incident{ID: id, Kind: KindMount, Device: device, Share: mh.Share, Subpath: sub,
+					Message: fmt.Sprintf("cannot sync %s: %s", label(mh.Share, sub), a.detail(mh.Error))})
 			}
 		case mh.LastSync > 0:
 			m.fails, m.oks, m.counted = 0, m.oks+1, now
@@ -324,7 +345,14 @@ func (a *Alerter) quiet(device string, b *box) {
 	b.mounts, b.pending, b.diskOKs = map[string]*mount{}, nil, 0
 }
 
-func mountID(device, share, sub string) string {
+// mountID keeps each subpath its own incident. With names hidden it carries a
+// keyed hash, so a viewer cannot confirm a guessed name.
+func (a *Alerter) mountID(device, share, sub string) string {
+	if a.cfg.HideFileNames && sub != "" {
+		h := hmac.New(sha256.New, a.salt[:])
+		h.Write([]byte(sub))
+		sub = hex.EncodeToString(h.Sum(nil)[:6])
+	}
 	return KindMount + ":" + device + ":" + share + ":" + sub
 }
 
@@ -350,6 +378,12 @@ func (a *Alerter) Tick() {
 		hubFree, hubKnown = a.cfg.HubFree()
 	}
 
+	var out []Message
+	defer func() { // sent unlocked: Done takes the lock
+		for _, m := range out {
+			a.cfg.Notify(m)
+		}
+	}()
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	now := a.cfg.Now()
@@ -403,7 +437,9 @@ func (a *Alerter) Tick() {
 	for _, in := range a.open {
 		in.Muted = a.muted(in.Incident)
 	}
-	a.flush(now)
+	if a.cfg.Notify != nil {
+		out = a.flush(now)
+	}
 }
 
 // Snapshot returns current and recently resolved incidents.
@@ -542,65 +578,110 @@ func (a *Alerter) named(in Incident) Incident {
 	return in
 }
 
-// flush sends due alerts and recoveries, each as one message.
-func (a *Alerter) flush(now time.Time) {
+// flush returns the alerts and recoveries that are due, each as one message.
+func (a *Alerter) flush(now time.Time) (out []Message) {
 	if now.Sub(a.started) < a.cfg.Grace {
-		return
+		return nil
 	}
-	due := func(set map[string]*incident, pending func(*incident) bool) []*incident {
-		var out []*incident
-		ready := false
-		for _, in := range set {
-			// A box not in the device list read so far is held, in case it is revoked.
-			if a.cfg.Devices != nil && in.Device != "" && a.names[in.Device] == "" {
-				continue
-			}
-			if pending(in) {
-				out = append(out, in)
-				ready = ready || now.Sub(in.changed) >= a.cfg.Batch
-			}
-		}
-		if !ready {
-			return nil
-		}
-		return out
+	// A box not in the device list read so far is held, in case it is revoked.
+	held := func(in *incident) bool {
+		return a.cfg.Devices != nil && in.Device != "" && a.names[in.Device] == ""
 	}
-	alerts := due(a.open, func(in *incident) bool { return !in.Notified && !in.Muted })
-	recoveries := due(a.resolved, func(*incident) bool { return true })
-
-	active := func() []Incident {
-		var out []Incident
-		for _, in := range a.open {
-			if in.Notified && !in.Muted {
-				out = append(out, a.named(in.Incident))
-			}
+	var alerts, recoveries []*incident
+	ready := false
+	for _, in := range a.open {
+		if in.Notified || in.Muted || in.sending || held(in) {
+			continue
 		}
-		sortIncidents(out)
-		return out
+		alerts = append(alerts, in)
+		ready = ready || (now.Sub(in.changed) >= a.cfg.Batch && !now.Before(in.retryAt))
 	}
-	send := func(event string, list []*incident) {
-		if len(list) == 0 || a.cfg.Notify == nil {
-			return
+	if !ready {
+		alerts = nil
+	}
+	ready = false
+	for _, in := range a.resolved {
+		if !held(in) {
+			recoveries = append(recoveries, in)
+			ready = ready || now.Sub(in.changed) >= a.cfg.Batch
 		}
-		var out []Incident
-		for _, in := range list {
-			out = append(out, a.named(in.Incident))
-		}
-		sortIncidents(out)
-		a.cfg.Notify(Message{Event: event, Incidents: out, Active: active()})
-		a.heartbeat = now
+	}
+	if !ready {
+		recoveries = nil
 	}
 	for _, in := range alerts {
-		in.Notified = a.cfg.Notify != nil
+		in.sending = true
 	}
-	for _, in := range recoveries {
-		delete(a.resolved, in.ID)
+
+	// Active is what is wrong and has been, or is being, announced; delivered or
+	// not, so a Kuma monitor reads down while its webhook is catching up.
+	active := func() []Incident {
+		var list []Incident
+		for _, in := range a.open {
+			if (in.Notified || in.sending || in.failed > 0) && !in.Muted {
+				list = append(list, a.named(in.Incident))
+			}
+		}
+		sortIncidents(list)
+		return list
 	}
-	send(EventRecovery, recoveries)
-	send(EventAlert, alerts)
-	if a.cfg.Notify != nil && now.Sub(a.heartbeat) >= heartbeat {
+	message := func(event string, list []*incident) Message {
+		m := Message{Event: event, Active: active()}
+		for _, in := range list {
+			m.Incidents = append(m.Incidents, a.named(in.Incident))
+		}
+		sortIncidents(m.Incidents)
 		a.heartbeat = now
-		a.cfg.Notify(Message{Event: EventHeartbeat, Active: active()})
+		return m
+	}
+	if len(recoveries) > 0 {
+		for _, in := range recoveries {
+			delete(a.resolved, in.ID)
+		}
+		out = append(out, message(EventRecovery, recoveries))
+	}
+	if len(alerts) > 0 {
+		m := message(EventAlert, alerts)
+		for i := range m.Incidents {
+			m.Incidents[i].Notified = true // true for whoever reads this message
+		}
+		m.Done = func(ok bool) { a.delivered(alerts, ok) }
+		out = append(out, m)
+	}
+	if now.Sub(a.heartbeat) >= heartbeat {
+		a.heartbeat = now
+		out = append(out, Message{Event: EventHeartbeat, Active: active()})
+	}
+	return out
+}
+
+// delivered records what became of an alert. Only an accepted one counts as
+// notified, so only it can be followed by a recovery.
+func (a *Alerter) delivered(list []*incident, ok bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	now := a.cfg.Now()
+	for _, in := range list {
+		in.sending = false
+		if !ok {
+			in.failed++
+			in.retryAt = now.Add(min(time.Minute<<min(in.failed-1, 10), maxRetryWait))
+			continue
+		}
+		in.Notified = true
+		if in.ResolvedAt == 0 {
+			continue
+		}
+		// It ended while the alert was on its way.
+		for i := range a.recent {
+			if a.recent[i].ID == in.ID && a.recent[i].Since == in.Since {
+				a.recent[i].Notified = true
+			}
+		}
+		if in.Recovered && (in.Device == "" || a.cfg.Devices == nil || a.names[in.Device] != "") {
+			in.changed = now
+			a.resolved[in.ID] = in
+		}
 	}
 }
 

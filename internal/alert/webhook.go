@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -268,6 +269,20 @@ func NewNotifier(ctx context.Context, hooks []Webhook, hc *http.Client, backoff 
 
 // Notify queues a message and never blocks; a full queue drops its oldest.
 func (n *Notifier) Notify(m Message) {
+	if done := m.Done; done != nil {
+		// One success settles it; failure only once every webhook has given up.
+		var left atomic.Int64
+		var settled atomic.Bool
+		left.Store(int64(len(n.queues)))
+		m.Done = func(ok bool) {
+			if (ok || left.Add(-1) == 0) && settled.CompareAndSwap(false, true) {
+				done(ok)
+			}
+		}
+		if len(n.queues) == 0 {
+			done(false)
+		}
+	}
 	for i, q := range n.queues {
 		if m.Event == EventHeartbeat && n.hooks[i].Format != FormatKuma {
 			continue
@@ -277,7 +292,10 @@ func (n *Notifier) Notify(m Message) {
 			case q <- m:
 			default:
 				select {
-				case <-q:
+				case old := <-q:
+					if old.Done != nil {
+						old.Done(false)
+					}
 					n.logf("alert webhook %d: queue full, dropped the oldest message", i+1)
 				default:
 				}
@@ -303,11 +321,17 @@ func (n *Notifier) deliver(ctx context.Context, i int, m Message) {
 	w := n.hooks[i]
 	for attempt := 0; ; attempt++ {
 		err := Send(ctx, n.hc, w, m)
+		if err == nil && m.Done != nil {
+			m.Done(true)
+		}
 		if err == nil || ctx.Err() != nil {
 			return
 		}
 		var se *SendError
 		if m.Event == EventHeartbeat || attempt >= len(n.backoff) || (errors.As(err, &se) && !se.Retry()) {
+			if m.Done != nil {
+				m.Done(false)
+			}
 			n.logf("alert webhook %d (%s): %s not delivered: %v. Options: 1) run devbox-hub alert test --webhook <url> (recommended); 2) check the receiving service; 3) remove --alert-webhook.", i+1, w.Format, m.Event, err)
 			return
 		}
