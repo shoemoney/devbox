@@ -32,3 +32,16 @@ func TestManifestCheckIsLinear(t *testing.T) {
 		t.Fatalf("took %v", took)
 	}
 }
+
+// A file and a folder of one name cannot be assembled over two pushes, from
+// either side.
+func TestFileAndFolderCannotBeMergedByTwoPushes(t *testing.T) {
+	file := manifest.Entry{Path: "x"}
+	inside := manifest.Entry{Path: "x/y"}
+	both := manifest.Manifest{Entries: []manifest.Entry{file, inside}}
+	for _, first := range []manifest.Entry{file, inside} {
+		if checkManifest(both, manifest.Manifest{Entries: []manifest.Entry{first}}) == nil {
+			t.Errorf("accepted after %q", first.Path)
+		}
+	}
+}

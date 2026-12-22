@@ -262,6 +262,9 @@ func stubsFrom(c *transport.Client, root string, entries []manifest.Entry, guard
 			if err != nil {
 				return err
 			}
+			if chunk.Hash(b) != h {
+				return fmt.Errorf("hub entry %s: invalid chunk %s", e.Path, h)
+			}
 			if int64(len(content)+len(b)) > e.Size {
 				return fmt.Errorf("hub entry %s is larger than it claims", e.Path)
 			}
