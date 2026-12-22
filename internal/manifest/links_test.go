@@ -106,14 +106,14 @@ func TestBuildEncodesLinksWithoutFollowing(t *testing.T) {
 	if string(src.Data) != "devbox-symlink v1\nd/f\n" || e.Mode != 0o644 {
 		t.Fatalf("stub = %q mode %o", src.Data, e.Mode)
 	}
-	cur, ok, err := BuildFile(root, "file"+LinkSuffix)
+	cur, ok, err := BuildFile(root, "file"+LinkSuffix, ig, guard)
 	if err != nil || !ok || !SameContent(cur, e) {
 		t.Fatalf("BuildFile disagrees with Build: %v %v %v", cur, ok, err)
 	}
-	if _, ok, _ := BuildFile(root, "file"); ok {
+	if _, ok, _ := BuildFile(root, "file", ig, guard); ok {
 		t.Fatal("BuildFile followed a link")
 	}
-	if _, ok, _ := BuildFile(root, "dir/f"); ok {
+	if _, ok, _ := BuildFile(root, "dir/f", ig, guard); ok {
 		t.Fatal("BuildFile read through a linked directory")
 	}
 

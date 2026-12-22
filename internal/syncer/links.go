@@ -26,6 +26,7 @@ import (
 var (
 	errLinkClash = errors.New("a symlink is in the way")
 	errRefused   = errors.New("nothing was changed")
+	errGuarded   = errors.New("the secret guard protects a file there")
 )
 
 // symlink is swapped by tests to stand in for systems without link privilege.
@@ -74,6 +75,37 @@ func (r linkRules) holdsUnsynced(root, p string) bool {
 	}
 	info, err := os.Lstat(diskPath(root, p))
 	return err == nil && info.Mode().IsRegular()
+}
+
+// guardedOnDisk reports a path the secret guard blocks that exists here.
+func (r linkRules) guardedOnDisk(root, p string) bool {
+	if r.guard == nil || !r.guard.Blocked(p) {
+		return false
+	}
+	_, err := os.Lstat(diskPath(root, p))
+	return err == nil
+}
+
+// movable reports whether the thing at src may be renamed to a conflict name:
+// nothing guarded in it, and any link in question one devbox syncs.
+func (r linkRules) movable(root, src string) error {
+	return filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(root, p)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		if r.guard != nil && r.guard.Blocked(rel) {
+			return errGuarded
+		}
+		if d.Type()&fs.ModeSymlink != 0 && !r.ownLink(root, rel) {
+			return errLinkClash
+		}
+		return nil
+	})
 }
 
 // wanted returns the target if this stub content should become a link at q.
@@ -186,6 +218,11 @@ func writeLink(c *transport.Client, root string, e manifest.Entry, r linkRules) 
 	}
 	if int64(len(content)) != e.Size {
 		return true, false, fmt.Errorf("file size differs from manifest: %s", e.Path)
+	}
+	// A local link this box does not sync stays, and the entry stays pending
+	// (unless a stub file is already here to be updated beside it).
+	if _, serr := os.Lstat(diskPath(root, e.Path)); os.IsNotExist(serr) && manifest.IsLink(root, q) && !r.ownLink(root, q) {
+		return true, true, errLinkClash
 	}
 	target, ok := r.wanted(q, content)
 	if !ok {

@@ -214,7 +214,9 @@ func splice(c *transport.Client, root string, localM manifest.Manifest, subpath,
 		local := strip(e.Path, subpath)
 		held, behind := heldByLink(root, local, present)
 		hidden := w[local] || Ignored(ig, local) || behind
-		if !blockedSet[local] && (hidden || held) {
+		// A withheld entry is another box's data even when this box guards the
+		// path: it is carried forward, never scrubbed.
+		if (!blockedSet[local] || w[local]) && (hidden || held) {
 			// Only paths this box cannot see are left pending; a link at the
 			// path itself may be removed, which is then a real delete.
 			if hidden {

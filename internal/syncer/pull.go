@@ -217,7 +217,7 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 			// The base includes hub content this mount never applied. Rebase
 			// this path as an addition; stale local bytes must not win a push.
 			bOK = false
-			if cur, ok, err := manifest.BuildFile(root, p); err == nil && ok {
+			if cur, ok, err := manifest.BuildFile(root, p, ig, guard); err == nil && ok {
 				oe, oOK = cur, true
 			}
 		}
@@ -229,7 +229,7 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 		_, isLink := manifest.LinkPath(p)
 		if isLink && !oursCh && tOK && !oOK {
 			// A link made since the snapshot is a local edit too.
-			if cur, ok, serr := manifest.BuildFile(root, p); serr == nil && ok {
+			if cur, ok, serr := manifest.BuildFile(root, p, ig, guard); serr == nil && ok {
 				oe, oOK, oursCh = cur, true, true
 			}
 		}
@@ -246,9 +246,17 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 		// clobber window; it doesn't close it (a later edit can still land
 		// between this check and the writeEntry rename at pull.go:424-451).
 		if !oursCh && tOK && oOK {
-			if cur, ok, serr := manifest.BuildFile(root, p); serr == nil && ok && !manifest.SameContent(cur, oe) {
+			if cur, ok, serr := manifest.BuildFile(root, p, ig, guard); serr == nil && ok && !manifest.SameContent(cur, oe) {
 				oursCh = true
 			}
+		}
+
+		// A guarded path already on disk is invisible to the manifest, so it
+		// looks absent. Like an ignored one it is withheld, never overwritten.
+		if tOK && rules.guardedOnDisk(root, p) {
+			w[p] = true
+			res.Skipped = append(res.Skipped, p)
+			continue
 		}
 
 		if oursCh && tOK && rules.holdsUnsynced(root, p) {
@@ -292,7 +300,7 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 
 		case tOK && oOK:
 			// Both edited differently: preserve ours as a conflict copy, hub canonical.
-			cp, cerr := preserveAsConflict(root, p, host, now)
+			cp, cerr := rules.preserveAsConflict(root, p, host, now)
 			if cerr != nil {
 				res.Skipped = append(res.Skipped, p) // couldn't preserve ours; never clobber
 				continue
@@ -319,7 +327,7 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 			if dst, jerr := safeJoin(root, p); jerr == nil {
 				// A link at p is left for writeEntry to keep; it is never followed.
 				if info, statErr := os.Lstat(dst); statErr == nil && info.Mode()&os.ModeSymlink == 0 {
-					cp, cerr := preserveAsConflict(root, p, host, now)
+					cp, cerr := rules.preserveAsConflict(root, p, host, now)
 					if cerr != nil {
 						res.Skipped = append(res.Skipped, p) // couldn't preserve; never clobber
 						continue
@@ -342,7 +350,7 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 			// it will be re-pushed. Or both deleted — nothing to do.
 		}
 		if w[p] && tOK {
-			if cur, ok, err := manifest.BuildFile(root, p); err == nil && ok && manifest.SameContent(cur, te) {
+			if cur, ok, err := manifest.BuildFile(root, p, ig, guard); err == nil && ok && manifest.SameContent(cur, te) {
 				delete(w, p)
 			}
 		}
@@ -428,7 +436,7 @@ func Restore(c *transport.Client, root, share, subpath, snapshot, onlyPath, host
 	if err := keepEdits(root, endangered, host, now); err != nil {
 		return Result{}, err
 	}
-	if err := clearRestoredWithheld(c, root, share, subpath, snapshot, onlyPath); err != nil {
+	if err := clearRestoredWithheld(c, root, share, subpath, snapshot, onlyPath, ig, guard); err != nil {
 		return Result{}, err
 	}
 	head, err := c.Head(share)
@@ -454,7 +462,7 @@ func keepEdits(root string, edits map[string][]byte, host string, now int64) err
 // clearRestoredWithheld drops pending markers for paths the restore actually
 // wrote, so the following push publishes the restored bytes instead of carrying
 // the hub's entry forward. Markers for paths still not matching stay.
-func clearRestoredWithheld(c *transport.Client, root, share, subpath, snapshot, onlyPath string) error {
+func clearRestoredWithheld(c *transport.Client, root, share, subpath, snapshot, onlyPath string, ig *ignore.Matcher, guard *secret.Guard) error {
 	unlock := lockWithheld(root, share, subpath)
 	defer unlock()
 	w, err := loadWithheld(root, share, subpath)
@@ -469,7 +477,7 @@ func clearRestoredWithheld(c *transport.Client, root, share, subpath, snapshot, 
 		if !w[e.Path] || (onlyPath != "" && e.Path != onlyPath) {
 			continue
 		}
-		if cur, ok, err := manifest.BuildFile(root, e.Path); err == nil && ok && manifest.SameContent(cur, e) {
+		if cur, ok, err := manifest.BuildFile(root, e.Path, ig, guard); err == nil && ok && manifest.SameContent(cur, e) {
 			delete(w, e.Path)
 		}
 	}
@@ -555,7 +563,10 @@ func applySnapshot(c *transport.Client, root, subpath, snapshot, onlyPath string
 			res.Skipped = append(res.Skipped, e.Path)
 			continue
 		}
-		if _, err := writeEntry(c, root, e, rules); err != nil {
+		if _, err := writeEntry(c, root, e, rules); errors.Is(err, errGuarded) {
+			res.Skipped = append(res.Skipped, e.Path)
+			continue
+		} else if err != nil {
 			return res, err
 		}
 		res.Written++
@@ -582,7 +593,7 @@ func applySnapshot(c *transport.Client, root, subpath, snapshot, onlyPath string
 			res.Skipped = append(res.Skipped, e.Path)
 			continue
 		}
-		if _, err := writeEntry(c, root, e, rules); errors.Is(err, errLinkClash) {
+		if _, err := writeEntry(c, root, e, rules); errors.Is(err, errLinkClash) || errors.Is(err, errGuarded) {
 			res.Skipped = append(res.Skipped, e.Path)
 			continue
 		} else if err != nil {
@@ -742,6 +753,12 @@ func writeEntryMode(c *transport.Client, root string, e manifest.Entry, exclusiv
 	if err != nil {
 		return true, err
 	}
+	if rules.guardedOnDisk(root, e.Path) {
+		if cur, ok, err := manifest.BuildFile(root, e.Path, rules.ig, rules.guard); err == nil && ok && manifest.SameContent(cur, e) {
+			return false, nil // already what is wanted
+		}
+		return true, errGuarded
+	}
 	if manifest.HasLinkParent(root, e.Path) {
 		return true, errLinkClash
 	}
@@ -894,7 +911,9 @@ func freeConflictName(root, relPath, host string, ts int64) (string, error) {
 // preserveAsConflict renames the current local file at relPath to a sibling named
 // path.conflict-<host>-<ts>.ext, returning the conflict copy's relative path. A
 // losing link becomes a conflict link (same directory, so its target still holds).
-func preserveAsConflict(root, relPath, host string, ts int64) (string, error) {
+// It refuses (errLinkClash or errGuarded) to move anything devbox does not sync:
+// under a conflict name the secret guard might no longer recognise it.
+func (r linkRules) preserveAsConflict(root, relPath, host string, ts int64) (string, error) {
 	if manifest.HasLinkParent(root, relPath) {
 		return "", errLinkClash
 	}
@@ -908,6 +927,9 @@ func preserveAsConflict(root, relPath, host string, ts int64) (string, error) {
 		src, suffix = diskPath(root, name), ""
 	}
 	cp += suffix
+	if err := r.movable(root, src); err != nil {
+		return "", err
+	}
 	if err := os.Rename(src, filepath.Join(root, filepath.FromSlash(cp))); err != nil {
 		return "", err
 	}

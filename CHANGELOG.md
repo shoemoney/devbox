@@ -11,6 +11,7 @@ All notable changes to devbox. Newest first. Dates are release dates.
 - Resource budget harness (`scripts/perf-budget.sh`, method in `docs/resource-budget-method.md`) with blob and watcher benchmarks.
 ### Fixed
 - A directory replaced by a symlink no longer stalls its mount (every push was refused as a mass delete), and hub files are no longer written through it to wherever it points. Files behind a link stay on the hub and return when the link is removed; to delete them everywhere, delete the directory, let it sync, then create the link.
+- A pull, restore or deploy no longer overwrites a local file the secret guard protects when another box holds a file of that name. It is left alone, the hub keeps its version, and no conflict copy of a guarded path is made or uploaded.
 - A symlink pointing at a looping or unreadable directory no longer aborts the sync.
 - `devbox restore` keeps your uncommitted edits as conflict copies even when the restore itself fails partway.
 - Several boxes adding different files to one share at the same moment no longer fail with "sync: too many conflict retries": a push conflict now retries up to 20 times with a jittered backoff (at most about 10 s), outside any lock.
