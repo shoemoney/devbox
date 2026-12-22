@@ -1,13 +1,21 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
+	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/shoemoney/devbox/internal/config"
+	"github.com/shoemoney/devbox/internal/hub"
+	"github.com/shoemoney/devbox/internal/hub/blobstore"
+	"github.com/shoemoney/devbox/internal/hub/meta"
 )
 
 func TestFindRestoreMount(t *testing.T) {
@@ -62,5 +70,64 @@ func TestMCPRestoreCanNameTheMount(t *testing.T) {
 	}
 	if i := slices.Index(args, "--mount="+dir); i < 0 || i > slices.Index(args, "--") {
 		t.Fatalf("args = %q", args)
+	}
+}
+
+// The pre-push hook of the mount guards `devbox restore` as it guards sync.
+func TestRestoreRunsTheMountsPrePushHook(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell hook")
+	}
+	db, err := meta.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	store, err := blobstore.NewDisk(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(hub.NewServer(db, store).Handler())
+	defer srv.Close()
+	cfg := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", cfg)
+	if err := db.CreateToken(hub.HashToken("veto-fixture"), time.Now().Add(time.Hour).Unix()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := joinHub(filepath.Join(cfg, "devbox"), srv.URL, "veto-fixture"); err != nil {
+		t.Fatal(err)
+	}
+	src, box := t.TempDir(), t.TempDir()
+	write := func(p, body string, mode os.FileMode) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(src, "a.txt"), "v1\n", 0o644)
+	mustRun(t, publishCmd(), src, "proj")
+	mustRun(t, mountCmd(), "proj", box)
+	var first []struct{ ID string }
+	if err := json.Unmarshal([]byte(mustRun(t, historyLogCmd(logCmd()), "proj", "--json")), &first); err != nil {
+		t.Fatal(err)
+	}
+	write(filepath.Join(box, "a.txt"), "v2\n", 0o644)
+	mustRun(t, mountCmd(), "proj", box)
+	write(filepath.Join(box, ".devbox", "hooks", "pre-push"), "#!/bin/sh\nexit 1\n", 0o755)
+
+	cmd := historyRestoreCmd(restoreCmd())
+	cmd.SetArgs([]string{"--mount", box, "proj", first[0].ID})
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&out)
+	err = cmd.Execute()
+	if err == nil || !strings.Contains(err.Error(), "vetoed") {
+		t.Fatalf("err = %v, output %q", err, out.String())
+	}
+	if b, _ := os.ReadFile(filepath.Join(box, "a.txt")); string(b) != "v2\n" {
+		t.Fatalf("a.txt = %q after a vetoed restore", b)
 	}
 }

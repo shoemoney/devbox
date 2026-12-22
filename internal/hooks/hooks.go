@@ -75,6 +75,15 @@ func New(root, share, host, remote string) *Runner {
 	return &Runner{Root: root, Share: share, Host: host, Remote: remote, Timeout: DefaultTimeout}
 }
 
+// Has reports whether a hook script exists for event.
+func (r *Runner) Has(event string) bool {
+	if r == nil {
+		return false
+	}
+	_, _, ok := r.find(event)
+	return ok
+}
+
 // Run executes the hook for event if a matching executable script exists. The
 // changed file list is written to a temp file referenced by DEVBOX_CHANGED_FILES.
 // Returns nil if no hook exists; otherwise the hook's error (non-nil from a pre-*

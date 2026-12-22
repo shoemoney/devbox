@@ -39,10 +39,12 @@ type linkRules struct {
 	// emptied holds the directories this operation deleted files from. Only
 	// those may be pruned to make room for a link.
 	emptied map[string]bool
+	// staged holds content already fetched and verified, by entry path.
+	staged map[string]string
 }
 
 func newLinkRules(ig *ignore.Matcher, guard *secret.Guard) linkRules {
-	return linkRules{ig, guard, map[string]bool{}}
+	return linkRules{ig: ig, guard: guard, emptied: map[string]bool{}}
 }
 
 // Ignored extends .devignore to stubs: a rule hiding "foo" hides the link "foo".
@@ -211,7 +213,14 @@ func writeLink(c *transport.Client, root string, e manifest.Entry, r linkRules) 
 		return false, false, nil
 	}
 	var content []byte
-	for _, h := range e.Chunks {
+	chunks := e.Chunks
+	if file, ok := r.staged[e.Path]; ok {
+		if content, err = os.ReadFile(file); err != nil {
+			return true, true, err
+		}
+		chunks = nil
+	}
+	for _, h := range chunks {
 		b, err := c.GetChunk(h)
 		if err == nil && (chunk.Hash(b) != h || int64(len(content)+len(b)) > e.Size) {
 			err = fmt.Errorf("invalid chunk %s", h)

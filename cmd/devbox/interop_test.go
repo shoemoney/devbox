@@ -3,6 +3,7 @@ package main
 import (
 	"archive/tar"
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -290,5 +291,43 @@ func wantInterop(t *testing.T, p, content string) {
 	t.Helper()
 	if b, err := os.ReadFile(p); err != nil || string(b) != content {
 		t.Fatalf("%s = %q (%v), want %q", filepath.Base(p), b, err, content)
+	}
+}
+
+// A box on the old release pulls a head that `devbox restore` composed.
+func TestInteropRestoredHead(t *testing.T) {
+	i := newInterop(t, false)
+	a, b := filepath.Join(i.tmp, "a"), filepath.Join(i.tmp, "b")
+	writeInterop(t, filepath.Join(a, "d", "f"), "v1")
+	if err := os.Symlink("d/f", filepath.Join(a, "l")); err != nil {
+		t.Fatal(err)
+	}
+	i.join("new", i.newBin)
+	i.join("old", i.oldBin)
+	i.box("new", i.newBin, "publish", a, "s")
+	i.box("new", i.newBin, "mount", "s", a)
+	var first []struct{ ID string }
+	if err := json.Unmarshal([]byte(i.box("new", i.newBin, "log", "s", "--json")), &first); err != nil || len(first) != 1 {
+		t.Fatalf("log: %v %v", first, err)
+	}
+	writeInterop(t, filepath.Join(a, "d", "f"), "v2")
+	writeInterop(t, filepath.Join(a, "extra"), "added")
+	i.box("new", i.newBin, "mount", "s", a)
+	i.box("old", i.oldBin, "mount", "s", b)
+	wantInterop(t, filepath.Join(b, "extra"), "added")
+
+	i.box("new", i.newBin, "restore", "--mount", a, "s", first[0].ID)
+	restored := i.box("new", i.newBin, "log", "s", "--json")
+	for range 3 {
+		i.box("old", i.oldBin, "mount", "s", b)
+		i.box("new", i.newBin, "mount", "s", a)
+	}
+	wantInterop(t, filepath.Join(b, "d", "f"), "v1")
+	wantInterop(t, filepath.Join(b, "l.devboxlink"), "devbox-symlink v1\nd/f\n")
+	if _, err := os.Lstat(filepath.Join(b, "extra")); !os.IsNotExist(err) {
+		t.Fatal("the old box kept a file the restore removed")
+	}
+	if after := i.box("new", i.newBin, "log", "s", "--json"); after != restored {
+		t.Fatalf("the restored head moved:\nbefore %s\nafter %s", restored, after)
 	}
 }

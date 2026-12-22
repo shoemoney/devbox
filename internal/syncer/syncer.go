@@ -40,7 +40,13 @@ type Result struct {
 // so a partial mount can push without dropping the rest of the share.
 // parent is the device's last-known head ("" if none).
 func Push(c *transport.Client, root, share, subpath string, ig *ignore.Matcher, guard *secret.Guard, parent string, hk *hooks.Runner) (Result, error) {
+	// Read the tree while no other process is rewriting it.
+	unlock, err := lockMount(root)
+	if err != nil {
+		return Result{}, err
+	}
 	localM, blocked, sources, err := manifest.BuildWithSources(root, ig, guard)
+	unlock()
 	if err != nil {
 		return Result{}, err
 	}
@@ -56,7 +62,9 @@ func Push(c *transport.Client, root, share, subpath string, ig *ignore.Matcher, 
 	// Splice the local subtree into the full share manifest, carrying forward any
 	// parent-head entry this device can't see because of its own ignore rules (a
 	// device-local exclude must never delete a path from the shared head).
-	unlock := lockWithheld(root, share, subpath)
+	if unlock, err = lockMount(root); err != nil {
+		return Result{}, err
+	}
 	w, err := loadWithheld(root, share, subpath)
 	if err != nil {
 		unlock()
@@ -65,6 +73,11 @@ func Push(c *transport.Client, root, share, subpath string, ig *ignore.Matcher, 
 	fullM, err := splice(c, root, localM, subpath, parent, ig, blocked, w)
 	if err == nil {
 		err = w.save(root, share, subpath)
+	}
+	if err == nil && KeepsStubs(root) {
+		// A mount prepared for downgrade needs a stub beside every link, whether
+		// or not anything changed.
+		repairStubs(c, root, filterStrip(fullM, subpath).Entries, newLinkRules(ig, guard))
 	}
 	unlock()
 	if err != nil {
@@ -75,12 +88,6 @@ func Push(c *transport.Client, root, share, subpath string, ig *ignore.Matcher, 
 		return Result{}, err
 	}
 	manHash := fullM.ID()
-
-	// A mount prepared for downgrade needs a stub beside every link, whether or
-	// not anything changed.
-	if KeepsStubs(root) {
-		repairStubs(c, root, filterStrip(fullM, subpath).Entries, newLinkRules(ig, guard))
-	}
 
 	// An unchanged snapshot needs no chunk inventory or refcount transaction.
 	// Recheck the head so Sync still retries an advance that raced with Pull.

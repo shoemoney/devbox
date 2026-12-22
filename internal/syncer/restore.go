@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -56,11 +57,33 @@ func Restore(c *transport.Client, root, share, subpath, base, snapshot, onlyPath
 		target = map[string]manifest.Entry{onlyPath: e}
 	}
 	// Paths come from the hub: check them all before anything moves.
+	if err := checkSnapshot(root, indexEntries(filterStrip(full, subpath))); err != nil {
+		return Result{}, fmt.Errorf("restore not applied, nothing was changed: %w", err)
+	}
+	// Hooks run unlocked, before and after: they may call devbox.
+	paths := make([]string, 0, len(target))
 	for p := range target {
-		if _, err := safeJoin(root, p); err != nil {
-			return Result{}, fmt.Errorf("restore not applied, nothing was changed: %w", err)
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+	if hk.Has(hooks.PrePush) {
+		parent, err := c.Head(share)
+		if err != nil {
+			return Result{}, err
+		}
+		if err := hk.Run(hooks.PrePush, paths, parent); err != nil {
+			return Result{Vetoed: true}, fmt.Errorf("a pre-push hook vetoed the restore, nothing was changed. Recommended: check .devbox/hooks/pre-push and retry: %w", err)
 		}
 	}
+	unlock, err := lockMount(root)
+	if err != nil {
+		return Result{}, err
+	}
+	defer func() {
+		if unlock != nil {
+			unlock()
+		}
+	}()
 	// hidden paths change on the hub like any other, but this box's own file
 	// there is never touched.
 	hidden := func(p string) bool {
@@ -110,23 +133,23 @@ func Restore(c *transport.Client, root, share, subpath, base, snapshot, onlyPath
 	if err := rules.preflight(root, visible, onlyPath); err != nil {
 		return Result{}, err
 	}
-	doomed := map[string]bool{} // tracked files the restore removes first
-	paths := map[string]bool{}  // everything it may overwrite or remove
+	doomed := map[string]bool{}  // tracked files the restore removes first
+	touched := map[string]bool{} // everything it may overwrite or remove
 	for _, e := range tracked {
-		paths[e.Path] = true
+		touched[e.Path] = true
 		if _, ok := target[e.Path]; !ok {
 			doomed[e.Path] = true
 		}
 	}
 	for p := range visible {
-		paths[p] = true
+		touched[p] = true
 	}
 	if err := checkPlaceable(root, visible, doomed); err != nil {
 		return Result{}, err
 	}
 
-	if q, ok := manifest.LinkPath(onlyPath); ok && !skip[onlyPath] && emptyTree(diskPath(root, q)) {
-		return Result{}, fmt.Errorf("%q on this box is in the way of the link, %w. Recommended: remove that empty folder and retry", q, errRefused)
+	if err := rules.checkLinks(root, visible); err != nil {
+		return Result{}, err
 	}
 
 	// Marked before the head moves, so no sync overwrites this box's own file.
@@ -134,22 +157,24 @@ func Restore(c *transport.Client, root, share, subpath, base, snapshot, onlyPath
 	if err != nil {
 		return Result{}, err
 	}
-	res, parent, err := commitRestore(c, root, share, subpath, target, onlyPath, hidden, rules, hk)
+	res, parent, err := commitRestore(c, root, share, subpath, target, onlyPath, hidden, rules)
 	if err != nil {
 		return Result{}, errors.Join(fmt.Errorf("restore not applied, nothing was changed: %w", err), unmark())
 	}
-	if res.Vetoed {
-		return res, errors.Join(errors.New("a pre-push hook vetoed the restore, nothing was changed. Recommended: check .devbox/hooks/pre-push and retry"), unmark())
-	}
 	res.Kept = kept
 
-	applied, err := applyKeeping(c, root, subpath, snapshot, onlyPath, host, now, ig, guard, tracked, skip,
-		func() (map[string][]byte, error) {
-			return captureUncommitted(c, root, subpath, parent, base, target, paths, guard)
+	applied, err := applyKeeping(c, root, share, subpath, snapshot, onlyPath, host, now, ig, guard, tracked, skip,
+		func() (map[string]bool, error) {
+			return captureUncommitted(c, root, subpath, parent, base, target, touched, guard)
 		})
 	res.Skipped = applied.Skipped
 	if err == nil {
 		err = clearRestoredWithheld(c, root, share, subpath, snapshot, onlyPath, ig, guard, skip)
+	}
+	unlock()
+	unlock = nil
+	if res.Head != parent {
+		_ = hk.Run(hooks.PostPush, paths, res.Snapshot)
 	}
 	if err != nil {
 		return res, fmt.Errorf("the hub now has the restored content, but this box could not finish applying it: %w. "+
@@ -158,29 +183,31 @@ func Restore(c *transport.Client, root, share, subpath, base, snapshot, onlyPath
 	return res, nil
 }
 
-// applyKeeping applies a snapshot without losing the bytes capture finds: they
-// are written back as conflict copies, even when the apply fails partway. A
-// daemon may be syncing this mount and change a file mid-apply: go again,
-// keeping every version captured and the folders already emptied.
-func applyKeeping(c *transport.Client, root, subpath, snapshot, onlyPath, host string, now int64, ig *ignore.Matcher, guard *secret.Guard,
-	tracked []manifest.Entry, skip map[string]bool, capture func() (map[string][]byte, error)) (DeployResult, error) {
+// applyKeeping applies a snapshot without losing the files capture names: they
+// are copied aside first and written back as conflict copies, even when the
+// apply fails partway. A daemon-less writer may change a file mid-apply: go
+// again, keeping every version and the folders already emptied. The caller
+// holds the mount lock.
+func applyKeeping(c *transport.Client, root, share, subpath, snapshot, onlyPath, host string, now int64, ig *ignore.Matcher, guard *secret.Guard,
+	tracked []manifest.Entry, skip map[string]bool, capture func() (map[string]bool, error)) (DeployResult, error) {
 	var res DeployResult
-	var err error
-	endangered := map[string][]string{}
+	staging, err := newStaging(root)
+	if err != nil {
+		return res, err
+	}
+	endangered := map[string][]edit{}
 	emptied := map[string]bool{}
 	for attempt := 0; ; attempt++ {
-		var got map[string][]byte
-		got, err = capture()
-		for p, data := range got {
-			if !slices.Contains(endangered[p], string(data)) {
-				endangered[p] = append(endangered[p], string(data))
-			}
+		var lost map[string]bool
+		lost, err = capture()
+		if err == nil {
+			err = stashEdits(root, staging, lost, endangered)
 		}
 		if err == nil {
 			err = beforeApply()
 		}
 		if err == nil {
-			res, err = applySnapshot(c, root, subpath, snapshot, onlyPath, ig, guard, tracked, skip, emptied)
+			res, err = applySnapshot(c, root, subpath, snapshot, onlyPath, ig, guard, tracked, skip, emptied, staging)
 		}
 		if errors.Is(err, errRefused) && attempt == 0 {
 			endangered = nil // a refusal changed nothing, so it needs no copies
@@ -190,8 +217,59 @@ func applyKeeping(c *transport.Client, root, subpath, snapshot, onlyPath, host s
 		}
 		time.Sleep(ConflictBackoff(attempt))
 	}
-	// Before anything else can fail: these bytes exist only in memory.
-	return res, errors.Join(err, keepEdits(root, endangered, host, now, guard))
+	// An entry left unwritten stays pending, or the next push would delete it.
+	if _, merr := markWithheld(root, share, subpath, asSet(res.Skipped)); merr != nil {
+		err = errors.Join(err, merr)
+	}
+	if kerr := keepEdits(root, endangered, host, now, guard); kerr != nil {
+		// The staged copies are now the only ones: leave them.
+		return res, errors.Join(err, fmt.Errorf("%w\nyour copies are in %s", kerr, staging))
+	}
+	return res, errors.Join(err, os.RemoveAll(staging))
+}
+
+func asSet(paths []string) map[string]bool {
+	set := map[string]bool{}
+	for _, p := range paths {
+		set[p] = true
+	}
+	return set
+}
+
+// edit is one saved version of a file the apply replaces.
+type edit struct{ file, hash string }
+
+// stashEdits copies each file aside, keeping every distinct version.
+func stashEdits(root, staging string, paths map[string]bool, into map[string][]edit) error {
+	n := 0
+	for _, versions := range into {
+		n += len(versions)
+	}
+	for p := range paths {
+		src, err := safeJoin(root, p)
+		if err != nil {
+			return err
+		}
+		n++
+		dst := filepath.Join(staging, fmt.Sprint("old-", n))
+		var hash string
+		if info, serr := os.Lstat(src); serr == nil && info.Mode().IsRegular() {
+			if hash, err = copyFile(src, dst, 0o644); err != nil {
+				return err
+			}
+		} else if stub, ok := linkStub(root, p); ok {
+			if err := atomicWrite(dst, stub, 0o644); err != nil {
+				return err
+			}
+			hash = chunk.Hash(stub)
+		} else {
+			continue
+		}
+		if !slices.ContainsFunc(into[p], func(e edit) bool { return e.hash == hash }) {
+			into[p] = append(into[p], edit{dst, hash})
+		}
+	}
+	return nil
 }
 
 // beforeWrite is swapped by tests to fail an apply after its early deletes.
@@ -219,8 +297,6 @@ func trackedEntries(root string, ig *ignore.Matcher, guard *secret.Guard) ([]man
 func markWithheld(root, share, subpath string, paths map[string]bool) (func() error, error) {
 	var added []string
 	edit := func(f func(withheld)) error {
-		unlock := lockWithheld(root, share, subpath)
-		defer unlock()
 		w, err := loadWithheld(root, share, subpath)
 		if err != nil {
 			return err
@@ -253,11 +329,11 @@ func markWithheld(root, share, subpath string, paths map[string]bool) (func() er
 }
 
 // keepEdits writes every captured version, however many of them fail.
-func keepEdits(root string, edits map[string][]string, host string, now int64, guard *secret.Guard) error {
+func keepEdits(root string, edits map[string][]edit, host string, now int64, guard *secret.Guard) error {
 	var errs []error
 	for p, versions := range edits {
-		for _, data := range versions {
-			if _, err := writeConflictCopy(root, p, []byte(data), host, now, guard); err != nil {
+		for _, v := range versions {
+			if _, err := copyAside(root, p, v.file, host, now, guard); err != nil {
 				errs = append(errs, fmt.Errorf("keeping your edit of %q: %w", p, err))
 			}
 		}
@@ -272,12 +348,7 @@ func movedUnderfoot(err error) bool {
 
 // commitRestore pushes the current head with the restored entries put in, and
 // recomputes it if another push lands first. It returns the head it built on.
-func commitRestore(c *transport.Client, root, share, subpath string, target map[string]manifest.Entry, onlyPath string, hidden func(string) bool, rules linkRules, hk *hooks.Runner) (Result, string, error) {
-	paths := make([]string, 0, len(target))
-	for p := range target {
-		paths = append(paths, p)
-	}
-	sort.Strings(paths)
+func commitRestore(c *transport.Client, root, share, subpath string, target map[string]manifest.Entry, onlyPath string, hidden func(string) bool, rules linkRules) (Result, string, error) {
 	for attempt := 0; attempt < MaxConflictRetries; attempt++ {
 		parent, err := c.Head(share)
 		if err != nil {
@@ -293,12 +364,9 @@ func commitRestore(c *transport.Client, root, share, subpath string, target map[
 		if err != nil {
 			return Result{}, "", err
 		}
-		res := Result{Snapshot: next.ID(), Head: next.ID(), Files: len(paths)}
+		res := Result{Snapshot: next.ID(), Head: next.ID(), Files: len(target)}
 		if res.Snapshot == parent {
 			return res, parent, nil
-		}
-		if err := hk.Run(hooks.PrePush, paths, parent); err != nil {
-			return Result{Vetoed: true}, parent, nil
 		}
 		body, err := next.Marshal()
 		if err != nil {
@@ -333,7 +401,6 @@ func commitRestore(c *transport.Client, root, share, subpath string, target map[
 			time.Sleep(ConflictBackoff(attempt))
 			continue
 		}
-		_ = hk.Run(hooks.PostPush, paths, res.Snapshot)
 		return res, parent, nil
 	}
 	return Result{}, "", fmt.Errorf("the hub head kept moving (%d tries). Recommended: run the same restore again. Or 'devbox pause' the busy boxes first", MaxConflictRetries)
@@ -341,9 +408,7 @@ func commitRestore(c *transport.Client, root, share, subpath string, target map[
 
 // composeRestore puts the target entries (mount-relative) into the head manifest.
 func composeRestore(root, share, subpath string, head manifest.Manifest, target map[string]manifest.Entry, onlyPath string, hidden func(string) bool, rules linkRules) (manifest.Manifest, error) {
-	unlock := lockWithheld(root, share, subpath)
 	w, err := loadWithheld(root, share, subpath)
-	unlock()
 	if err != nil {
 		return manifest.Manifest{}, err
 	}
@@ -407,6 +472,48 @@ func checkClash(kept, restored []manifest.Entry) error {
 	return nil
 }
 
+// checkSnapshot refuses unsafe paths and a snapshot that contradicts itself: a
+// path that is both a file and a folder, also when only case differs, which
+// some filesystems cannot hold. A link stub beside a folder of the link's name
+// is a state devbox produces itself, so it is allowed.
+func checkSnapshot(root string, target map[string]manifest.Entry) error {
+	files := map[string]string{}
+	for p := range target {
+		if _, err := safeJoin(root, p); err != nil {
+			return err
+		}
+		files[strings.ToLower(p)] = p
+	}
+	for p := range target {
+		for d := path.Dir(strings.ToLower(p)); d != "." && d != "/"; d = path.Dir(d) {
+			if file, ok := files[d]; ok {
+				return fmt.Errorf("the snapshot holds %q as a file and %q inside it. Recommended: restore a different snapshot", file, p)
+			}
+		}
+	}
+	return nil
+}
+
+// checkLinks refuses links that could not be made here: over an empty folder of
+// the user's, or over a link this box does not sync.
+func (r linkRules) checkLinks(root string, target map[string]manifest.Entry) error {
+	if !manifest.SymlinksEnabled() {
+		return nil
+	}
+	for p := range target {
+		q, ok := manifest.LinkPath(p)
+		if !ok || manifest.HasLinkParent(root, p) {
+			continue
+		}
+		_, err := os.Lstat(diskPath(root, p))
+		foreign := os.IsNotExist(err) && manifest.IsLink(root, q) && !r.ownLink(root, q)
+		if foreign || emptyTree(diskPath(root, q)) {
+			return fmt.Errorf("%q on this box is in the way of a link, %w. Recommended: move it aside and retry", q, errRefused)
+		}
+	}
+	return nil
+}
+
 // checkPlaceable refuses a restore that local disk has no room for. Files in
 // doomed are removed before anything is written, so they are not in the way.
 func checkPlaceable(root string, target map[string]manifest.Entry, doomed map[string]bool) error {
@@ -454,8 +561,6 @@ func clearable(root, rel string, gone func(string) bool) bool {
 // those of skipped paths: matching bytes there were not written by us, and
 // without the mark the next push would drop a guarded path for everyone.
 func clearRestoredWithheld(c *transport.Client, root, share, subpath, snapshot, onlyPath string, ig *ignore.Matcher, guard *secret.Guard, skip map[string]bool) error {
-	unlock := lockWithheld(root, share, subpath)
-	defer unlock()
 	w, err := loadWithheld(root, share, subpath)
 	if err != nil || len(w) == 0 {
 		return err
@@ -475,11 +580,11 @@ func clearRestoredWithheld(c *transport.Client, root, share, subpath, snapshot, 
 	return w.save(root, share, subpath)
 }
 
-// captureUncommitted reads the bytes of any local file a restore is about to
+// captureUncommitted names any local file a restore is about to
 // lose among paths: content that differs from the snapshot, from head (the one
 // the restore was built on) and from base, so it exists nowhere in history. It
 // reads the paths directly, so rules the restore itself brought cannot hide one.
-func captureUncommitted(c *transport.Client, root, subpath, head, base string, target map[string]manifest.Entry, paths map[string]bool, guard *secret.Guard) (map[string][]byte, error) {
+func captureUncommitted(c *transport.Client, root, subpath, head, base string, target map[string]manifest.Entry, paths map[string]bool, guard *secret.Guard) (map[string]bool, error) {
 	var committed []map[string]manifest.Entry
 	for _, id := range []string{head, base} {
 		if id == "" {
@@ -494,7 +599,7 @@ func captureUncommitted(c *transport.Client, root, subpath, head, base string, t
 		}
 		committed = append(committed, indexEntries(filterStrip(m, subpath)))
 	}
-	out := map[string][]byte{}
+	out := map[string]bool{}
 next:
 	for p := range paths {
 		dst, err := safeJoin(root, p)
@@ -510,9 +615,6 @@ next:
 			} else if !ok {
 				continue
 			}
-			if data, err = os.ReadFile(dst); err != nil {
-				return out, err
-			}
 		} else if isLink {
 			cur = manifest.Entry{Path: p, Size: int64(len(data)), Chunks: []string{chunk.Hash(data)}, Stub: true}
 		} else {
@@ -526,7 +628,7 @@ next:
 				continue next // recoverable from history
 			}
 		}
-		out[p] = data
+		out[p] = true
 	}
 	return out, nil
 }

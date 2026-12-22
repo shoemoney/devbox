@@ -46,19 +46,37 @@ type PullResult struct {
 //
 // Never destroys a byte: every losing local edit becomes a conflict copy.
 func Pull(c *transport.Client, root, share, subpath, base, host string, now int64, ig *ignore.Matcher, guard *secret.Guard, hk *hooks.Runner) (result PullResult, retErr error) {
-	unlock := lockWithheld(root, share, subpath)
-	defer unlock()
-	w, err := loadWithheld(root, share, subpath)
-	if err != nil {
-		return PullResult{}, err
-	}
-	defer func() {
+	var w withheld
+	var unlock func() // set while the mount lock is held
+	// release saves the withheld list and gives up the lock, once.
+	release := func() {
+		if unlock == nil {
+			return
+		}
 		if err := w.save(root, share, subpath); err != nil && retErr == nil {
 			result.Base = base
 			retErr = err
 		}
-	}()
+		unlock()
+		unlock = nil
+	}
+	lock := func() (err error) {
+		if unlock, err = lockMount(root); err != nil {
+			return err
+		}
+		if w, err = loadWithheld(root, share, subpath); err != nil {
+			unlock()
+			unlock = nil
+		}
+		return err
+	}
+	defer release()
 	defer c.FlushPeerBytes(share)
+	var approved string // the head the pre-pull hook has already seen
+restart:
+	if err := lock(); err != nil {
+		return PullResult{}, err
+	}
 	head, err := c.Head(share)
 	if err != nil {
 		return PullResult{}, err
@@ -103,16 +121,25 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 		}
 		baseM = filterStrip(baseFull, subpath)
 	}
+	// pre-pull may veto (e.g. stop a running container before files change). It
+	// runs unlocked, then everything is read again.
+	if head != approved && hk.Has(hooks.PrePull) {
+		incoming := manifest.Diff(baseM, theirs)
+		pending := append(append(append([]string{}, incoming.Added...), incoming.Modified...), incoming.Deleted...)
+		release()
+		if retErr != nil {
+			return PullResult{}, retErr
+		}
+		if err := hk.Run(hooks.PrePull, pending, head); err != nil {
+			return PullResult{Base: base, Vetoed: true}, nil
+		}
+		approved = head
+		goto restart
+	}
+
 	ours, _, err := manifest.Build(root, ig, guard)
 	if err != nil {
 		return PullResult{}, err
-	}
-
-	// pre-pull may veto (e.g. stop a running container before files change).
-	incoming := manifest.Diff(baseM, theirs)
-	pending := append(append(append([]string{}, incoming.Added...), incoming.Modified...), incoming.Deleted...)
-	if err := hk.Run(hooks.PrePull, pending, head); err != nil {
-		return PullResult{Base: base, Vetoed: true}, nil
 	}
 
 	bi, oi, ti := indexEntries(baseM), indexEntries(ours), indexEntries(theirs)
@@ -383,6 +410,10 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 	}
 	sort.Strings(res.Written)
 	sort.Strings(res.Skipped)
+	release() // the remaining hooks run unlocked
+	if retErr != nil {
+		return res, retErr
+	}
 
 	if len(res.Conflicts) > 0 {
 		if err := hk.Run(hooks.OnConflict, res.Conflicts, head); err != nil {
@@ -427,6 +458,14 @@ func Deploy(c *transport.Client, root, share, subpath, base, snapshot, host stri
 	if err != nil {
 		return DeployResult{}, err
 	}
+	if err := checkSnapshot(root, indexEntries(filterStrip(full, subpath))); err != nil {
+		return DeployResult{}, fmt.Errorf("nothing was changed: %w", err)
+	}
+	unlock, err := lockMount(root)
+	if err != nil {
+		return DeployResult{}, err
+	}
+	defer unlock()
 	head, err := c.Head(share)
 	if err != nil {
 		return DeployResult{}, err
@@ -445,7 +484,7 @@ func Deploy(c *transport.Client, root, share, subpath, base, snapshot, host stri
 			paths[p] = true
 		}
 	}
-	capture := func() (map[string][]byte, error) {
+	capture := func() (map[string]bool, error) {
 		return captureUncommitted(c, root, subpath, head, base, target, paths, guard)
 	}
 	// An unsynced conflict copy stays put: replacing it with a copy of itself
@@ -456,13 +495,13 @@ func Deploy(c *transport.Client, root, share, subpath, base, snapshot, host stri
 	}
 	tracked = slices.DeleteFunc(tracked, func(e manifest.Entry) bool {
 		_, wanted := target[e.Path]
-		stays := !wanted && unsynced[e.Path] != nil && strings.Contains(path.Base(e.Path), ".conflict-")
+		stays := !wanted && unsynced[e.Path] && strings.Contains(path.Base(e.Path), ".conflict-")
 		if stays {
 			delete(paths, e.Path)
 		}
 		return stays
 	})
-	return applyKeeping(c, root, subpath, snapshot, "", host, now, ig, guard, tracked, nil, capture)
+	return applyKeeping(c, root, share, subpath, snapshot, "", host, now, ig, guard, tracked, nil, capture)
 }
 
 // applySnapshot rewrites root to match a snapshot's manifest (filtered+stripped
@@ -475,7 +514,7 @@ func Deploy(c *transport.Client, root, share, subpath, base, snapshot, host stri
 // Paths in skip are neither written nor deleted. tracked lists what was synced
 // before the caller changed anything (nil: read it now); only those may be
 // deleted, so a .devignore arriving with the snapshot cannot expose more.
-func applySnapshot(c *transport.Client, root, subpath, snapshot, onlyPath string, ig *ignore.Matcher, guard *secret.Guard, tracked []manifest.Entry, skip, emptied map[string]bool) (DeployResult, error) {
+func applySnapshot(c *transport.Client, root, subpath, snapshot, onlyPath string, ig *ignore.Matcher, guard *secret.Guard, tracked []manifest.Entry, skip, emptied map[string]bool, staging string) (DeployResult, error) {
 	res := DeployResult{Snapshot: snapshot}
 	full, err := fetchManifest(c, snapshot)
 	if err != nil {
@@ -483,7 +522,7 @@ func applySnapshot(c *transport.Client, root, subpath, snapshot, onlyPath string
 	}
 	target := filterStrip(full, subpath)
 	idx := indexEntries(target)
-	rules := linkRules{ig, guard, emptied}
+	rules := linkRules{ig: ig, guard: guard, emptied: emptied}
 	if _, ok := idx[onlyPath]; onlyPath != "" && !ok {
 		return res, fmt.Errorf("path %q not in snapshot %s", onlyPath, snapshot)
 	}
@@ -524,6 +563,34 @@ func applySnapshot(c *transport.Client, root, subpath, snapshot, onlyPath string
 		tracked = m.Entries
 	}
 	blocks := blockers(write)
+	// Fetch everything before removing anything. A file that already matches is
+	// left alone, unless a removal could take it (names differing only in case).
+	gone := map[string]manifest.Entry{}
+	for _, e := range tracked {
+		if _, keep := idx[e.Path]; !keep {
+			gone[e.Path] = e
+		}
+	}
+	replaced := blockers(gone)
+	same := map[string]bool{}
+	var fetch []manifest.Entry
+	for _, e := range target.Entries {
+		if _, ok := write[e.Path]; !ok {
+			continue
+		}
+		if _, isLink := manifest.LinkPath(e.Path); !isLink && !replaced(e.Path) {
+			if cur, ok, err := manifest.BuildFile(root, e.Path, nil, guard); err == nil && ok && manifest.SameContent(cur, e) {
+				same[e.Path] = true
+				continue
+			}
+		}
+		fetch = append(fetch, e)
+	}
+	staged, err := stageEntries(c, staging, fetch)
+	if err != nil {
+		return res, err
+	}
+	rules.staged = staged
 	remove := func(first bool) error {
 		for _, links := range []bool{true, false} { // links first: nothing goes through one
 			for _, e := range tracked {
@@ -561,6 +628,10 @@ func applySnapshot(c *transport.Client, root, subpath, snapshot, onlyPath string
 		}
 		if err := beforeWrite(); err != nil {
 			return res, err
+		}
+		if same[e.Path] {
+			res.Written++
+			continue
 		}
 		if emptyTree(diskPath(root, e.Path)) {
 			rules.pruneEmptied(root, e.Path) // emptied by the deletes above
@@ -790,54 +861,63 @@ func writeEntryMode(c *transport.Client, root string, e manifest.Entry, exclusiv
 	if mode == 0 {
 		mode = 0o644
 	}
+	if file, ok := rules.staged[e.Path]; ok {
+		if err := os.Chmod(file, mode); err != nil {
+			return true, err
+		}
+		return true, moveFile(file, dst, mode)
+	}
 	network := false
-	err = atomicWriteStreamMode(dst, mode, exclusive, func(w io.Writer) error {
-		var size int64
-		for start := 0; start < len(e.Chunks); start += downloadConcurrency {
-			end := start + downloadConcurrency
-			if end > len(e.Chunks) {
-				end = len(e.Chunks)
-			}
-			parts := make([][]byte, end-start)
-			errs := make([]error, len(parts))
-			var wg sync.WaitGroup
-			for i, h := range e.Chunks[start:end] {
-				downloadSlots <- struct{}{}
-				wg.Add(1)
-				go func(i int, h string) {
-					defer wg.Done()
-					defer func() { <-downloadSlots }()
-					b, err := c.GetChunk(h)
-					if err == nil && (len(b) > chunk.MaxSize || chunk.Hash(b) != h) {
-						err = fmt.Errorf("invalid chunk %s", h)
-					}
-					parts[i], errs[i] = b, err
-				}(i, h)
-			}
-			wg.Wait()
-			for i, b := range parts {
-				if errs[i] != nil {
-					network = true
-					return errs[i]
-				}
-				size += int64(len(b))
-				if size > e.Size {
-					network = true
-					return fmt.Errorf("file size exceeds manifest: %s", e.Path)
-				}
-				if _, err := w.Write(b); err != nil {
-					return err
-				}
-			}
-		}
-
-		if size != e.Size {
-			network = true
-			return fmt.Errorf("file size differs from manifest: %s", e.Path)
-		}
-		return nil
+	err = atomicWriteStreamMode(dst, mode, exclusive, func(w io.Writer) (err error) {
+		network, err = streamEntry(c, e, w)
+		return err
 	})
 	return !network, err
+}
+
+// streamEntry writes e's verified chunks to w. network reports a failure to
+// fetch them, as opposed to one to write them.
+func streamEntry(c *transport.Client, e manifest.Entry, w io.Writer) (network bool, err error) {
+	var size int64
+	for start := 0; start < len(e.Chunks); start += downloadConcurrency {
+		end := start + downloadConcurrency
+		if end > len(e.Chunks) {
+			end = len(e.Chunks)
+		}
+		parts := make([][]byte, end-start)
+		errs := make([]error, len(parts))
+		var wg sync.WaitGroup
+		for i, h := range e.Chunks[start:end] {
+			downloadSlots <- struct{}{}
+			wg.Add(1)
+			go func(i int, h string) {
+				defer wg.Done()
+				defer func() { <-downloadSlots }()
+				b, err := c.GetChunk(h)
+				if err == nil && (len(b) > chunk.MaxSize || chunk.Hash(b) != h) {
+					err = fmt.Errorf("invalid chunk %s", h)
+				}
+				parts[i], errs[i] = b, err
+			}(i, h)
+		}
+		wg.Wait()
+		for i, b := range parts {
+			if errs[i] != nil {
+				return true, errs[i]
+			}
+			size += int64(len(b))
+			if size > e.Size {
+				return true, fmt.Errorf("file size exceeds manifest: %s", e.Path)
+			}
+			if _, err := w.Write(b); err != nil {
+				return false, err
+			}
+		}
+	}
+	if size != e.Size {
+		return true, fmt.Errorf("file size differs from manifest: %s", e.Path)
+	}
+	return false, nil
 }
 
 func deleteFile(root, relPath string, rules linkRules) error {
@@ -956,6 +1036,21 @@ func (r linkRules) preserveAsConflict(root, relPath, host string, ts int64) (str
 // local edit beside the file AFTER the restore has overwritten/deleted the
 // original — so the never-lose-a-byte guarantee holds even for a deliberate revert.
 func writeConflictCopy(root, relPath string, data []byte, host string, ts int64, guard *secret.Guard) (string, error) {
+	return conflictCopy(root, relPath, data, host, ts, guard, func(dst string) error { return atomicWrite(dst, data, 0o644) })
+}
+
+// copyAside is writeConflictCopy for a version saved in a staged file.
+func copyAside(root, relPath, file, host string, ts int64, guard *secret.Guard) (string, error) {
+	var stub []byte // only a small file can be a link stub
+	if info, err := os.Lstat(file); err == nil && info.Size() <= manifest.MaxStubSize {
+		if stub, err = os.ReadFile(file); err != nil {
+			return "", err
+		}
+	}
+	return conflictCopy(root, relPath, stub, host, ts, guard, func(dst string) error { return moveFile(file, dst, 0o644) })
+}
+
+func conflictCopy(root, relPath string, stub []byte, host string, ts int64, guard *secret.Guard, put func(string) error) (string, error) {
 	name, suffix := conflictBase(relPath)
 	if flat := flatName(root, name); flat != name {
 		name = flat // a relative link would mean something else here: keep bytes
@@ -963,7 +1058,7 @@ func writeConflictCopy(root, relPath string, data []byte, host string, ts int64,
 		if err != nil {
 			return "", err
 		}
-		return cp + suffix, atomicWrite(diskPath(root, cp+suffix), data, 0o644)
+		return cp + suffix, put(diskPath(root, cp+suffix))
 	}
 	cp, err := freeConflictName(root, name, host, ts)
 	if err != nil {
@@ -972,11 +1067,11 @@ func writeConflictCopy(root, relPath string, data []byte, host string, ts int64,
 	if err := os.MkdirAll(filepath.Dir(diskPath(root, cp)), 0o755); err != nil {
 		return "", err
 	}
-	if writeConflictLink(root, cp, suffix, data, guard) {
+	if writeConflictLink(root, cp, suffix, stub, guard) {
 		return cp, nil
 	}
 	cp += suffix
-	if err := atomicWrite(diskPath(root, cp), data, 0o644); err != nil {
+	if err := put(diskPath(root, cp)); err != nil {
 		return "", err
 	}
 	return cp, nil

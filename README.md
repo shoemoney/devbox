@@ -467,7 +467,8 @@ and where the hub has the same path yours is kept as a `.conflict-*` copy.
 Bytes that exist nowhere in history are kept as `.conflict-*`
 copies. Read-only mounts cannot restore: use `devbox deploy`. If a share is
 mounted more than once, run the command inside the folder you mean or pass
-`--mount <dir>`.
+`--mount <dir>`. The mount's `pre-push` hook runs first and can veto. The CLI and
+the daemon take turns on a mount, so a restore may wait for a sync to finish.
 
 `devbox deploy` also keeps local bytes that exist nowhere in history as
 `.conflict-*` copies; an unsynced conflict copy is left where it is.

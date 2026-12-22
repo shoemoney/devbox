@@ -540,7 +540,7 @@ func restoreCmd() *cobra.Command {
 			}
 			// The state file is left alone: the next sync merges from this base.
 			base := st[share+"\x00"+m.Subpath+"\x00"+m.Local]
-			res, err := syncer.Restore(c, m.Local, share, m.Subpath, base, snapshot, onlyPath, host, time.Now().UnixNano(), ig, guard, nil)
+			res, err := syncer.Restore(c, m.Local, share, m.Subpath, base, snapshot, onlyPath, host, time.Now().UnixNano(), ig, guard, hooks.New(m.Local, share, host, d.Hub))
 			if err != nil {
 				return err
 			}

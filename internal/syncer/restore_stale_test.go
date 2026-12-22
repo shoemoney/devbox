@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/shoemoney/devbox/internal/chunk"
 	"github.com/shoemoney/devbox/internal/hub"
 	"github.com/shoemoney/devbox/internal/hub/blobstore"
 	"github.com/shoemoney/devbox/internal/hub/meta"
@@ -338,9 +339,9 @@ func TestRestoreWhileTheMountIsSyncing(t *testing.T) {
 		if err := <-done; err != nil {
 			t.Fatal(err)
 		}
-		// A whole-share restore may move it to a conflict copy; a single-path
-		// restore must leave it where it is.
-		if only == "" && !holds(t, bob.root, "unsynced\n") {
+		// A whole-share restore may move it to a conflict copy, or remove it once
+		// the daemon has committed it; a single-path restore must leave it alone.
+		if only == "" && !holds(t, bob.root, "unsynced\n") && !inHistory(t, bob, "unsynced\n") {
 			t.Fatalf("round %d: the unsynced edit is gone right after the restore", round)
 		}
 		if only != "" && readFile(t, bob.root, "draft") != "unsynced\n" {
@@ -364,4 +365,25 @@ func TestRestoreWhileTheMountIsSyncing(t *testing.T) {
 		}
 		wantTree(t, tree(t, bob.root), got)
 	}
+}
+
+// inHistory reports whether any snapshot of the share holds a file with content.
+func inHistory(t *testing.T, b *box, content string) bool {
+	t.Helper()
+	snaps, err := b.c.Log("s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, snap := range snaps {
+		m, err := fetchManifest(b.c, snap.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range m.Entries {
+			if len(e.Chunks) == 1 && e.Chunks[0] == chunk.Hash([]byte(content)) {
+				return true
+			}
+		}
+	}
+	return false
 }

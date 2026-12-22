@@ -18,7 +18,11 @@ All notable changes to devbox. Newest first. Dates are release dates.
 - `devbox restore` on a box that is behind no longer undoes other boxes' work. It used to push the box's whole tree on top of the current head, which reverted or deleted their newer changes. A single-path restore now changes only that path; a whole-share restore is built from the current head. Your other unsynced edits are no longer pushed by the restore; the next sync sends them.
 - A restore that raced another push used to be silently dropped. It is now recomputed on the new head.
 - A restore no longer overwrites or deletes this box's ignored or secret files, including when the snapshot brings back an older `.devignore`. A restore that cannot be applied here (a file where a folder is needed, an unsafe path, unreadable ignore rules) is refused before the hub changes.
-- A whole-share restore removes links the snapshot lacks instead of leaving them on the hub.
+- A whole-share restore removes links the snapshot lacks instead of leaving them on the hub. Links this box ignores, does not sync, or cannot see (behind a symlinked folder) are carried forward.
+- The CLI and the daemon now take turns on a mount (an OS lock on `.devbox/lock`), so one cannot overwrite the other's pending-file list or publish a half-restored tree. A waiting command says so and gives up after 5 minutes with next steps.
+- Restore and deploy fetch everything before removing anything, and leave unchanged files alone.
+- `devbox restore` runs the mount's `pre-push` and `post-push` hooks; a veto stops it.
+- A restore that would put a link over an empty folder or over a link this box does not sync, or whose snapshot holds one path as both file and folder, is refused before the hub changes.
 - On a mount prepared with `devbox links prepare-downgrade`, restore keeps a stub file beside each link.
 - `devbox deploy` keeps bytes that exist nowhere in history as conflict copies, and a deploy that fails partway no longer deletes files first: only what stands in the way of a write is removed early.
 - MCP `devbox_restore` takes an optional `local_dir` to name the mount. A restore vetoed by a pre-push hook is an error, not a success.
