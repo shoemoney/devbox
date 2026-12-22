@@ -28,10 +28,34 @@ const (
 func scrubError(msg, mount, home string) string {
 	for _, p := range []struct{ path, as string }{{mount, "<mount>"}, {home, "~"}} {
 		if len(p.path) > 1 {
-			msg = strings.ReplaceAll(msg, p.path, p.as)
+			msg = replacePath(msg, p.path, p.as)
 		}
 	}
 	return alert.Clean(alert.Scrub(msg), proto.MaxHealthError)
+}
+
+// replacePath replaces path only where it stands as a whole path or the start
+// of one: /home/user must not match inside /home/user2 or /backup/home/user.
+// Anything left over is for alert.Scrub to redact.
+func replacePath(msg, path, as string) string {
+	const before, after = " \t\n\"'=([:", "\t\n\"':)],/\\"
+	var out strings.Builder
+	for {
+		i := strings.Index(msg, path)
+		if i < 0 {
+			return out.String() + msg
+		}
+		end := i + len(path)
+		starts := i == 0 && out.Len() == 0 || i > 0 && strings.IndexByte(before, msg[i-1]) >= 0
+		// Not a space: it may continue a folder name ("/srv/work 2").
+		ends := end == len(msg) || strings.IndexByte(after, msg[end]) >= 0
+		if starts && ends {
+			out.WriteString(msg[:i] + as)
+		} else {
+			out.WriteString(msg[:end])
+		}
+		msg = msg[end:]
+	}
 }
 
 // healthSignature changes when the paused flag or a mount's failing state does.

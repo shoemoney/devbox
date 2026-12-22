@@ -204,3 +204,21 @@ func TestHealthBackoff(t *testing.T) {
 		}
 	}
 }
+
+func TestScrubErrorPrefixesEndAtPathBoundaries(t *testing.T) {
+	const mount, home = "/srv/work", "/home/user"
+	for in, want := range map[string]string{
+		"open /home/user2/x: denied":          "open <path>: denied",
+		"open /srv/work-old/a.txt: denied":    "open <path>: denied",
+		"open /backup/srv/work/a.txt: denied": "open <path>: denied",
+		"open /home/user/notes: denied":       "open <path>: denied",
+		"open /srv/work/a.txt: denied":        "open <mount>/a.txt: denied",
+		`chdir "/srv/work": denied`:           `chdir "<mount>": denied`,
+		"stat /srv/work: no such file":        "stat <mount>: no such file",
+		"watch:/srv/work/sub: limit reached":  "watch:<mount>/sub: limit reached",
+	} {
+		if got := scrubError(in, mount, home); got != want {
+			t.Errorf("%q -> %q, want %q", in, got, want)
+		}
+	}
+}
