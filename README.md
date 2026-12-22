@@ -454,8 +454,11 @@ snapshot, so it can be undone and is safe on a box that is behind. With a path,
 only that path changes. Without one, the mounted tree matches the snapshot,
 except for what this box cannot see: paths it ignores, holds as secrets, has not
 applied yet, or that sit behind a link it does not sync are carried forward on
-the hub and left alone on disk. Ignored and secret files are never overwritten
-or deleted here. Bytes that exist nowhere in history are kept as `.conflict-*`
+the hub and left alone on disk. The restore never overwrites or deletes
+ignored or secret files. If it brings back an older `.devignore` that no longer
+ignores one of them, the next sync treats that file like any other: it uploads,
+and where the hub has the same path yours is kept as a `.conflict-*` copy.
+Bytes that exist nowhere in history are kept as `.conflict-*`
 copies. Read-only mounts cannot restore: use `devbox deploy`. If a share is
 mounted more than once, run the command inside the folder you mean or pass
 `--mount <dir>`.
