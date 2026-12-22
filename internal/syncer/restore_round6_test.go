@@ -395,3 +395,43 @@ func mustRead(t *testing.T, p string) []byte {
 	}
 	return b
 }
+
+// What a restore publishes is hub content, even where this box already held it:
+// when the hub later goes back, the box must follow and not republish it.
+// (Found by the model test.)
+func TestRestoreOfContentAlreadyHeldFollowsALaterRevert(t *testing.T) {
+	for _, removed := range []bool{false, true} {
+		h := newLinkHub(t)
+		alice, bob := h.box("alice"), h.box("bob")
+		alice.write("g", "c1\n")
+		alice.write("keep", "k\n")
+		alice.sync()
+		v1 := alice.base
+		if removed {
+			alice.rm("g")
+		} else {
+			alice.write("g", "b4\n")
+		}
+		alice.sync()
+		bob.sync()
+		if removed { // bob restores the snapshot without g, having removed it too
+			v1 = alice.base
+			alice.write("g", "b4\n")
+			alice.sync()
+			bob.sync()
+			bob.rm("g")
+		} else { // bob already holds what the snapshot holds
+			bob.write("g", "c1\n")
+		}
+		v2 := h.head(alice.c)
+		if removed {
+			v2 = alice.base
+		}
+		bob.restore(v1, "")
+		alice.restore(v2, "") // somebody takes it back
+		bob.sync()
+		want := map[string]string{"g": "b4\n", "keep": "k\n"}
+		wantTree(t, tree(t, bob.root), want)
+		wantTree(t, h.files(), want)
+	}
+}

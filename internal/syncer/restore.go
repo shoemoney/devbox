@@ -181,7 +181,7 @@ func restoreOnce(c *transport.Client, root, share, subpath, base, snapshot, only
 	if err != nil {
 		return Result{}, err
 	}
-	res, parent, err := commitRestore(c, root, share, subpath, target, onlyPath, hidden, rules, approved)
+	res, parent, dropped, err := commitRestore(c, root, share, subpath, target, onlyPath, hidden, rules, approved)
 	if errors.Is(err, errUnconfirmed) {
 		// It may have landed, or still land: the marks stay.
 		return Result{}, fmt.Errorf("%w. This box's files were not changed. "+
@@ -195,6 +195,17 @@ func restoreOnce(c *transport.Client, root, share, subpath, base, snapshot, only
 	current, err := currentEntries(root, tracked, onlyPath, guard)
 	if err != nil {
 		return res, err
+	}
+	// Every restored path is hub content from here on, also one this box already
+	// held: recorded, or a later change on the hub would find an old base and
+	// read what is here as the user's edit. The same for what the hub dropped.
+	for p := range visible {
+		delete(current, p)
+	}
+	for _, e := range dropped {
+		if _, ok := current[e.Path]; !ok && !hidden(e.Path) {
+			current[e.Path] = e
+		}
 	}
 	finish, _, err := beginApply(root, share, subpath, base, current, visible)
 	if err != nil {
@@ -416,42 +427,42 @@ func movedUnderfoot(err error) bool {
 
 // commitRestore pushes the current head with the restored entries put in, and
 // recomputes it if another push lands first. It returns the head it built on.
-func commitRestore(c *transport.Client, root, share, subpath string, target map[string]manifest.Entry, onlyPath string, hidden func(string) bool, rules linkRules, approved func(string) bool) (Result, string, error) {
+func commitRestore(c *transport.Client, root, share, subpath string, target map[string]manifest.Entry, onlyPath string, hidden func(string) bool, rules linkRules, approved func(string) bool) (Result, string, []manifest.Entry, error) {
 	for attempt := 0; attempt < MaxConflictRetries; attempt++ {
 		parent, err := c.Head(share)
 		if err != nil {
-			return Result{}, "", err
+			return Result{}, "", nil, err
 		}
 		if !approved(parent) {
-			return Result{}, "", errHeadMoved
+			return Result{}, "", nil, errHeadMoved
 		}
 		var head manifest.Manifest
 		if parent != "" {
 			if head, err = fetchManifest(c, parent); err != nil {
-				return Result{}, "", err
+				return Result{}, "", nil, err
 			}
 		}
 		next, err := composeRestore(root, share, subpath, head, target, onlyPath, hidden, rules)
 		if err != nil {
-			return Result{}, "", err
+			return Result{}, "", nil, err
 		}
 		res := Result{Snapshot: next.ID(), Head: next.ID(), Files: len(target)}
 		if res.Snapshot == parent {
-			return res, parent, nil
+			return res, parent, droppedBy(head, next, subpath), nil
 		}
 		body, err := next.Marshal()
 		if err != nil {
-			return Result{}, "", err
+			return Result{}, "", nil, err
 		}
 		// Every chunk is already on the hub (from the head or the snapshot), so
 		// only the manifest may need uploading.
 		missing, err := c.Have([]string{res.Snapshot})
 		if err != nil {
-			return Result{}, "", err
+			return Result{}, "", nil, err
 		}
 		if len(missing) > 0 {
 			if err := c.PutBlob(res.Snapshot, body); err != nil {
-				return Result{}, "", err
+				return Result{}, "", nil, err
 			}
 		}
 		seen := map[string]bool{}
@@ -468,24 +479,36 @@ func commitRestore(c *transport.Client, root, share, subpath string, target map[
 		if err != nil {
 			var status *transport.StatusError
 			if errors.As(err, &status) && status.Code < 500 {
-				return Result{}, "", err // refused: nothing happened
+				return Result{}, "", nil, err // refused: nothing happened
 			}
 			// The answer was lost, which says nothing about the push.
 			switch landed, lerr := hubHolds(c, share, res.Snapshot, parent); {
 			case lerr != nil:
-				return Result{}, "", fmt.Errorf("%w: it is not known whether the restore was applied (%w; then %w)", errUnconfirmed, err, lerr)
+				return Result{}, "", nil, fmt.Errorf("%w: it is not known whether the restore was applied (%w; then %w)", errUnconfirmed, err, lerr)
 			case !landed:
-				return Result{}, "", fmt.Errorf("%w: the hub's head does not hold the restore (%w)", errUnconfirmed, err)
+				return Result{}, "", nil, fmt.Errorf("%w: the hub's head does not hold the restore (%w)", errUnconfirmed, err)
 			}
-			return res, parent, nil
+			return res, parent, droppedBy(head, next, subpath), nil
 		}
 		if resp.Conflict {
 			time.Sleep(ConflictBackoff(attempt))
 			continue
 		}
-		return res, parent, nil
+		return res, parent, droppedBy(head, next, subpath), nil
 	}
-	return Result{}, "", fmt.Errorf("the hub head kept moving (%d tries). Recommended: run the same restore again. Or 'devbox pause' the busy boxes first", MaxConflictRetries)
+	return Result{}, "", nil, fmt.Errorf("the hub head kept moving (%d tries). Recommended: run the same restore again. Or 'devbox pause' the busy boxes first", MaxConflictRetries)
+}
+
+// droppedBy lists the entries under subpath that next no longer holds, with
+// mount-relative paths.
+func droppedBy(head, next manifest.Manifest, subpath string) (out []manifest.Entry) {
+	kept := indexEntries(next)
+	for _, e := range filterStrip(head, subpath).Entries {
+		if _, ok := kept[prefixPath(e.Path, subpath)]; !ok {
+			out = append(out, e)
+		}
+	}
+	return out
 }
 
 // errUnconfirmed reports a push whose outcome the hub never told.

@@ -26,6 +26,7 @@ All notable changes to devbox. Newest first. Dates are release dates.
 - Resource budget harness (`scripts/perf-budget.sh`, method in `docs/resource-budget-method.md`) with blob and watcher benchmarks.
 - Dashboard screens for history and alerts: a snapshot timeline per share (current one marked, changed files, search by path, admin-only restore with a Cancel-first confirmation and an undo), and sync alerts on the front page with a sheet of current and recently ended ones. Box cards show version, platform and a copyable `devbox upgrade` when the hub reports them. Older hubs get an explanation instead of errors, and `?demo=1` shows all of it.
 ### Fixed
+- After a restore of content this box already held, a later change on the hub is followed instead of the box republishing its old copy.
 - A restore whose push answer is lost no longer reports "nothing was changed": devbox asks the hub and finishes the restore, or says it does not know.
 - A deploy whose rollback fails stays pinned, so nothing half applied is synced. A clean rollback also removes folders the deploy made, and works across filesystems.
 - An unreadable or unremovable deploy mark is an error instead of being ignored, and `publish` of a deployed folder fails instead of printing success.
