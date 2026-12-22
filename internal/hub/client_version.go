@@ -32,10 +32,14 @@ func (s *Server) recordClient(device string, r *http.Request) {
 	if version == "" {
 		return
 	}
-	if at, ok := s.clients.Load(device); ok && time.Since(at.(time.Time)) < clientCacheTTL {
-		return
+	// Claim the window before writing, so parallel requests cannot share it.
+	now := time.Now()
+	if at, taken := s.clients.LoadOrStore(device, now); taken {
+		if now.Sub(at.(time.Time)) < clientCacheTTL || !s.clients.CompareAndSwap(device, at, now) {
+			return
+		}
 	}
-	if s.db.SetDeviceClient(device, version, os, arch) == nil {
-		s.clients.Store(device, time.Now())
+	if s.db.SetDeviceClient(device, version, os, arch) != nil {
+		s.clients.CompareAndDelete(device, now)
 	}
 }
