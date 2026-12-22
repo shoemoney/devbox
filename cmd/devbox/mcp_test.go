@@ -48,7 +48,7 @@ func TestMCPStdio(t *testing.T) {
 		for _, mode := range []struct {
 			flags []string
 			count int
-		}{{nil, 5}, {[]string{"--allow-writes"}, 9}, {[]string{"--allow-writes", "--allow-destructive"}, 12}} {
+		}{{nil, 7}, {[]string{"--allow-writes"}, 11}, {[]string{"--allow-writes", "--allow-destructive"}, 14}} {
 			t.Run(fmt.Sprint(mode.count), func(t *testing.T) {
 				cfg := t.TempDir()
 				cs := mcpTestClient(t, binary, cfg, mode.flags...)
@@ -65,23 +65,23 @@ func TestMCPStdio(t *testing.T) {
 					if tool.InputSchema == nil || tool.OutputSchema == nil || tool.Annotations == nil {
 						t.Fatalf("missing schema/annotations: %s", tool.Name)
 					}
-					read := tool.Name == "devbox_status" || tool.Name == "devbox_doctor" || tool.Name == "devbox_conflicts" || tool.Name == "devbox_history" || tool.Name == "devbox_members"
+					read := tool.Name == "devbox_status" || tool.Name == "devbox_doctor" || tool.Name == "devbox_conflicts" || tool.Name == "devbox_history" || tool.Name == "devbox_members" || tool.Name == "devbox_diff" || tool.Name == "devbox_path_history"
 					if tool.Annotations.ReadOnlyHint != read {
 						t.Fatalf("wrong read annotation: %s", tool.Name)
 					}
 				}
-				for _, name := range []string{"devbox_status", "devbox_doctor", "devbox_conflicts", "devbox_history", "devbox_members"} {
+				for _, name := range []string{"devbox_status", "devbox_doctor", "devbox_conflicts", "devbox_history", "devbox_members", "devbox_diff", "devbox_path_history"} {
 					if !names[name] {
 						t.Fatalf("missing %s", name)
 					}
 				}
 				for _, name := range []string{"devbox_pause", "devbox_resume", "devbox_publish", "devbox_mount"} {
-					if names[name] != (mode.count >= 9) {
+					if names[name] != (mode.count >= 11) {
 						t.Fatalf("bad gating %s", name)
 					}
 				}
 				for _, name := range []string{"devbox_restore", "devbox_deploy", "devbox_unmount"} {
-					if names[name] != (mode.count == 12) {
+					if names[name] != (mode.count == 14) {
 						t.Fatalf("bad gating %s", name)
 					}
 				}
@@ -99,7 +99,7 @@ func TestMCPStdio(t *testing.T) {
 				}
 				mcpCall(t, cs, "conflicts", nil, false)
 				mcpCall(t, cs, "history", map[string]any{"share": "demo"}, true)
-				if mode.count == 5 {
+				if mode.count == 7 {
 					for _, name := range []string{"pause", "resume", "publish", "mount", "restore", "deploy", "unmount"} {
 						_, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "devbox_" + name, Arguments: map[string]any{}})
 						if err == nil {
@@ -149,6 +149,10 @@ func TestMCPStdio(t *testing.T) {
 			{"restore", map[string]any{"share": "demo", "snapshot": strings.Repeat("a", 64), "path": "../escape"}},
 			{"deploy", map[string]any{"share": "demo", "snapshot": strings.Repeat("a", 64), "path": "file"}},
 			{"unmount", map[string]any{"share": "demo\x00evil"}},
+			{"diff", map[string]any{"share": "demo", "snapshot": "abc"}},
+			{"diff", map[string]any{"share": "demo", "snapshot": strings.Repeat("a", 8), "against": "--help"}},
+			{"path_history", map[string]any{"share": "demo", "path": "../escape"}},
+			{"path_history", map[string]any{"share": "demo"}},
 		} {
 			r := mcpCall(t, cs, tc.name, tc.args, true)
 			if r.ExitCode != -1 || r.Stdout != "" || r.Stderr != "" {
@@ -343,6 +347,22 @@ func mcpTestHub(t *testing.T, binary string) {
 		t.Fatal("limit/order mismatch")
 	}
 	mcpCall(t, inspection, "members", map[string]any{"share": "fixture"}, false)
+	diffed := mcpCall(t, inspection, "diff", map[string]any{"share": "fixture", "snapshot": latest[:12]}, false)
+	var changed struct {
+		Files []struct{ Path, Change string }
+	}
+	mcpData(t, diffed, &changed)
+	if len(changed.Files) != 1 || changed.Files[0].Change != "modified" {
+		t.Fatalf("diff tool: %+v", changed)
+	}
+	diffed = mcpCall(t, inspection, "diff", map[string]any{"share": "fixture", "against": initial[0].ID, "snapshot": latest, "path": "hello.txt"}, false)
+	if !strings.Contains(diffed.Stdout, "-MCP fixture first version") {
+		t.Fatal("content diff tool:", diffed.Stdout)
+	}
+	found := mcpCall(t, inspection, "path_history", map[string]any{"share": "fixture", "path": "hello.txt"}, false)
+	if !strings.Contains(found.Stdout, "devbox restore fixture ") {
+		t.Fatal("path history tool:", found.Stdout)
+	}
 	mcpCall(t, cs, "mount", map[string]any{"share": "fixture", "local_dir": src, "read_only": true}, false)
 	mcpCall(t, cs, "deploy", map[string]any{"share": "fixture", "snapshot": initial[0].ID}, false)
 	got, err = os.ReadFile(filepath.Join(src, "hello.txt"))

@@ -90,6 +90,8 @@ The default server exposes inspection tools only:
 | `devbox_conflicts` | List conflict copies without deleting them |
 | `devbox_history` | Bounded snapshot history for a share |
 | `devbox_members` | Membership information for a share |
+| `devbox_diff` | Files a snapshot changed, or a text diff of one file |
+| `devbox_path_history` | Snapshots that added, changed or deleted a file, with restore commands |
 
 To allow sync operations, set `args` to `["mcp", "--allow-writes"]`:
 
@@ -114,7 +116,9 @@ and clear a deployment pin. It is available with `--allow-writes` and advertises
 `destructiveHint: true`; set `read_only: true` for a pull-only mount. Publish and
 mount require an absolute `local_dir`; shell expansions such as `~` are not
 performed. Snapshot IDs must be the full lowercase 64-character value from
-history.
+history. `devbox_diff` also accepts a unique prefix of 8 or more characters.
+`devbox_path_history` searches the newest 100 snapshots and sets `truncated`
+when older history may exist.
 
 Unavailable tools are omitted from discovery. `--allow-destructive` requires
 `--allow-writes`. Tool descriptions and schemas specify the exact parameters.
@@ -148,6 +152,7 @@ shell commands, or conflict-copy deletion as tools.
 - “Check whether this device is joined and whether its sync daemon is running.”
 - “List conflicts and the latest snapshots for this share; don't change files.”
 - “Diagnose why this mount isn't syncing and explain the failing checks.”
+- “I deleted `notes.md` from this share. Find it and tell me how to restore it.”
 - With writes enabled: “Pause sync while I change dependencies, then resume it.”
 
 See the [implementation plan](MCP-PLAN.md) for the scope and acceptance checks.

@@ -112,11 +112,11 @@ Or configure any agent that accepts `mcpServers` JSON:
 
 *Captured from the built-in stdio server using an isolated enrolled device.*
 
-Twelve tools in three permission tiers. You opt into each tier explicitly:
+Fourteen tools in three permission tiers. You opt into each tier explicitly:
 
 | Tier | Flag | Tools |
 |---|---|---|
-| 🔍 Inspect (default) | none | `devbox_status`, `devbox_doctor`, `devbox_conflicts`, `devbox_history`, `devbox_members` |
+| 🔍 Inspect (default) | none | `devbox_status`, `devbox_doctor`, `devbox_conflicts`, `devbox_history`, `devbox_members`, `devbox_diff`, `devbox_path_history` |
 | ✏️ Write | `--allow-writes` | adds `devbox_pause`, `devbox_resume`, `devbox_publish`, `devbox_mount` |
 | 💥 Destructive | `--allow-writes --allow-destructive` | adds `devbox_restore`, `devbox_deploy`, `devbox_unmount` |
 
@@ -437,6 +437,10 @@ probes the host-network API, so it must be replaced for tailnet-only mode.
 | `devbox status --json` | Inspect device and mount status |
 | `devbox doctor --json` | Diagnose config, connection, and filesystem issues |
 | `devbox log <share>` | List snapshots |
+| `devbox log <share> --files` | Count the files each snapshot added, changed or deleted |
+| `devbox log <share> --path <file>` | Find when a file changed or was deleted, with the command to restore it |
+| `devbox diff <share> <snapshot> [<snapshot>]` | Show what changed; `--content <path>` prints a text diff |
+| `devbox show <share> <snapshot> [path]` | List a snapshot's files, or print one |
 | `devbox restore <share> <snapshot> [path]` | Restore a file or share |
 | `devbox deploy <share> <snapshot>` | Pin a mount to a snapshot |
 | `devbox conflicts` | List conflict copies |
@@ -453,6 +457,34 @@ arguments. Memberships support viewer, editor, admin, and owner roles; this
 release's membership layer enforces writes. Shares managed from the dashboard are
 per box and deny-by-default for reads and writes; older shares without assignments
 keep the earlier write-only enforcement, so use a hub for a trusted group.
+
+### 🕓 Get a deleted file back
+
+```bash
+devbox log notes --path ideas.md    # when it changed, and the restore command (recommended first)
+devbox restore notes 3f9a1c2e ideas.md
+```
+
+`diff`, `show` and `restore` accept a unique snapshot id prefix of 8 or more
+characters. On a box that mounts `share/subpath`, file paths are relative to the
+sub-path. The client commands read the newest 100 snapshots and say when older
+history may exist. Garbage collection (`devbox-hub gc`) removes old versions for
+good.
+
+The dashboard has a JSON API for the same questions (a UI for it is not built
+yet):
+
+| Request | Result |
+|---|---|
+| `GET /api/shares/{share}/history` | Snapshots with change counts, paginated |
+| `GET /api/shares/{share}/history/{snapshot}` | Files changed against the previous snapshot |
+| `GET /api/shares/{share}/history?path=<file>` | Snapshots that changed one file |
+| `POST /api/shares/{share}/restore` | Restore `{"snapshot":"…","path":"optional"}` (admin only) |
+
+A dashboard restore moves the share to a new head; it never removes history.
+Boxes receive it like any other change. A box holding an unsynced edit keeps it:
+as a conflict copy, or in place if the restore removed that file. With `--dashboard-record-files=false` these routes do not
+return file names.
 
 ## 📊 Built-in dashboard
 

@@ -88,6 +88,7 @@ func (s *Server) WithDashboard(d *dashboard.Dashboard) *Server {
 	s.dash = d
 	if d != nil {
 		d.SetShareManifestReader(s.store.Get)
+		d.SetHistory(s.historyBackend())
 		d.SetAssignmentNotifier(func(device string) { s.broker.publish(proto.Event{Kind: "assignments", Device: device}) })
 	}
 	return s

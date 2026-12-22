@@ -152,6 +152,7 @@ type histBucket struct {
 // Dashboard holds the live state broker and the read handles into the metadata DB.
 type Dashboard struct {
 	shareManifest    func(string) ([]byte, error)
+	past             HistoryBackend
 	totals           shareTotals
 	assignmentNotify func(string)
 
@@ -266,6 +267,7 @@ func (d *Dashboard) HandlerFor(opts ListenerOptions) http.Handler {
 		w.Write(indexHTML)
 	})
 	d.shareRoutes(mux)
+	d.historyRoutes(mux)
 	mux.HandleFunc("GET /api/state", d.handleState)
 	mux.HandleFunc("GET /api/clients", d.handleClients)
 	mux.HandleFunc("GET /api/log", d.handleLog)
