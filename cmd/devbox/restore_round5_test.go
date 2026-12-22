@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shoemoney/devbox/internal/config"
 	"github.com/shoemoney/devbox/internal/hub"
 	"github.com/shoemoney/devbox/internal/hub/blobstore"
 	"github.com/shoemoney/devbox/internal/hub/meta"
@@ -52,6 +53,25 @@ func put(t *testing.T, p, body string) {
 	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// pinnedMount configures root as a pinned mount of share "s" on a fresh hub.
+func pinnedMount(t *testing.T, root string) (dir string, m config.Mount) {
+	t.Helper()
+	dir = joinedConfig(t)
+	src := t.TempDir()
+	put(t, filepath.Join(src, "seed"), "seed\n")
+	mustRun(t, publishCmd(), src, "s")
+	d, err := config.LoadDaemon(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m = config.Mount{Share: "s", Local: root, Hub: d.Hub, Pinned: true}
+	d.Mounts = []config.Mount{m}
+	if err := config.SaveDaemon(dir, d); err != nil {
+		t.Fatal(err)
+	}
+	return dir, m
 }
 
 // ignore_defaults means the same to restore and deploy as to the daemon.
@@ -207,5 +227,74 @@ func TestFailedUpgradeRecoveryPreparesOrStaysStopped(t *testing.T) {
 		} else if err == nil || restarted || !strings.Contains(err.Error(), "devbox links prepare-downgrade") {
 			t.Fatalf("old daemon started unprepared: %v %q", err, ran)
 		}
+	}
+}
+
+// A pinned mount is checked against the hub like any other.
+func TestPrepareDowngradeChecksTheHubForPinnedMounts(t *testing.T) {
+	for _, unreachable := range []bool{true, false} {
+		cfg := joinedConfig(t)
+		src, box, other := t.TempDir(), t.TempDir(), t.TempDir()
+		put(t, filepath.Join(src, "data", "f"), "f\n")
+		if err := os.Symlink("data", filepath.Join(src, "assets")); err != nil {
+			t.Skip(err)
+		}
+		mustRun(t, publishCmd(), src, "proj")
+		var first []struct{ ID string }
+		if err := json.Unmarshal([]byte(mustRun(t, historyLogCmd(logCmd()), "proj", "--json")), &first); err != nil {
+			t.Fatal(err)
+		}
+		mustRun(t, mountCmd(), "proj", box, "--ro")
+		mustRun(t, deployCmd(), "proj", first[0].ID)
+		want := "assets"
+		if unreachable {
+			d, err := config.LoadDaemon(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			d.Mounts[0].Hub = "http://127.0.0.1:1"
+			if err := config.SaveDaemon(cfg, d); err != nil {
+				t.Fatal(err)
+			}
+			want = "127.0.0.1:1"
+		} else {
+			// Another box turns the link into a folder of files on the hub.
+			mustRun(t, mountCmd(), "proj", other)
+			if err := os.Remove(filepath.Join(other, "assets")); err != nil {
+				t.Fatal(err)
+			}
+			put(t, filepath.Join(other, "assets", "logo"), "logo\n")
+			mustRun(t, mountCmd(), "proj", other)
+		}
+		cmd := linksCmd()
+		cmd.SetArgs([]string{"prepare-downgrade"})
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+		cmd.SilenceUsage = true
+		err := cmd.Execute()
+		if err == nil || !strings.Contains(out.String()+err.Error(), want) {
+			t.Fatalf("unreachable=%v: %v\n%s", unreachable, err, out.String())
+		}
+	}
+}
+
+// `conflicts --rm` deletes only copies devbox made.
+func TestConflictsRemovesOnlyGeneratedCopies(t *testing.T) {
+	joinedConfig(t)
+	src, box := t.TempDir(), t.TempDir()
+	put(t, filepath.Join(src, "a.txt"), "v1\n")
+	mustRun(t, publishCmd(), src, "proj")
+	mustRun(t, mountCmd(), "proj", box)
+	mine := filepath.Join(box, "merge.conflict-notes.md")
+	copied := filepath.Join(box, "a.conflict-my-laptop-1797917807024611831.txt")
+	put(t, mine, "mine\n")
+	put(t, copied, "copy\n")
+	mustRun(t, conflictsCmd(), "--rm")
+	if _, err := os.Stat(mine); err != nil {
+		t.Error("removed the user's own file")
+	}
+	if _, err := os.Stat(copied); err == nil {
+		t.Error("left the conflict copy")
 	}
 }

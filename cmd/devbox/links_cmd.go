@@ -17,6 +17,7 @@ type mountLinks struct {
 	Subpath  string   `json:"subpath,omitempty"`
 	Local    string   `json:"local"`
 	Prepared bool     `json:"prepared_for_downgrade"` // marker present and no stub missing
+	Pinned   bool     `json:"pinned,omitempty"`
 	Missing  []string `json:"missing_stubs,omitempty"`
 	manifest.LinkList
 	Error string `json:"error,omitempty"`
@@ -44,7 +45,7 @@ func linksCmd() *cobra.Command {
 			all := []mountLinks{}
 			failed := 0
 			for _, m := range d.Mounts {
-				ml := mountLinks{Share: m.Share, Subpath: m.Subpath, Local: m.Local}
+				ml := mountLinks{Share: m.Share, Subpath: m.Subpath, Local: m.Local, Pinned: m.Pinned}
 				ml.LinkList, err = scan.list(m)
 				if err == nil && syncer.KeepsStubs(m.Local) {
 					ml.Missing, err = scan.missingStubs(m)
@@ -103,7 +104,7 @@ func printLinks(out io.Writer, all []mountLinks) {
 			fmt.Fprintln(out, "  no symlinks")
 		}
 		if len(m.Missing) > 0 {
-			fmt.Fprintf(out, "  ⚠️  %s\n", notFullyPrepared(m.Missing))
+			fmt.Fprintf(out, "  ⚠️  %s\n", notFullyPrepared(m.Missing, m.Pinned))
 		}
 		if m.Prepared {
 			fmt.Fprintln(out, "  📦 stub files are in place. next (recommended): install the old release, if prepare-downgrade ended with ✅\n"+
@@ -206,11 +207,10 @@ func prepareMounts(dir string, undo bool) ([]mountDowngrade, error) {
 				md.Failed = append(md.Failed, p+": changed since it was written, so it was kept. next (recommended): compare it with the link, then delete the one you do not want")
 			}
 		} else if err == nil {
-			var c *transport.Client
-			if !m.Pinned {
-				c = transport.New(m.Hub)
-				c.SetBearer(d.Bearer)
-			}
+			// Pinned mounts too: the old release ignores the pin and syncs
+			// the head. An unreachable hub fails the preparation.
+			c := transport.New(m.Hub)
+			c.SetBearer(d.Bearer)
 			md.Downgrade, err = syncer.PrepareDowngrade(c, m.Local, m.Share, m.Subpath, ig, scan.guard)
 		}
 		if err != nil {

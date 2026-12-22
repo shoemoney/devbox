@@ -415,3 +415,28 @@ func TestClashAlreadyOnTheHubIsNotTurnedIntoADeletion(t *testing.T) {
 		}
 	}
 }
+
+// Only devbox's own conflict copies stay through a deploy, not any file that
+// happens to have ".conflict-" in its name. Unchanged files are not "written".
+func TestDeployConflictNamesAndCounts(t *testing.T) {
+	h := newLinkHub(t)
+	alice := h.box("alice")
+	alice.write("a.txt", "v1\n")
+	alice.sync()
+	v1 := alice.base
+	mine := "notes.conflict-review.txt"
+	alice.write(mine, "not a copy\n")
+	res, err := Deploy(alice.c, alice.root, "s", "", v1, v1, "alice", 7, mustIgnore(t, alice.root), newGuard(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Written != 0 {
+		t.Errorf("written = %d for an unchanged tree", res.Written)
+	}
+	if _, err := os.Lstat(filepath.Join(alice.root, mine)); err == nil {
+		t.Errorf("%s was left in place as if devbox had made it", mine)
+	}
+	if !slices.Contains(values(tree(t, alice.root)), "not a copy\n") {
+		t.Errorf("its bytes are gone: %v", tree(t, alice.root))
+	}
+}

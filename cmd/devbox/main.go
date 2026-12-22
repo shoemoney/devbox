@@ -701,7 +701,7 @@ func conflictsCmd() *cobra.Command {
 					if err != nil || e.IsDir() {
 						return nil
 					}
-					if strings.Contains(e.Name(), ".conflict-") {
+					if syncer.IsConflictName(e.Name(), "") {
 						rel, _ := filepath.Rel(m.Local, p)
 						found = append(found, conflict{Share: m.Share, Path: filepath.ToSlash(rel), abs: p})
 					}
@@ -813,7 +813,7 @@ func deployCmd() *cobra.Command {
 			}
 
 			out := cmd.OutOrStdout()
-			fmt.Fprintf(out, "🚀 deployed %s -> snapshot %s (%d files) at %s [pinned]\n", share, short(res.Snapshot), res.Written, m.Local)
+			fmt.Fprintf(out, "🚀 deployed %s -> snapshot %s (%d files written, %d already up to date) at %s [pinned]\n", share, short(res.Snapshot), res.Written, res.Unchanged, m.Local)
 			printUnwritten(out, m.Local, guard, res.Skipped)
 			if !m.ReadOnly {
 				fmt.Fprintln(out, "⚠️  this is a read-write mount; local edits here are now isolated until you re-mount")

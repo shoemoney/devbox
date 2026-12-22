@@ -54,10 +54,14 @@ func (s linkScan) missingStubs(m config.Mount) ([]string, error) {
 	return syncer.MissingStubs(m.Local, ig, s.guard)
 }
 
-func notFullyPrepared(missing []string) string {
+func notFullyPrepared(missing []string, pinned bool) string {
+	orSync := "\n     or let the next sync repair them"
+	if pinned {
+		orSync = "" // a pinned mount never syncs
+	}
 	return fmt.Sprintf("not fully prepared for downgrade: %d stub file(s) missing (%s)"+
-		"\n     next (recommended): devbox stop, then devbox links prepare-downgrade\n     or let the next sync repair them",
-		len(missing), strings.Join(missing[:min(len(missing), doctorListLimit)], ", "))
+		"\n     next (recommended): devbox stop, then devbox links prepare-downgrade%s",
+		len(missing), strings.Join(missing[:min(len(missing), doctorListLimit)], ", "), orSync)
 }
 
 // skipped lists the symlinks of one mount that are not synced.
@@ -142,7 +146,7 @@ func checkSkippedLinks(check func(ok, warn bool, name, detail string), dir strin
 			if missing, err := scan.missingStubs(m); err != nil {
 				detail = "not fully prepared: could not check: " + err.Error() + "\n     next (recommended): fix that, then devbox links prepare-downgrade"
 			} else if len(missing) > 0 {
-				detail = notFullyPrepared(missing)
+				detail = notFullyPrepared(missing, m.Pinned)
 			}
 			check(false, true, "downgrade "+m.Share, detail)
 		}

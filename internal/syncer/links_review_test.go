@@ -61,7 +61,7 @@ func TestDeployDoesNotCountUnwrittenEntries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Written != 2 || len(res.Skipped) != 1 || res.Skipped[0] != "foo/inside" {
+	if res.Written+res.Unchanged != 2 || len(res.Skipped) != 1 || res.Skipped[0] != "foo/inside" {
 		t.Fatalf("written=%d skipped=%v", res.Written, res.Skipped)
 	}
 }

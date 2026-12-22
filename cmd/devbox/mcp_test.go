@@ -395,7 +395,7 @@ func mcpTestHub(t *testing.T, binary string) {
 	if err != nil || head == latest {
 		t.Fatal("restore did not publish new head")
 	}
-	if err := os.WriteFile(filepath.Join(src, "hello.conflict-fixture-1.txt"), []byte("conflict"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(src, "hello.conflict-fixture-1797917807024611831.txt"), []byte("conflict"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	conflicts := mcpCall(t, inspection, "conflicts", nil, false)

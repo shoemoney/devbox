@@ -76,18 +76,13 @@ func TestStatusSurfacesLinkScanErrors(t *testing.T) {
 }
 
 func TestLinksCommandListsAndPreparesStubs(t *testing.T) {
-	cfg, root := t.TempDir(), t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", cfg)
-	dir := filepath.Join(cfg, "devbox")
+	root := t.TempDir()
 	if err := os.Symlink("f", filepath.Join(root, "l")); err != nil {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
 	os.Symlink("/etc", filepath.Join(root, "abs"))
 	os.WriteFile(filepath.Join(root, "mine"+manifest.LinkSuffix), manifest.EncodeLink("f"), 0o644)
-	// Pinned: no hub is contacted.
-	if err := config.SaveDaemon(dir, config.Daemon{Mounts: []config.Mount{{Share: "s", Local: root, Pinned: true}}}); err != nil {
-		t.Fatal(err)
-	}
+	pinnedMount(t, root)
 	run := func(args ...string) string {
 		t.Helper()
 		cmd := linksCmd()

@@ -76,16 +76,11 @@ func TestPublishAndMountCreateNothingOnBadConfig(t *testing.T) {
 }
 
 func TestMissingStubIsReportedAsNotFullyPrepared(t *testing.T) {
-	cfg, root := t.TempDir(), t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", cfg)
-	dir := filepath.Join(cfg, "devbox")
+	root := t.TempDir()
 	if err := os.Symlink("f", filepath.Join(root, "l")); err != nil {
 		t.Skip(err)
 	}
-	m := config.Mount{Share: "s", Local: root, Pinned: true}
-	if err := config.SaveDaemon(dir, config.Daemon{Mounts: []config.Mount{m}}); err != nil {
-		t.Fatal(err)
-	}
+	dir, m := pinnedMount(t, root)
 	run := func(args ...string) string {
 		cmd := linksCmd()
 		var out strings.Builder

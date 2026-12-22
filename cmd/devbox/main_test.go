@@ -92,7 +92,7 @@ func TestConflictsRm(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", cfg)
 	mountDir := t.TempDir()
 	keep := filepath.Join(mountDir, "keep.txt")
-	conflictFile := filepath.Join(mountDir, "doc.conflict-host-123.txt")
+	conflictFile := filepath.Join(mountDir, "doc.conflict-host-1797917807024611831.txt")
 	if err := os.WriteFile(keep, []byte("real"), 0o644); err != nil {
 		t.Fatal(err)
 	}

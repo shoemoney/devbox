@@ -488,9 +488,10 @@ func (res *PullResult) skip(w withheld, theirs map[string]manifest.Entry, p stri
 
 // DeployResult summarizes pinning a mount to a snapshot.
 type DeployResult struct {
-	Snapshot string   // the snapshot now applied (== its manifest blob hash)
-	Written  int      // entries written from the snapshot
-	Skipped  []string // entries left unwritten because a symlink is kept there
+	Snapshot  string   // the snapshot now applied (== its manifest blob hash)
+	Written   int      // entries written from the snapshot
+	Unchanged int      // entries already as the snapshot has them
+	Skipped   []string // entries left unwritten because a symlink is kept there
 }
 
 // Deploy rewrites the mounted subtree to match a snapshot WITHOUT pushing — it
@@ -558,7 +559,7 @@ func Deploy(c *transport.Client, root, share, subpath, base, snapshot, host stri
 	}
 	tracked = slices.DeleteFunc(tracked, func(e manifest.Entry) bool {
 		_, wanted := target[e.Path]
-		stays := !wanted && unsynced[e.Path] && strings.Contains(path.Base(e.Path), ".conflict-")
+		stays := !wanted && unsynced[e.Path] && IsConflictName(path.Base(e.Path), host)
 		if stays {
 			delete(paths, e.Path)
 		}
@@ -746,7 +747,7 @@ func applySnapshot(c *transport.Client, root, subpath, snapshot, onlyPath string
 			return res, err
 		}
 		if same[e.Path] {
-			res.Written++
+			res.Unchanged++
 			continue
 		}
 		if err := undo.keep(e.Path); err != nil {

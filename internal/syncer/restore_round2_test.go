@@ -178,11 +178,11 @@ func TestDeployLeavesUnsyncedConflictCopies(t *testing.T) {
 	alice.write("a.txt", "a\n")
 	alice.sync()
 	v1 := alice.base
-	alice.write("a.conflict-box-1.txt", "lost edit\n")
+	alice.write("a.conflict-alice-1.txt", "lost edit\n")
 	for i := 0; i < 2; i++ {
 		if err := alice.deploy(v1); err != nil {
 			t.Fatal(err)
 		}
 	}
-	wantTree(t, tree(t, alice.root), map[string]string{"a.txt": "a\n", "a.conflict-box-1.txt": "lost edit\n"})
+	wantTree(t, tree(t, alice.root), map[string]string{"a.txt": "a\n", "a.conflict-alice-1.txt": "lost edit\n"})
 }
