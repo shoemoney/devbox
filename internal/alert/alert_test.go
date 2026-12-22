@@ -173,12 +173,15 @@ func TestPausedIsNotFailing(t *testing.T) {
 	r.expect()
 }
 
-func TestUnmountedMountResolves(t *testing.T) {
+func TestUnmountedMountEndsSilently(t *testing.T) {
 	r := newRig(t)
 	r.run(5 * time.Minute)
 	r.reports(5, a, bad)
 	r.reports(5, a, proto.HealthReport{})
-	r.expect(EventAlert, EventRecovery)
+	r.expect(EventAlert) // gone, not recovered
+	if s := r.a.Snapshot(); len(s.Current) != 0 || len(s.Recent) != 1 {
+		t.Fatalf("%+v", s)
+	}
 }
 
 func TestDisk(t *testing.T) {
@@ -264,10 +267,11 @@ func TestRevokedAndRemovedNeverAlert(t *testing.T) {
 	if s := r.a.Snapshot(); len(s.Current)+len(s.Recent) != 0 {
 		t.Fatalf("%+v", s)
 	}
-	// An unreadable device list sends nothing.
+	// With the device list never read, no box is alerted on.
 	r = newRig(t)
-	r.hubFree, r.devErr = 1, errors.New("locked")
-	r.run(time.Hour)
+	r.devErr = errors.New("locked")
+	low := uint64(1)
+	r.reports(10, a, proto.HealthReport{FreeBytes: &low})
 	r.expect()
 }
 

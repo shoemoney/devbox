@@ -2,14 +2,16 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"os"
-	"regexp"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/shoemoney/devbox/internal/alert"
+	"github.com/shoemoney/devbox/internal/transport"
 	"github.com/shoemoney/devbox/pkg/proto"
 )
 
@@ -20,20 +22,15 @@ const (
 	healthUnsupported = time.Hour
 )
 
-// Absolute and home-relative paths, unix and Windows. A match runs to the next
-// quote or ": " so a path with spaces goes whole. URLs do not match: their
-// slashes follow a colon.
-var localPath = regexp.MustCompile(`(^|[\s"'=(\[])((?:~|[A-Za-z]:)?[/\\](?:[^"'\n:]|:[^ \n"'])*)`)
-
-// scrubError removes local paths from a sync error and caps its length.
+// scrubError removes local paths and secrets from a sync error and caps its
+// length. The mount's own folder stays readable as <mount>/file.
 func scrubError(msg, mount, home string) string {
 	for _, p := range []struct{ path, as string }{{mount, "<mount>"}, {home, "~"}} {
 		if len(p.path) > 1 {
 			msg = strings.ReplaceAll(msg, p.path, p.as)
 		}
 	}
-	msg = localPath.ReplaceAllString(msg, "${1}<path>")
-	return alert.Clean(msg, proto.MaxHealthError)
+	return alert.Clean(alert.Scrub(msg), proto.MaxHealthError)
 }
 
 // healthSignature changes when the paused flag or a mount's failing state does.
@@ -59,7 +56,7 @@ func (d *Daemon) healthReport() (r proto.HealthReport) {
 	var locals []string
 	d.mu.Lock()
 	for k, m := range d.mounts {
-		if m.Hub != d.cfg.Hub || len(r.Mounts) >= proto.MaxHealthMounts {
+		if m.Hub != d.cfg.Hub {
 			continue
 		}
 		locals = append(locals, m.Local)
@@ -74,6 +71,7 @@ func (d *Daemon) healthReport() (r proto.HealthReport) {
 	sort.Slice(r.Mounts, func(i, j int) bool {
 		return r.Mounts[i].Share+"\x00"+r.Mounts[i].Subpath < r.Mounts[j].Share+"\x00"+r.Mounts[j].Subpath
 	})
+	r.Mounts = r.Mounts[:min(len(r.Mounts), proto.MaxHealthMounts)] // after sorting, so the same ones each time
 	for _, l := range locals {
 		if free, ok := alert.FreeBytes(l); ok && (r.FreeBytes == nil || free < *r.FreeBytes) {
 			r.FreeBytes = &free
@@ -122,9 +120,10 @@ func (d *Daemon) runHealth(ctx context.Context, poll, every time.Duration) {
 		err := d.management.ReportHealth(rctx, r)
 		cancel()
 		sent, last = now, sig
+		var status *transport.StatusError
 		switch {
 		case err == nil || ctx.Err() != nil:
-		case strings.Contains(err.Error(), "404 page not found (status 404)"):
+		case errors.As(err, &status) && status.Code == http.StatusNotFound:
 			blockedUntil = now.Add(healthUnsupported)
 			d.logf("hub does not support health reports; trying again in %s", healthUnsupported)
 		default:

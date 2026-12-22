@@ -42,9 +42,14 @@ const (
 const (
 	failReports = 3 // a mount error must be in more than 2 consecutive reports
 	okReports   = 2
-	goneReports = 3
 	recentLimit = 50
-	heartbeat   = time.Minute
+	// recentPerBox stops one box filling the shared history.
+	recentPerBox = 10
+	heartbeat    = time.Minute
+	// minApply rate-limits reports per box; a faster one waits, newest wins.
+	minApply = 2 * time.Second
+	// mountTTL forgets a mount its box no longer reports.
+	mountTTL = 3 * time.Minute
 )
 
 // Incident is one problem, current or resolved. Times are Unix milliseconds.
@@ -58,8 +63,11 @@ type Incident struct {
 	Message    string `json:"message"`
 	Since      int64  `json:"since"`
 	ResolvedAt int64  `json:"resolved_at"`
-	Muted      bool   `json:"muted"`
-	Notified   bool   `json:"notified"`
+	// Recovered is false for a resolved incident that only stopped being
+	// reported: the box went quiet or the mount was removed.
+	Recovered bool `json:"recovered"`
+	Muted     bool `json:"muted"`
+	Notified  bool `json:"notified"`
 }
 
 // Message is one notification. Incidents are the ones that changed; Active is
@@ -108,11 +116,16 @@ type box struct {
 	lastAlive      time.Time
 	connectedSince time.Time
 	mounts         map[string]*mount
+
+	lastReport, lastApplied time.Time
+	pending                 *proto.HealthReport // held by the rate limit
+	diskOKs                 int
+	diskCounted             time.Time
 }
 
 type mount struct {
-	fails, oks, gone int
-	counted          time.Time
+	fails, oks    int
+	counted, seen time.Time
 }
 
 type incident struct {
@@ -170,39 +183,59 @@ func (a *Alerter) Run(ctx context.Context) {
 	}
 }
 
-// Report folds in one health report from an authenticated device.
-func (a *Alerter) Report(device string, r proto.HealthReport) {
+// Report folds in one health report from an authenticated device. One arriving
+// within minApply of the last is held, replacing any held before it, and applied
+// by a later Tick; Report then returns false.
+func (a *Alerter) Report(device string, r proto.HealthReport) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	now := a.cfg.Now()
 	b := a.box(device)
-	b.lastAlive = now
+	b.lastAlive, b.lastReport = now, now
+	if !b.lastApplied.IsZero() && now.Sub(b.lastApplied) < minApply {
+		b.pending = &r
+		return false
+	}
+	a.apply(device, b, r, now)
+	return true
+}
+
+func (a *Alerter) apply(device string, b *box, r proto.HealthReport, now time.Time) {
+	b.lastApplied, b.pending = now, nil
 	if r.FreeBytes != nil {
-		id := KindDisk + ":" + device
-		switch free := *r.FreeBytes; {
-		case free < a.cfg.DiskMin:
-			a.raise(Incident{ID: id, Kind: KindDisk, Device: device,
-				Message: fmt.Sprintf("is low on disk space (%s free)", size(free))})
-		case free >= a.cfg.DiskMin+a.cfg.DiskMin/10:
-			a.resolve(id)
+		a.applyDisk(device, b, *r.FreeBytes, now)
+	}
+	// Known mounts first, so that those gone for good make room for new ones.
+	for _, mh := range r.Mounts {
+		if m := b.mounts[mh.Share+"\x00"+mh.Subpath]; m != nil {
+			m.seen = now
+		}
+	}
+	for key, m := range b.mounts {
+		if now.Sub(m.seen) >= mountTTL {
+			share, sub, _ := strings.Cut(key, "\x00")
+			a.end(mountID(device, share, sub), false)
+			delete(b.mounts, key)
 		}
 	}
 	if r.Paused { // an intentionally paused box is not failing
 		for _, m := range b.mounts {
 			m.fails, m.oks = 0, 0
 		}
-		return
 	}
-	seen := map[string]bool{}
 	for _, mh := range r.Mounts {
 		key := mh.Share + "\x00" + mh.Subpath
-		seen[key] = true
 		m := b.mounts[key]
 		if m == nil {
-			m = &mount{}
+			if len(b.mounts) >= proto.MaxHealthMounts {
+				continue
+			}
+			m = &mount{seen: now}
 			b.mounts[key] = m
 		}
-		m.gone = 0
+		if r.Paused {
+			continue
+		}
 		if !m.counted.IsZero() && now.Sub(m.counted) < a.cfg.ReportSpacing {
 			// Too soon to count again, but a change of side restarts the streak.
 			if mh.Error != "" {
@@ -212,7 +245,7 @@ func (a *Alerter) Report(device string, r proto.HealthReport) {
 			}
 			continue
 		}
-		id := KindMount + ":" + device + ":" + mh.Share + ":" + mh.Subpath
+		id := mountID(device, mh.Share, mh.Subpath)
 		switch {
 		case mh.Error != "":
 			m.fails, m.oks, m.counted = m.fails+1, 0, now
@@ -223,32 +256,56 @@ func (a *Alerter) Report(device string, r proto.HealthReport) {
 		case mh.LastSync > 0:
 			m.fails, m.oks, m.counted = 0, m.oks+1, now
 			if m.oks >= okReports {
-				a.resolve(id)
+				a.end(id, true)
 			}
 		}
 	}
-	for key, m := range b.mounts {
-		if seen[key] || (!m.counted.IsZero() && now.Sub(m.counted) < a.cfg.ReportSpacing) {
-			continue
-		}
-		m.gone, m.counted = m.gone+1, now
-		if m.gone >= goneReports {
-			share, sub, _ := strings.Cut(key, "\x00")
-			a.resolve(KindMount + ":" + device + ":" + share + ":" + sub)
-			delete(b.mounts, key)
+}
+
+// applyDisk raises at once and recovers, like a mount, after two good reports.
+func (a *Alerter) applyDisk(device string, b *box, free uint64, now time.Time) {
+	id := KindDisk + ":" + device
+	switch {
+	case free < a.cfg.DiskMin:
+		b.diskOKs = 0
+		a.raise(Incident{ID: id, Kind: KindDisk, Device: device,
+			Message: fmt.Sprintf("is low on disk space (%s free)", size(free))})
+	case free < a.cfg.DiskMin+a.cfg.DiskMin/10:
+		b.diskOKs = 0
+	case b.diskOKs == 0 || now.Sub(b.diskCounted) >= a.cfg.ReportSpacing:
+		b.diskOKs, b.diskCounted = b.diskOKs+1, now
+		if b.diskOKs >= okReports {
+			a.end(id, true)
 		}
 	}
+}
+
+// quiet ends what was only known from a box's reports, without calling it
+// recovered: the box is offline or has stopped reporting.
+func (a *Alerter) quiet(device string, b *box) {
+	for id, in := range a.open {
+		if in.Device == device && (in.Kind == KindMount || in.Kind == KindDisk) {
+			a.end(id, false)
+		}
+	}
+	b.mounts, b.pending, b.diskOKs = map[string]*mount{}, nil, 0
+}
+
+func mountID(device, share, sub string) string {
+	return KindMount + ":" + device + ":" + share + ":" + sub
 }
 
 // Tick checks connections and the hub disk, forgets removed boxes and sends
 // whatever is due.
 func (a *Alerter) Tick() {
+	// An unreadable device list keeps the last one: the hub disk, pending
+	// messages and heartbeats must not wait for the database.
 	var devices []Device
+	listed := false
 	if a.cfg.Devices != nil {
 		var err error
-		if devices, err = a.cfg.Devices(); err != nil {
-			return // without the device list a revoked box could be alerted on
-		}
+		devices, err = a.cfg.Devices()
+		listed = err == nil
 	}
 	var connected []string
 	if a.cfg.Connected != nil {
@@ -263,7 +320,7 @@ func (a *Alerter) Tick() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	now := a.cfg.Now()
-	if a.cfg.Devices != nil {
+	if listed {
 		a.forgetExcept(devices)
 	}
 	live := map[string]bool{}
@@ -280,14 +337,22 @@ func (a *Alerter) Tick() {
 	}
 	for id, b := range a.boxes {
 		key := KindOffline + ":" + id
+		if b.pending != nil && now.Sub(b.lastApplied) >= minApply {
+			a.apply(id, b, *b.pending, now)
+		}
+		if !b.lastReport.IsZero() && now.Sub(b.lastReport) > a.cfg.OfflineAfter {
+			a.quiet(id, b)
+			b.lastReport = time.Time{}
+		}
 		if live[id] {
 			if now.Sub(b.connectedSince) >= a.cfg.RecoverAfter {
-				a.resolve(key)
+				a.end(key, true)
 			}
 			continue
 		}
 		b.connectedSince = time.Time{}
 		if b.hadStream && now.Sub(b.lastAlive) > a.cfg.OfflineAfter {
+			a.quiet(id, b) // the offline incident takes over
 			a.raise(Incident{ID: key, Kind: KindOffline, Device: id,
 				Message: fmt.Sprintf("has been offline for more than %s", short(a.cfg.OfflineAfter))})
 		}
@@ -298,7 +363,7 @@ func (a *Alerter) Tick() {
 			a.raise(Incident{ID: KindHubDisk, Kind: KindHubDisk,
 				Message: fmt.Sprintf("the hub's data disk is low on space (%s free)", size(hubFree))})
 		case hubFree >= a.cfg.DiskMin+a.cfg.DiskMin/10:
-			a.resolve(KindHubDisk)
+			a.end(KindHubDisk, true)
 		}
 	}
 	// Names, which --alert-ignore-device may use, are only known after a tick.
@@ -382,7 +447,7 @@ func (a *Alerter) raise(in Incident) {
 	if old := a.resolved[in.ID]; old != nil { // back before the recovery went out: same incident
 		delete(a.resolved, in.ID)
 		a.recent = slices.DeleteFunc(a.recent, func(r Incident) bool { return r.ID == old.ID && r.Since == old.Since })
-		old.ResolvedAt = 0
+		old.ResolvedAt, old.Recovered = 0, false
 		a.open[in.ID] = old
 		return
 	}
@@ -391,21 +456,35 @@ func (a *Alerter) raise(in Incident) {
 	a.open[in.ID] = &incident{Incident: in, changed: now}
 }
 
-func (a *Alerter) resolve(id string) {
+// end closes an incident. Only a real recovery of an announced one is sent.
+func (a *Alerter) end(id string, recovered bool) {
 	in := a.open[id]
 	if in == nil {
 		return
 	}
 	now := a.cfg.Now()
 	delete(a.open, id)
-	in.ResolvedAt, in.changed = now.UnixMilli(), now
-	a.recent = append([]Incident{in.Incident}, a.recent...)
-	if len(a.recent) > recentLimit {
-		a.recent = a.recent[:recentLimit]
+	in.ResolvedAt, in.Recovered, in.changed = now.UnixMilli(), recovered, now
+	// A blip nobody was told about must not push real history out.
+	if in.Notified || now.UnixMilli()-in.Since >= a.cfg.Batch.Milliseconds() {
+		a.remember(in.Incident)
 	}
-	if in.Notified {
+	if recovered && in.Notified {
 		a.resolved[id] = in
 	}
+}
+
+func (a *Alerter) remember(in Incident) {
+	a.recent = append([]Incident{in}, a.recent...)
+	n := 0
+	a.recent = slices.DeleteFunc(a.recent, func(r Incident) bool {
+		if r.Device != in.Device || in.Device == "" {
+			return false
+		}
+		n++
+		return n > recentPerBox
+	})
+	a.recent = a.recent[:min(len(a.recent), recentLimit)]
 }
 
 func (a *Alerter) muted(in Incident) bool {
@@ -439,6 +518,10 @@ func (a *Alerter) flush(now time.Time) {
 		var out []*incident
 		ready := false
 		for _, in := range set {
+			// A box not in the device list read so far is held, in case it is revoked.
+			if a.cfg.Devices != nil && in.Device != "" && a.names[in.Device] == "" {
+				continue
+			}
 			if pending(in) {
 				out = append(out, in)
 				ready = ready || now.Sub(in.changed) >= a.cfg.Batch

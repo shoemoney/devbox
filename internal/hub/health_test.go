@@ -19,8 +19,11 @@ type sink struct {
 	report proto.HealthReport
 }
 
-func (s *sink) Report(d string, r proto.HealthReport) { s.device, s.report = d, r }
-func (s *sink) ActiveCount() int                      { return 3 }
+func (s *sink) Report(d string, r proto.HealthReport) bool {
+	s.device, s.report = d, r
+	return true
+}
+func (s *sink) ActiveCount() int { return 3 }
 
 func TestHealthEndpoint(t *testing.T) {
 	db, err := meta.Open(":memory:")
@@ -78,5 +81,41 @@ func TestHealthEndpoint(t *testing.T) {
 	got.device = ""
 	if s := post("tok", body); s != 401 || got.device != "" {
 		t.Fatal(s, got.device)
+	}
+}
+
+type endless struct{ read int }
+
+func (e *endless) Read(p []byte) (int, error) {
+	if e.read > 4*proto.MaxHealthBytes {
+		return 0, io.EOF
+	}
+	for i := range p {
+		p[i] = ' '
+	}
+	e.read += len(p)
+	return len(p), nil
+}
+
+func TestHealthBodyIsBoundedAndScrubbed(t *testing.T) {
+	db, err := meta.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	got := &sink{}
+	s := NewServer(db, nil).SetHealthSink(got)
+	if err := db.AddDevice("dev1", "laptop", []byte("k"), 0); err != nil {
+		t.Fatal(err)
+	}
+	trailing := &endless{}
+	body := `{"mounts":[{"share":"s","error":"Get \"https://sam:hunter2@h/x?k=hunter2\": open /home/sam/f: no"}]}`
+	s.handleHealth(httptest.NewRecorder(), httptest.NewRequest("POST", proto.PathHealth, io.MultiReader(strings.NewReader(body), trailing)), "dev1")
+	if trailing.read > 2*proto.MaxHealthBytes {
+		t.Fatalf("read %d trailing bytes", trailing.read)
+	}
+	s.handleHealth(httptest.NewRecorder(), httptest.NewRequest("POST", proto.PathHealth, strings.NewReader(body)), "dev1")
+	if e := got.report.Mounts[0].Error; strings.Contains(e, "hunter2") || strings.Contains(e, "/home/") {
+		t.Fatalf("hub kept %q", e)
 	}
 }

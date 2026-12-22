@@ -617,6 +617,7 @@ devbox-hub serve --data ./hub-data
 
 - **Formats:** JSON, Slack, ntfy and Uptime Kuma, guessed from the URL; `--alert-format` overrides.
 - **Muting:** `--alert-ignore-device <id or name>` (laptops sleep) and `--alert-ignore-kind <kind>`, both repeatable. A paused box does not count as failing, and revoked boxes never alert.
+- **Quiet boxes:** when a box goes offline or stops reporting, its mount and disk incidents end without a recovery message; the offline alert covers it. The same goes for a mount you remove.
 - **No storms:** one message per incident, changes within 30 seconds share a message, and nothing is sent for 3 minutes after a hub restart. Incidents are held in memory: an incident still true after a restart is sent once more, one that ended while the hub was down sends no recovery, and a box that has not connected since the restart is not reported offline.
 - **Uptime Kuma:** use a Push monitor URL. The hub reports `up` or `down` every minute, so set the monitor's heartbeat interval to 300 seconds to ride out hub restarts.
 - **Secrets:** the URL is never logged or served. Prefer the environment variable (space-separated for several), which keeps it out of the process list. Redirects are not followed.

@@ -6,7 +6,7 @@ All notable changes to devbox. Newest first. Dates are release dates.
 ### Added
 - Alerts when sync breaks: the hub sends a webhook (`--alert-webhook`, JSON, Slack, ntfy or Uptime Kuma) when a box goes offline, a mount keeps failing, or a box or the hub's data disk runs low, and another when it recovers. One message per incident, simultaneous ones grouped, mutable per box and per kind. `devbox-hub alert test` checks a webhook. The dashboard serves `GET /api/alerts`, and `/metrics` adds `devbox_alerts_active` and `devbox_devices_connected`.
 - Clients report health to the hub about once a minute (paused flag, per-mount error and last sync, free disk space; no local paths). Clients against an older hub ask again only once an hour.
-- `devbox-hub device rm <id> --data DIR` deletes a revoked box's record for good. It accepts the short ID `device ls` prints, refuses active or unknown boxes, keeps a private share private even when the removed box was its last assignee, and leaves snapshot and activity history with the bare id.
+- `devbox-hub device rm <id> --data DIR` deletes a revoked box's record for good. It accepts the short ID `device ls` prints (or any unambiguous prefix of 8 characters or more), refuses active or unknown boxes, keeps a private share private even when the removed box was its last assignee, and leaves snapshot and activity history with the bare id.
 - `devbox-hub token --hub <url>` prints the same one-line install, join and background-service command the dashboard shows. Without `--hub` it still prints the bare token.
 - Resource budget harness (`scripts/perf-budget.sh`, method in `docs/resource-budget-method.md`) with blob and watcher benchmarks.
 ### Fixed
@@ -17,7 +17,7 @@ All notable changes to devbox. Newest first. Dates are release dates.
 - The docker-compose healthcheck probes `/healthz`, so a hub run with `--metrics-token` stays healthy instead of restarting.
 - On phones, the status ring in the box chips no longer touches the box name.
 - A file the hub added that a pull could not write (for example, a disk error mid-pull) is no longer treated as deleted on the next push. The box keeps it pending and retries it on the next pull.
-- The client now stops reading an uncompressed blob download at the per-blob size cap, like compressed downloads already did, and reads at most 64 KiB of an error response. An oversized or endless response from a hub or proxy can no longer fill memory, and an oversized blob is no longer downloaded again on retry.
+- The client now stops reading an uncompressed blob download at the per-blob size cap, like compressed downloads already did, and reads at most 64 KiB of an error response and 16 MiB of any other control response. An oversized or endless response from a hub or proxy can no longer fill memory, and an oversized blob is no longer downloaded again on retry.
 ### Security
 - A new hub data directory and its blob directories are created with mode 0700, so other local users can no longer read `devbox-hub.db`. Existing directories keep their mode; on an upgraded hub, run `chmod 700` on the data directory, which closes off everything inside it.
 ### Changed

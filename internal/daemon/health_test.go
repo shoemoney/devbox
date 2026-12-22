@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -43,10 +44,11 @@ type healthSink struct {
 	reports []proto.HealthReport
 }
 
-func (s *healthSink) Report(_ string, r proto.HealthReport) {
+func (s *healthSink) Report(_ string, r proto.HealthReport) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.reports = append(s.reports, r)
+	return true
 }
 func (s *healthSink) ActiveCount() int { return 0 }
 func (s *healthSink) last() (int, proto.HealthReport) {
@@ -106,7 +108,8 @@ func TestHealthOldHubBacksOff(t *testing.T) {
 	var hits atomic.Int64
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
-		http.NotFound(w, r)
+		w.WriteHeader(http.StatusNotFound) // a proxy or older hub with its own wording
+		_, _ = w.Write([]byte(`{"error":"no such route"}`))
 	}))
 	defer srv.Close()
 	d, err := New(t.TempDir(), config.Daemon{Hub: srv.URL, Bearer: "b"}, "h", t.Logf)
@@ -118,5 +121,35 @@ func TestHealthOldHubBacksOff(t *testing.T) {
 	d.runHealth(ctx, 5*time.Millisecond, 10*time.Millisecond)
 	if n := hits.Load(); n != 1 {
 		t.Fatalf("%d posts to an old hub, want 1", n)
+	}
+}
+
+func TestScrubErrorStripsURLSecrets(t *testing.T) {
+	for in, want := range map[string]string{
+		`Get "https://sam:hunter2@hub.example/v1/head?share=s&token=hunter2": EOF`: `Get "https://hub.example/v1/head": EOF`,
+		`Get "http://sam@hub.example/v1/head#hunter2": EOF`:                        `Get "http://hub.example/v1/head": EOF`,
+		"proxyconnect sam:hunter2@proxy.example:3128 refused":                      "proxyconnect <redacted>@proxy.example:3128 refused",
+		"open file:///srv/people/sam/x: denied":                                    "open <url>: denied",
+	} {
+		if got := scrubError(in, "", ""); got != want {
+			t.Errorf("%q -> %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestHealthReportsSortedBeforeCap(t *testing.T) {
+	d, err := New(t.TempDir(), config.Daemon{Hub: "http://hub.invalid", Bearer: "b"}, "h", t.Logf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	for i := range proto.MaxHealthMounts * 2 {
+		d.register(config.Mount{Share: fmt.Sprintf("s%03d", i), Local: root, Hub: "http://hub.invalid"}, func() {})
+	}
+	for range 5 {
+		r := d.healthReport()
+		if len(r.Mounts) != proto.MaxHealthMounts || r.Mounts[0].Share != "s000" || r.Mounts[len(r.Mounts)-1].Share != fmt.Sprintf("s%03d", proto.MaxHealthMounts-1) {
+			t.Fatalf("got %d mounts, %s..", len(r.Mounts), r.Mounts[0].Share)
+		}
 	}
 }

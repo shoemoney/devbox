@@ -13,7 +13,9 @@ import (
 
 // HealthSink receives daemon health reports; alert.Alerter is the implementation.
 type HealthSink interface {
-	Report(device string, r proto.HealthReport)
+	// Report is false when the report came too soon after the last one and was
+	// held, to be applied shortly.
+	Report(device string, r proto.HealthReport) bool
 	ActiveCount() int
 }
 
@@ -43,7 +45,8 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request, deviceID s
 		return
 	}
 	var rep proto.HealthReport
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, proto.MaxHealthBytes)).Decode(&rep); err != nil {
+	r.Body = http.MaxBytesReader(w, r.Body, proto.MaxHealthBytes) // also bounds the drain below
+	if err := json.NewDecoder(r.Body).Decode(&rep); err != nil {
 		var tooBig *http.MaxBytesError
 		if errors.As(err, &tooBig) {
 			writeErr(w, http.StatusRequestEntityTooLarge, "health report too large")
@@ -60,10 +63,11 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request, deviceID s
 	for i := range rep.Mounts {
 		m := &rep.Mounts[i]
 		m.Share, m.Subpath = alert.Clean(m.Share, 128), alert.Clean(m.Subpath, 256)
-		m.Error = alert.Clean(m.Error, proto.MaxHealthError)
+		m.Error = alert.Clean(alert.Scrub(m.Error), proto.MaxHealthError)
 	}
-	if s.health != nil {
-		s.health.Report(deviceID, rep)
+	if s.health != nil && !s.health.Report(deviceID, rep) {
+		w.WriteHeader(http.StatusAccepted)
+		return
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
