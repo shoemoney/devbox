@@ -432,10 +432,10 @@ func Restore(c *transport.Client, root, share, subpath, snapshot, onlyPath, host
 		if errors.Is(err, errRefused) {
 			endangered = nil
 		}
-		return Result{}, errors.Join(err, keepEdits(root, endangered, host, now))
+		return Result{}, errors.Join(err, keepEdits(root, endangered, host, now, guard))
 	}
 	// Before anything else can fail: these bytes exist only in memory.
-	if err := keepEdits(root, endangered, host, now); err != nil {
+	if err := keepEdits(root, endangered, host, now, guard); err != nil {
 		return Result{}, err
 	}
 	if err := clearRestoredWithheld(c, root, share, subpath, snapshot, onlyPath, ig, guard); err != nil {
@@ -451,10 +451,10 @@ func Restore(c *transport.Client, root, share, subpath, snapshot, onlyPath, host
 }
 
 // keepEdits writes every captured edit, however many of them fail.
-func keepEdits(root string, edits map[string][]byte, host string, now int64) error {
+func keepEdits(root string, edits map[string][]byte, host string, now int64, guard *secret.Guard) error {
 	var errs []error
 	for path, data := range edits {
-		if _, err := writeConflictCopy(root, path, data, host, now); err != nil {
+		if _, err := writeConflictCopy(root, path, data, host, now, guard); err != nil {
 			errs = append(errs, fmt.Errorf("keeping your edit of %q: %w", path, err))
 		}
 	}
@@ -942,7 +942,7 @@ func (r linkRules) preserveAsConflict(root, relPath, host string, ts int64) (str
 // a path.conflict-<host>-<ts> sibling. Restore uses this to drop an uncommitted
 // local edit beside the file AFTER the restore has overwritten/deleted the
 // original — so the never-lose-a-byte guarantee holds even for a deliberate revert.
-func writeConflictCopy(root, relPath string, data []byte, host string, ts int64) (string, error) {
+func writeConflictCopy(root, relPath string, data []byte, host string, ts int64, guard *secret.Guard) (string, error) {
 	name, suffix := conflictBase(relPath)
 	if flat := flatName(root, name); flat != name {
 		name = flat // a relative link would mean something else here: keep bytes
@@ -959,7 +959,7 @@ func writeConflictCopy(root, relPath string, data []byte, host string, ts int64)
 	if err := os.MkdirAll(filepath.Dir(diskPath(root, cp)), 0o755); err != nil {
 		return "", err
 	}
-	if writeConflictLink(root, cp, suffix, data) {
+	if writeConflictLink(root, cp, suffix, data, guard) {
 		return cp, nil
 	}
 	cp += suffix

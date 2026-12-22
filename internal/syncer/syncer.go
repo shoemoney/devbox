@@ -89,6 +89,17 @@ func Push(c *transport.Client, root, share, subpath string, ig *ignore.Matcher, 
 		return Result{Snapshot: parent, Head: parent, Files: len(localM.Entries), Blocked: blocked}, nil
 	}
 
+	// A mount prepared for downgrade also needs stubs for links made here.
+	if KeepsStubs(root) {
+		for _, e := range localM.Entries {
+			if q, ok := manifest.LinkPath(e.Path); ok && manifest.IsLink(root, q) {
+				if content, why := manifest.ReadLink(root, q); why == "" {
+					keepNewStubs(root, e.Path, content)
+				}
+			}
+		}
+	}
+
 	// Upload only what the hub lacks.
 	all := make([]string, 0, len(sources)+1)
 	for h := range sources {

@@ -74,6 +74,8 @@ func countSkippedLinks(dir string, mounts []statusMount, cfg []config.Mount) {
 				continue
 			}
 			mounts[i].SkippedLinks = len(links)
+		} else {
+			mounts[i].SkippedLinks, mounts[i].SkippedLinksError = -1, "not in daemon.toml; not scanned"
 		}
 	}
 }
@@ -166,12 +168,17 @@ func canSymlink() bool {
 	return os.Symlink("target", filepath.Join(tmp, "link")) == nil
 }
 
-// printUnwritten names what restore or deploy left beside a symlink.
-func printUnwritten(out io.Writer, skipped []string) {
+// printUnwritten names what restore or deploy left alone, and why.
+func printUnwritten(out io.Writer, root string, guard *secret.Guard, skipped []string) {
 	for _, p := range skipped {
-		fmt.Fprintf(out, "⚠️  not written (a symlink is there): %s\n", p)
-	}
-	if len(skipped) > 0 {
-		fmt.Fprintln(out, "next (recommended): move that link aside and run the command again\nor leave it: the files stay on the hub")
+		q, stub := manifest.LinkPath(p)
+		switch {
+		case guard != nil && (guard.Blocked(p) || (stub && guard.Blocked(q))):
+			fmt.Fprintf(out, "⚠️  not written (the secret guard protects it): %s\n     next (recommended): leave your file as it is; it stays on this box only\n     or move it aside and run the command again\n", p)
+		case manifest.HasLinkParent(root, p) || manifest.IsLink(root, p) || (stub && manifest.IsLink(root, q)):
+			fmt.Fprintf(out, "⚠️  not written (a symlink is there): %s\n     next (recommended): move that link aside and run the command again\n     or leave it: the entry stays on the hub\n", p)
+		default:
+			fmt.Fprintf(out, "⚠️  not written (something else is there): %s\n     next (recommended): move it aside and run the command again\n     or leave it: the entry stays on the hub\n", p)
+		}
 	}
 }

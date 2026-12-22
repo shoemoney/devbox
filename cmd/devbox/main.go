@@ -544,7 +544,7 @@ func restoreCmd() *cobra.Command {
 				what = share + "/" + onlyPath
 			}
 			fmt.Fprintf(out, "↩️  restored %s -> snapshot %s\n", what, short(res.Snapshot))
-			printUnwritten(out, res.Skipped)
+			printUnwritten(out, m.Local, guard, res.Skipped)
 			return nil
 		},
 	}
@@ -775,7 +775,7 @@ func deployCmd() *cobra.Command {
 
 			out := cmd.OutOrStdout()
 			fmt.Fprintf(out, "🚀 deployed %s -> snapshot %s (%d files) at %s [pinned]\n", share, short(res.Snapshot), res.Written, m.Local)
-			printUnwritten(out, res.Skipped)
+			printUnwritten(out, m.Local, guard, res.Skipped)
 			if !m.ReadOnly {
 				fmt.Fprintln(out, "⚠️  this is a read-write mount; local edits here are now isolated until you re-mount")
 			}
