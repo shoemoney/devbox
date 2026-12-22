@@ -84,3 +84,20 @@ func TestCommandsAreBounded(t *testing.T) {
 		t.Fatal(err, time.Since(start))
 	}
 }
+
+// (f) run from the kept copy, the installed (older) binary is what gets recorded.
+func TestRollbackFromKeptBinary(t *testing.T) {
+	h := newHarness(t, "v2.6.3")
+	if err := os.WriteFile(PreviousPath(h.target), fake("v2.7.0"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	h.app.Current, h.app.Target = "v2.7.0", PreviousPath(h.target)
+	if out, err := h.run("", "--rollback", "--yes"); err != nil {
+		t.Fatal(out, err)
+	}
+	h.holds(t, h.target, "v2.7.0")
+	h.holds(t, PreviousPath(h.target), "v2.6.3")
+	if p, err := ReadPrevious(h.target); err != nil || p.Version != "v2.6.3" {
+		t.Fatal(p, err)
+	}
+}

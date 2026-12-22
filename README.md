@@ -841,6 +841,17 @@ copy "$env:LOCALAPPDATA\Programs\devbox\devbox.exe.previous" "$env:LOCALAPPDATA\
 
 or rerun `install.ps1`.
 
+Releases up to v2.6.3 have no `upgrade` command. To come back after going to
+one, run the kept copy of the newer binary, which puts itself back:
+
+```sh
+/usr/local/bin/devbox.previous upgrade --rollback     # your install directory
+```
+
+On Windows a `.previous` file cannot be run directly: copy it over
+`devbox.exe` as above. Or rerun the installer (`install.sh`, `install.ps1`),
+which is also how a box that is on v2.6.3 today gets its first `upgrade`.
+
 Going below v2.7.0 (`--version` or `--rollback`) asks you to run
 `devbox links prepare-downgrade` first, and to confirm.
 

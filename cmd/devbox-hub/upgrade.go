@@ -112,6 +112,8 @@ type hubUnit struct {
 	dir     string
 	// opaque: the command uses %specifiers or $variables only systemd can expand.
 	opaque bool
+	// opaqueDir: the same for WorkingDirectory.
+	opaqueDir bool
 }
 
 var (
@@ -160,7 +162,9 @@ func readHubUnit(path string, dropins []string) (u hubUnit, ok bool) {
 				u.exec = append(u.exec, strings.NewReplacer("%%", "%", "$$", "$").Replace(f))
 			}
 		case "WorkingDirectory":
-			u.dir = strings.TrimPrefix(v, "-")
+			v = strings.TrimPrefix(v, "-")
+			u.opaqueDir = unitSpecifierRE.MatchString(strings.NewReplacer("%%", "", "$$", "").Replace(v))
+			u.dir = strings.ReplaceAll(v, "%%", "%")
 		}
 	}
 	return u, len(u.exec) > 0
@@ -243,15 +247,15 @@ func (h *hubUpgrade) systemctl(u hubUnit, verb string) ([]byte, error) {
 	return h.run("systemctl", append(args, verb, "devbox-hub.service")...)
 }
 
-// active includes a unit that is starting or crash-looping: left alone it would
-// start whatever binary is in place. Another user's session cannot be asked.
+// active includes a unit that is starting, crash-looping or failed: left alone it
+// would run whatever binary is in place, or stay down after a good upgrade. Another user's session cannot be asked.
 func (h *hubUpgrade) active(u hubUnit) bool {
 	if u.invoker != nil {
 		return false
 	}
 	out, err := h.systemctl(u, "is-active")
 	state := strings.TrimSpace(string(out))
-	return err == nil || state == "activating" || state == "reloading"
+	return err == nil || state == "activating" || state == "reloading" || state == "failed"
 }
 
 // served is the database a unit's hub opens.
@@ -271,10 +275,11 @@ func (u hubUnit) served() (string, error) {
 	case base == "":
 		base = "/" // systemd's default for system services
 	}
+	unknown := false
 	if !filepath.IsAbs(data) {
-		data = filepath.Join(base, data)
+		data, unknown = filepath.Join(base, data), u.opaqueDir
 	}
-	if u.opaque && unitSpecifierRE.MatchString(data) || !filepath.IsAbs(data) {
+	if unknown || u.opaque && unitSpecifierRE.MatchString(data) || !filepath.IsAbs(data) {
 		return "", fmt.Errorf("cannot work out the data directory from the service (%s)\nOptions: [1 recommended] pass --data with the hub's data directory; [2] keep the current version", data)
 	}
 	return filepath.Join(data, "devbox-hub.db"), nil
@@ -285,6 +290,26 @@ func (u hubUnit) served() (string, error) {
 // false for the bare default, which is only a guess.
 func (h *hubUpgrade) locate(target string) (db string, known bool, err error) {
 	units := h.units(target)
+	if h.dataSet {
+		explicit, err := filepath.Abs(filepath.Join(h.data, "devbox-hub.db"))
+		if err != nil {
+			return "", false, err
+		}
+		// Every installed unit, running or not: it will run this binary.
+		for _, u := range units {
+			p, err := u.served()
+			if err != nil {
+				if h.active(u) {
+					return "", false, err
+				}
+				continue
+			}
+			if resolved(filepath.Dir(p)) != resolved(filepath.Dir(explicit)) {
+				return "", false, fmt.Errorf("the installed service serves %s, not %s\nOptions: [1 recommended] drop --data; [2] change or remove that unit first", filepath.Dir(p), filepath.Dir(explicit))
+			}
+		}
+		return explicit, true, nil
+	}
 	var running []hubUnit
 	for _, u := range units {
 		if h.active(u) {
@@ -298,9 +323,6 @@ func (h *hubUpgrade) locate(target string) (db string, known bool, err error) {
 	for _, u := range units {
 		p, err := u.served()
 		if err != nil {
-			if h.dataSet && len(running) == 0 {
-				continue
-			}
 			return "", false, err
 		}
 		db, found[p] = p, true
@@ -311,29 +333,13 @@ func (h *hubUpgrade) locate(target string) (db string, known bool, err error) {
 			list = append(list, p)
 		}
 		slices.Sort(list)
-		if !h.dataSet {
-			return "", false, fmt.Errorf("the installed services disagree about the database: %s\nOptions: [1 recommended] remove the unused unit; [2] pass --data with the hub's data directory", strings.Join(list, ", "))
-		}
+		return "", false, fmt.Errorf("the installed services disagree about the database: %s\nOptions: [1 recommended] remove the unused unit; [2] pass --data with the hub's data directory", strings.Join(list, ", "))
 	}
-	if !h.dataSet {
-		if len(found) == 1 {
-			return db, true, nil
-		}
-		abs, err := filepath.Abs(filepath.Join(h.data, "devbox-hub.db"))
-		return abs, false, err
+	if len(found) == 1 {
+		return db, true, nil
 	}
-	explicit, err := filepath.Abs(filepath.Join(h.data, "devbox-hub.db"))
-	if err != nil {
-		return "", false, err
-	}
-	if len(running) > 0 {
-		for p := range found {
-			if resolved(filepath.Dir(p)) != resolved(filepath.Dir(explicit)) {
-				return "", false, fmt.Errorf("the running service serves %s, not %s\nOptions: [1 recommended] drop --data; [2] stop that service first", filepath.Dir(p), filepath.Dir(explicit))
-			}
-		}
-	}
-	return explicit, true, nil
+	abs, err := filepath.Abs(filepath.Join(h.data, "devbox-hub.db"))
+	return abs, false, err
 }
 
 func (h *hubUpgrade) database(target string) (string, error) {
@@ -905,7 +911,7 @@ func (h *hubUpgrade) verify(ctx context.Context, u hubUnit, want string) (string
 	look := func() int {
 		pid := h.mainPid(u)
 		if pid != last {
-			last, since = pid, time.Now()
+			last, since, spoke = pid, time.Now(), false
 		}
 		return pid
 	}
@@ -914,7 +920,9 @@ func (h *hubUpgrade) verify(ctx context.Context, u hubUnit, want string) (string
 		if pid := look(); pid != 0 {
 			ok := false
 			if url != "" {
-				ok, spoke = ask()
+				var said bool
+				ok, said = ask()
+				spoke = spoke || said // a process that answered wrongly stays wrong
 			}
 			if url == "" || ok {
 				time.Sleep(h.settle)
@@ -925,9 +933,11 @@ func (h *hubUpgrade) verify(ctx context.Context, u hubUnit, want string) (string
 					case url == "":
 						confirmed = pid
 					default:
-						if ok, spoke = ask(); ok {
+						ok, said := ask()
+						if ok {
 							return "Service devbox-hub restarted and healthy.", nil
 						}
+						spoke = spoke || said
 					}
 				}
 			}

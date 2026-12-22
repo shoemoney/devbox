@@ -157,8 +157,9 @@ func (a App) run(cmd *cobra.Command, f flags) (result, error) {
 			return r, err
 		}
 	}
-	// Run as the kept copy (after a cut-off swap), act on the real path.
-	target = strings.TrimSuffix(target, ".previous")
+	// Run as the kept copy (after a cut-off swap, or a downgrade to a release
+	// without this command), act on the real path.
+	target, fromKept := strings.CutSuffix(target, ".previous")
 	if !f.check {
 		release, err := Lock(target)
 		if err != nil {
@@ -167,6 +168,12 @@ func (a App) run(cmd *cobra.Command, f flags) (result, error) {
 		defer release()
 	}
 	if f.rollback {
+		// From the kept copy, what is being replaced is the installed binary, not
+		// this one. If it cannot say, record nothing rather than our own version.
+		if _, err := os.Stat(target); fromKept && err == nil {
+			a.Current, _ = BinaryVersion(ctx, target, a.Program)
+			r.Current = a.Current
+		}
 		return a.rollback(ctx, cmd, f, target, out)
 	}
 

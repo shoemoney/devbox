@@ -59,7 +59,7 @@ func TestVersionAssetCheckedWithExplicitVersion(t *testing.T) {
 func TestCheckMessage(t *testing.T) {
 	url := (&release{binary: fake("v2.0.0"), sums: "auto"}).start(t)
 	out, err := newHarness(t, "v1.0.0").run("", "--check", "--release-url", url)
-	if err != nil || strings.Contains(out, "shows the version before asking") {
+	if err != nil || !strings.Contains(out, "does not state its version") || !strings.Contains(out, "devbox upgrade (downloads, verifies the checksum and asks before running it)") {
 		t.Fatal(out, err)
 	}
 }

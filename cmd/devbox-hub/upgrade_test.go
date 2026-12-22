@@ -99,7 +99,7 @@ func TestHubDataComesFromUnit(t *testing.T) {
 		t.Fatal(got, err)
 	}
 	h.data, h.dataSet = "/other", true
-	if _, err := h.database("/srv/devbox-hub"); err == nil || !strings.Contains(err.Error(), "running service") {
+	if _, err := h.database("/srv/devbox-hub"); err == nil || !strings.Contains(err.Error(), "installed service") {
 		t.Fatal(err)
 	}
 	// Specifiers only systemd can expand are not guessed at.
