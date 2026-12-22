@@ -4,6 +4,8 @@ All notable changes to devbox. Newest first. Dates are release dates.
 
 ## [Unreleased]
 ### Added
+- Incremental hub backups to a directory or S3-compatible storage (`devbox-hub backup <dest>`, `--keep`, `--s3-endpoint`), with `backup ls`, `backup verify [--repair]` and `devbox-hub restore <dest> --data <newdir>`. Backups are not encrypted. Existing backup directories remain restorable (`--at legacy`), but their top-level `devbox-hub.db` is **no longer updated**: restore with `devbox-hub restore`, not by copying files. Run `backup <dir> --adopt-legacy` once to keep backing up into one.
+- Scheduled backups: `devbox-hub serve --backup-every 24h --backup-to <dest> --backup-keep N`, with status in `/metrics` and the log.
 - See inside history: `devbox diff` (files changed, or `--content` for a text diff), `devbox show` (list or print a snapshot's files), and `devbox log --path` / `--files` (find when a file changed or was deleted, with the exact restore command). `restore` accepts a unique snapshot id prefix.
 - MCP inspection tools `devbox_diff` and `devbox_path_history`.
 - Dashboard JSON API for history and admin-only restore. A restore is a new head, never a history rewrite, and is recorded in the activity log.
