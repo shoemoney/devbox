@@ -58,6 +58,16 @@ func TestMountOnAFilesystemWithoutLocks(t *testing.T) {
 	}
 	unlock()
 
+	// Without a place for the lock it refuses instead of going on unprotected.
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(a.root, "f"))
+	t.Setenv("HOME", filepath.Join(a.root, "f"))
+	if _, err := lockMount(a.root); err == nil {
+		t.Error("went on without a lock")
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, "cache"))
+
+	// Nothing can lock: syncing still works, as in 2.6.3.
 	everywhere = true
 	a.write("f", "two")
 	a.sync()

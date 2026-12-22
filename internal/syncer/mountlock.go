@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 )
 
@@ -22,7 +23,10 @@ var (
 	}
 )
 
-var tryLock = tryLockFile // tests stand in for a filesystem without locks
+var (
+	tryLock = tryLockFile // tests stand in for a filesystem without locks
+	noLocks sync.Once
+)
 
 // openLocalLock is the lock for a mount on a filesystem that has none, such as
 // NFS with nolocks. Only devbox processes of this user on this box compete for a
@@ -62,10 +66,14 @@ func lockMount(root string) (func(), error) {
 		if err != nil && lockUnsupported(err) {
 			f.Close()
 			if local {
-				return func() {}, nil // no lock anywhere: sync as 2.6.3 did rather than never
+				// The home folder cannot lock either: sync as 2.6.3 did rather than never.
+				noLocks.Do(func() {
+					fmt.Fprintf(os.Stderr, "no file locks for %s, on its drive or in the cache folder: do not run restore or deploy while the daemon syncs it\n", root)
+				})
+				return func() {}, nil
 			}
 			if f, err = openLocalLock(root); err != nil {
-				return func() {}, nil
+				return nil, fmt.Errorf("%s is on a drive without file locks, and its lock could not be kept in the cache folder instead: %w", root, err)
 			}
 			local = true
 			continue
