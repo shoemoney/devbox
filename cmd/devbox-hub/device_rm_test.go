@@ -37,11 +37,16 @@ func TestDeviceRmAcceptsIDPrefix(t *testing.T) {
 		err = rm.RunE(rm, []string{arg})
 		return buf.String(), err
 	}
-	if _, err := run("aaaaaaaaaaaa"); err == nil || !strings.Contains(err.Error(), "ambiguous") || !strings.Contains(err.Error(), "aaaaaaaaaaaa2222") {
+	if _, err := run("aaaaaaaaaaaa"); err == nil || !strings.Contains(err.Error(), "ambiguous") || !strings.Contains(err.Error(), "aaaaaaaaaaaa") || strings.Contains(err.Error(), "aaaaaaaaaaaa2222") {
 		t.Fatalf("ambiguous prefix: %v", err)
 	}
 	if out, err := run("bbbbbbbbbbbb"); err != nil || !strings.Contains(out, "bbbbbbbbbbbb3333") {
 		t.Fatalf("prefix rm: %q %v", out, err)
+	}
+	for _, short := range []string{"a", "aaaaaaa"} { // under 8 characters is not a prefix match
+		if _, err := run(short); err == nil || !strings.Contains(err.Error(), "no such device") {
+			t.Fatalf("%q: %v", short, err)
+		}
 	}
 	if _, err := run("zzzz"); err == nil || !strings.Contains(err.Error(), "no such device") {
 		t.Fatalf("unknown: %v", err)

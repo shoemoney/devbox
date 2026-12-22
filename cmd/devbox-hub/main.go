@@ -1140,8 +1140,8 @@ func deviceCmd() *cobra.Command {
 	return cmd
 }
 
-// resolveDeviceID accepts a full device id or an unambiguous prefix (the 12
-// characters `device ls` prints). An unknown id is returned as is so the caller
+// resolveDeviceID accepts a full device id or an unambiguous prefix of at least
+// 8 characters (`device ls` prints 12). An unknown id is returned as is so the caller
 // reports "no such device".
 func resolveDeviceID(db *meta.DB, arg string) (string, error) {
 	devices, err := db.Devices()
@@ -1153,7 +1153,7 @@ func resolveDeviceID(db *meta.DB, arg string) (string, error) {
 		if d.ID == arg {
 			return arg, nil
 		}
-		if arg != "" && strings.HasPrefix(d.ID, arg) {
+		if len(arg) >= 8 && strings.HasPrefix(d.ID, arg) {
 			matches = append(matches, d.ID)
 		}
 	}
@@ -1162,6 +1162,9 @@ func resolveDeviceID(db *meta.DB, arg string) (string, error) {
 		return arg, nil
 	case 1:
 		return matches[0], nil
+	}
+	for i, id := range matches {
+		matches[i] = id[:min(len(id), 12)]
 	}
 	return "", fmt.Errorf("ambiguous device %q matches %s", arg, strings.Join(matches, ", "))
 }
