@@ -271,10 +271,11 @@ func (r linkRules) makeWay(root, rel string) error {
 
 // convertStubs turns plain stub files into links once nothing is in the way: a
 // box upgrading from a release without symlink support, or a path that has been
-// freed. The manifest entry is identical before and after.
-func (r linkRules) convertStubs(root string, entries []manifest.Entry) {
+// freed. The manifest entry is identical before and after. It returns the
+// entries whose stub still waits for its path, to be retried on the next pull.
+func (r linkRules) convertStubs(root string, entries []manifest.Entry) (waiting []manifest.Entry) {
 	if !manifest.SymlinksEnabled() {
-		return
+		return nil
 	}
 	for _, e := range entries {
 		q, ok := manifest.LinkPath(e.Path)
@@ -299,12 +300,18 @@ func (r linkRules) convertStubs(root string, entries []manifest.Entry) {
 		} else if _, err := os.Lstat(diskPath(root, q)); os.IsNotExist(err) || (err == nil && !manifest.IsLink(root, q)) {
 			if r.placeLink(root, q, target) {
 				_ = os.Remove(p)
+				continue
 			}
+			waiting = append(waiting, e)
+		} else {
+			waiting = append(waiting, e) // another link is there
 		}
 	}
+	return waiting
 }
 
-// converted records mounts whose stubs have been checked since startup.
+// converted maps a mount checked since startup to the stub entries still
+// waiting for their path ([]manifest.Entry).
 var converted sync.Map
 
 // heldByLink reports whether the hub path p (mount-relative) is hidden from this

@@ -186,3 +186,23 @@ func pushStubs(t *testing.T, b *box, target string, names ...string) {
 		t.Fatal(resp, err)
 	}
 }
+
+// Freeing the path a stub waits for converts it without restarting.
+func TestFreedPathConvertsStubWithoutRestart(t *testing.T) {
+	h := newLinkHub(t)
+	a, b := h.box("a"), h.box("b")
+	a.write("x", "x")
+	a.sync()
+	b.sync()
+	a.link("foo", "x")
+	a.sync()
+	b.write("foo", "a local file in the way")
+	b.sync()
+	b.wantFile("foo"+sfx, stub("x"))
+	b.sync()
+	b.rm("foo")
+	b.sync()
+	b.sync()
+	b.wantLink("foo", "x")
+	b.wantGone("foo" + sfx)
+}

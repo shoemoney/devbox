@@ -65,15 +65,18 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 	rules := newLinkRules(ig, guard)
 	convKey := root + "\x00" + share + "\x00" + subpath
 	if head == "" || (head == base && len(w) == 0) {
-		// Nothing to merge, but a box that just gained symlink support still
-		// holds plain stubs: check them once per run.
-		if _, done := converted.Load(convKey); head != "" && !done && manifest.SymlinksEnabled() {
-			full, err := fetchManifest(c, head)
-			if err != nil {
-				return PullResult{}, err
+		// Nothing to merge, but stubs may still be waiting: all of them after an
+		// upgrade, or those whose path was occupied and may now be free.
+		if head != "" && manifest.SymlinksEnabled() {
+			waiting, checked := converted.Load(convKey)
+			if !checked {
+				full, err := fetchManifest(c, head)
+				if err != nil {
+					return PullResult{}, err
+				}
+				waiting = filterStrip(full, subpath).Entries
 			}
-			rules.convertStubs(root, filterStrip(full, subpath).Entries)
-			converted.Store(convKey, true)
+			converted.Store(convKey, rules.convertStubs(root, waiting.([]manifest.Entry)))
 		}
 		return res, nil // nothing on the hub, or already up to date
 	}
@@ -373,9 +376,8 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 			res.Written = append(res.Written, out.path)
 		}
 	}
-	rules.convertStubs(root, theirs.Entries)
 	if manifest.SymlinksEnabled() {
-		converted.Store(convKey, true)
+		converted.Store(convKey, rules.convertStubs(root, theirs.Entries))
 	}
 	sort.Strings(res.Written)
 	sort.Strings(res.Skipped)
