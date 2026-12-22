@@ -15,7 +15,7 @@ func serveLock(data string) (func(), error) {
 	if err := os.MkdirAll(data, 0o700); err != nil {
 		return nil, err
 	}
-	f, err := os.OpenFile(filepath.Join(data, ".serve.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	f, err := os.OpenFile(filepath.Join(data, ".serve.lock"), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return nil, err
 	}
@@ -34,4 +34,18 @@ func hubRunning(data string) bool {
 	}
 	defer f.Close()
 	return syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil
+}
+
+// serveLockExclusive owns data: no hub that takes the serve lock can be running
+// on it, or start, until the release.
+func serveLockExclusive(data string) (func(), error) {
+	f, err := os.OpenFile(filepath.Join(data, ".serve.lock"), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		f.Close()
+		return nil, fmt.Errorf("a hub or a restore is using %s (%w)", data, err)
+	}
+	return func() { f.Close() }, nil
 }

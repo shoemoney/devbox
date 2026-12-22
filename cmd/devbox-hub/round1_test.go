@@ -56,6 +56,19 @@ func sqlExec(t *testing.T, db string, q ...string) {
 	}
 }
 
+func queryInt(t *testing.T, db, q string) (n int) {
+	t.Helper()
+	c, err := sql.Open("sqlite", db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if err := c.QueryRow(q).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
 // makeV9 turns a current database into the one 2.6.3 wrote.
 func makeV9(t *testing.T, db string) {
 	t.Helper()
@@ -132,7 +145,9 @@ func TestFailedUpgradeRestoresBinaryAndDatabase(t *testing.T) {
 	if v, err := meta.ReadSchemaVersion(db); err != nil || v != 9 {
 		t.Fatal("database not restored to v9:", v, err)
 	}
-	sqlExec(t, db, `SELECT 1/(SELECT COUNT(*) FROM devices WHERE id='keep')`)
+	if n := queryInt(t, db, `SELECT COUNT(*) FROM devices WHERE id='keep'`); n != 1 {
+		t.Fatal("devices kept:", n)
+	}
 	newer, _ := filepath.Glob(db + ".newer-*")
 	if len(newer) == 0 || !strings.Contains(err.Error(), ".newer-") {
 		t.Fatal("the migrated database must be kept and named:", newer, err)

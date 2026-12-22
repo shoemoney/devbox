@@ -44,34 +44,45 @@ func restoreCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			res, err := backup.Restore(cmd.Context(), dest, data, at)
+			out := cmd.OutOrStdout()
+			checkFailed := false
+			// The check runs under restore's exclusive lock, on a copy: opening a
+			// database migrates it, and the restored one must stay as it was backed
+			// up, so that a restore is also a way back to an older hub.
+			check := func(dir string) (err error) {
+				defer func() { checkFailed = err != nil }()
+				scratch, err := os.MkdirTemp("", "devbox-restore-check-*")
+				if err != nil {
+					return err
+				}
+				defer os.RemoveAll(scratch)
+				if err := copyFile(filepath.Join(dir, "devbox-hub.db"), filepath.Join(scratch, "devbox-hub.db"), 0o600); err != nil {
+					return err
+				}
+				fsck := fsckCmd()
+				fsck.SetArgs([]string{"--data", dir, "--db-dir", scratch})
+				fsck.SetOut(out)
+				if asJSON {
+					fsck.SetOut(io.Discard)
+				}
+				fsck.SetErr(io.Discard)
+				fsck.SilenceUsage, fsck.SilenceErrors = true, true
+				if err := fsck.ExecuteContext(cmd.Context()); err != nil {
+					return err
+				}
+				d, err := os.Open(dir)
+				if err != nil {
+					return err
+				}
+				defer d.Close()
+				return d.Sync()
+			}
+			res, err := backup.Restore(cmd.Context(), dest, data, at, check)
+			if checkFailed {
+				return fmt.Errorf("restored into %s but %w. Options: 1) restore another snapshot with --at into a new directory (recommended); 2) run `devbox-hub fsck --data %s` for details", data, err, data)
+			}
 			if err != nil {
 				return err
-			}
-			out := cmd.OutOrStdout()
-			// fsck opens the database, which migrates it. Keep what the backup held,
-			// so a restore is also a way back to an older hub.
-			restored := filepath.Join(data, "devbox-hub.db")
-			asRestored := restored + ".as-restored"
-			if err := copyFile(restored, asRestored); err != nil {
-				return err
-			}
-			defer func() {
-				for _, sidecar := range []string{"-wal", "-shm"} {
-					_ = os.Remove(restored + sidecar)
-				}
-				_ = os.Rename(asRestored, restored)
-			}()
-			fsck := fsckCmd()
-			fsck.SetArgs([]string{"--data", data})
-			fsck.SetOut(out)
-			if asJSON {
-				fsck.SetOut(io.Discard)
-			}
-			fsck.SetErr(io.Discard)
-			fsck.SilenceUsage, fsck.SilenceErrors = true, true
-			if err := fsck.ExecuteContext(cmd.Context()); err != nil {
-				return fmt.Errorf("restored into %s but %w. Options: 1) restore another snapshot with --at into a new directory (recommended); 2) run `devbox-hub fsck --data %s` for details", data, err, data)
 			}
 			if asJSON {
 				return printJSON(out, res)

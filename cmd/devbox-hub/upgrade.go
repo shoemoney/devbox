@@ -69,7 +69,7 @@ func upgradeCmd() *cobra.Command {
 	h := &hubUpgrade{
 		goos: runtime.GOOS, root: os.Geteuid() == 0, sudo: upgrade.SudoInvoker(),
 		systemDir: "/etc/systemd/system",
-		run:       func(name string, args ...string) ([]byte, error) { return exec.Command(name, args...).CombinedOutput() },
+		run:       upgrade.RunBounded,
 		wait:      30 * time.Second, settle: 3 * time.Second,
 	}
 	if c, err := os.UserConfigDir(); err == nil {
@@ -166,19 +166,19 @@ func readHubUnit(path string, dropins []string) (u hubUnit, ok bool) {
 	return u, len(u.exec) > 0
 }
 
-func (u hubUnit) flag(name string) (string, bool) {
+// flag reads a flag as serve does: the last occurrence wins.
+func (u hubUnit) flag(name string) (value string, found bool) {
 	for i, a := range u.exec {
 		if v, ok := strings.CutPrefix(a, name+"="); ok {
-			return v, true
-		}
-		if a == name {
+			value, found = v, true
+		} else if a == name {
+			value, found = "", true
 			if i+1 < len(u.exec) && !strings.HasPrefix(u.exec[i+1], "-") {
-				return u.exec[i+1], true
+				value = u.exec[i+1]
 			}
-			return "", true
 		}
 	}
-	return "", false
+	return value, found
 }
 
 func resolved(p string) string {
@@ -459,7 +459,9 @@ type hubChange struct {
 	old        upgrade.Previous
 	stopped    []hubUnit
 	idle       string // why nothing was restarted
-	release    func()
+	release    func() // data lock
+	serve      func() // exclusive serve lock: nobody else owns the database
+	target     string
 }
 
 // begin stops the hub's service and saves the database, under the data lock so
@@ -472,12 +474,8 @@ func (h *hubUpgrade) begin(_ context.Context, target string, old upgrade.Previou
 	if err := mustKnow(db, known); err != nil {
 		return nil, err
 	}
-	c := &hubChange{h: h, db: db, old: old, release: func() {},
+	c := &hubChange{h: h, db: db, old: old, target: target, release: func() {}, serve: func() {},
 		idle: "Installed. Restart the hub the way you started it. In a container, do not use upgrade: rebuild the image with the new release, or the old binary comes back."}
-	info, statErr := os.Stat(db)
-	if statErr != nil && !errors.Is(statErr, fs.ErrNotExist) {
-		return nil, statErr
-	}
 	defer func() {
 		if err != nil {
 			c.Abort(context.Background())
@@ -501,6 +499,14 @@ func (h *hubUpgrade) begin(_ context.Context, target string, old upgrade.Previou
 			c.stopped = append(c.stopped, u)
 		}
 	}
+	if err = c.own(); err != nil {
+		return nil, err
+	}
+	// Looked at only now: a starting hub may have just created it.
+	info, statErr := os.Stat(db)
+	if statErr != nil && !errors.Is(statErr, fs.ErrNotExist) {
+		return nil, statErr
+	}
 	// Locked only now: the hub's own backups wait for this lock, and stopping it
 	// waits for them.
 	if statErr == nil {
@@ -522,6 +528,45 @@ func (c *hubChange) lock(info os.FileInfo) (err error) {
 	chownLike(filepath.Join(filepath.Dir(c.db), ".lock"), info)
 	c.release = release
 	return nil
+}
+
+// own takes the database: the exclusive serve lock, then SQLite's own word
+// that nothing (such as a hub too old to take the lock) has it open.
+func (c *hubChange) own() error {
+	dir := filepath.Dir(c.db)
+	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	refuse := func(err error) error {
+		hint := "stop whatever runs on it, then rerun"
+		if c.idle != "" && len(c.stopped) == 0 {
+			hint = "stop the hub, then rerun. " + c.idle
+		}
+		return fmt.Errorf("not touching the hub database: %w\nOptions: [1 recommended] %s; [2] rerun with sudo so the service can be stopped; [3] keep the current version", err, hint)
+	}
+	c.disown() // taking it twice would collide with ourselves
+	release, err := serveLockExclusive(dir)
+	if err != nil {
+		return refuse(err)
+	}
+	c.serve = release
+	info, err := os.Stat(c.db)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	chownLike(filepath.Join(dir, ".serve.lock"), info)
+	if err := meta.Idle(c.db); err != nil {
+		return refuse(err)
+	}
+	return nil
+}
+
+func (c *hubChange) disown() {
+	c.serve()
+	c.serve = func() {}
 }
 
 func (c *hubChange) unlock() {
@@ -564,15 +609,16 @@ func restoreDatabase(db, backup string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	// Fold the log into the main file, so that file alone is complete if the
-	// process dies below. Best effort: the log is kept aside either way.
-	_ = meta.Checkpoint(db)
+	// Refuse a database in use. This also folds the log into the main file, so
+	// that file alone is complete if the process dies below.
+	if err := meta.Idle(db); err != nil {
+		return "", fmt.Errorf("not replacing %s: %w", db, err)
+	}
 	tmp := db + ".restore-" + stamp()
-	if err := copyFile(backup, tmp); err != nil {
+	if err := copyFile(backup, tmp, info.Mode().Perm()); err != nil {
 		return "", err
 	}
 	defer os.Remove(tmp)
-	_ = os.Chmod(tmp, info.Mode().Perm())
 	chownLike(tmp, info)
 	aside := db + ".newer-" + stamp()
 	if err := keep(db, aside); err != nil {
@@ -610,15 +656,15 @@ func keep(src, dst string) error {
 	if err != nil {
 		return err
 	}
-	if err := copyFile(src, dst); err != nil {
+	if err := copyFile(src, dst, 0o600); err != nil {
 		return err
 	}
 	chownLike(dst, info)
 	return nil
 }
 
-// copyFile writes a new, flushed, owner-only copy.
-func copyFile(src, dst string) (err error) {
+// copyFile writes a new, flushed copy. O_EXCL never follows a planted link.
+func copyFile(src, dst string, mode os.FileMode) (err error) {
 	in, err := os.Open(src)
 	if err != nil {
 		return err
@@ -629,6 +675,9 @@ func copyFile(src, dst string) (err error) {
 		return err
 	}
 	_, err = io.Copy(out, in)
+	if e := out.Chmod(mode); err == nil {
+		err = e
+	}
 	if e := out.Sync(); err == nil {
 		err = e
 	}
@@ -649,6 +698,7 @@ func (c *hubChange) Start(ctx context.Context, want string) (string, error) {
 	if len(c.stopped) == 0 {
 		return c.idle + saved, nil
 	}
+	c.disown() // the hub takes the serve lock itself
 	note := ""
 	for _, u := range c.stopped {
 		_, _ = c.h.systemctl(u, "reset-failed") // a crash loop may have hit the start limit
@@ -664,17 +714,56 @@ func (c *hubChange) Start(ctx context.Context, want string) (string, error) {
 	return note + saved, nil
 }
 
-// Revert stops the new hub and, if it migrated the database, restores the copy
-// taken before the swap.
+// accepted refuses to go back over work the new hub has acknowledged.
+func (c *hubChange) accepted() error {
+	changed, err := meta.AcceptedChanges(c.backup, c.db)
+	if err == nil && len(changed) == 0 {
+		return nil
+	}
+	what := "has accepted changes since the upgrade (" + strings.Join(changed, ", ") + ")"
+	if err != nil {
+		what = "may have accepted changes that cannot be checked (" + err.Error() + ")"
+	}
+	ctl := "systemctl"
+	if len(c.stopped) > 0 && c.stopped[0].user {
+		ctl = "systemctl --user"
+	}
+	data := filepath.Dir(c.db)
+	return fmt.Errorf("the new hub %s, so the database was not reverted and the new binary stays\nOptions: [1 recommended] keep it: read the logs (journalctl -u devbox-hub), fix the cause and run %s restart devbox-hub; [2] go back and lose those changes: %s stop devbox-hub, keep a copy of %s, then either `devbox-hub restore %s-backups --data %s-restored` or put %s in its place (delete -wal and -shm), and run devbox-hub upgrade --rollback; [3] change nothing and get help, keeping %s and %s", what, ctl, ctl, c.db, data, data, c.backup, c.db, c.backup)
+}
+
+// Revert runs after the new hub failed. It restores the database taken before
+// the swap only if the new one migrated it and accepted nothing.
 func (c *hubChange) Revert(context.Context) (string, error) {
 	c.unlock()
+	migrated := false
+	if c.backup != "" {
+		cur, err := meta.ReadSchemaVersion(c.db)
+		migrated = err != nil || cur > c.old.Schema
+	}
+	if migrated {
+		if err := c.accepted(); err != nil {
+			return "", err // leave the hub as it is
+		}
+	}
 	for _, u := range c.stopped {
 		if out, err := c.h.systemctl(u, "stop"); err != nil {
 			return "", fmt.Errorf("stop the new hub: %w: %s", err, strings.TrimSpace(string(out)))
 		}
 	}
-	if c.backup == "" {
-		return "", nil
+	if err := c.own(); err != nil {
+		return "", err
+	}
+	if !migrated {
+		if c.backup == "" {
+			return "", nil
+		}
+		return "The database was not migrated and is unchanged.", nil
+	}
+	if err := c.accepted(); err != nil { // anything that arrived while stopping
+		c.disown()
+		c.Abort(context.Background())
+		return "", err
 	}
 	info, err := os.Stat(c.db)
 	if err != nil {
@@ -683,23 +772,24 @@ func (c *hubChange) Revert(context.Context) (string, error) {
 	if err := c.lock(info); err != nil {
 		return "", err
 	}
-	if cur, err := meta.ReadSchemaVersion(c.db); err == nil && cur <= c.old.Schema {
-		return "The database was not migrated and is unchanged.", nil
-	}
 	aside, err := restoreDatabase(c.db, c.backup)
 	if err != nil {
 		return "", fmt.Errorf("restore %s over %s: %w", c.backup, c.db, err)
 	}
-	return fmt.Sprintf("The database was restored from %s. The migrated one, including anything the new hub accepted, was not discarded: it is at %s.", c.backup, aside), nil
+	return fmt.Sprintf("The hub had accepted nothing, so the database was restored from %s. The migrated one is kept at %s.", c.backup, aside), nil
 }
 
 func (c *hubChange) Abort(context.Context) {
+	c.disown()
 	for _, u := range c.stopped {
 		_, _ = c.h.systemctl(u, "start")
 	}
 }
 
-func (c *hubChange) Close() { c.unlock() }
+func (c *hubChange) Close() {
+	c.unlock()
+	c.disown()
+}
 
 // probe returns the local endpoint that shows which version is serving, or "".
 // A tailnet-only hub has none unless its local dashboard is on; that starts only

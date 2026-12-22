@@ -86,12 +86,22 @@ func secureURL(u *url.URL) error {
 	return fmt.Errorf("refusing %s://%s: releases must be fetched over https (http is allowed only on loopback)", u.Scheme, u.Host)
 }
 
+// redact drops any user and password from a URL before it is shown.
+func redact(s string) string {
+	u, err := url.Parse(s)
+	if err != nil {
+		return "(unreadable URL)"
+	}
+	u.User = nil
+	return u.String()
+}
+
 var errNotPublished = errors.New("not published")
 
 func (s Source) get(ctx context.Context, name string) (io.ReadCloser, error) {
 	u, err := url.Parse(s.Base + "/" + name)
 	if err != nil {
-		return nil, err
+		return nil, errors.New("the release URL cannot be parsed") // it may hold a password
 	}
 	if err := secureURL(u); err != nil {
 		return nil, err
@@ -108,6 +118,10 @@ func (s Source) get(ctx context.Context, name string) (io.ReadCloser, error) {
 	}
 	resp, err := hc.Do(req)
 	if err != nil {
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			ue.URL = redact(ue.URL)
+		}
 		return nil, fmt.Errorf("fetch %s: %w", name, err)
 	}
 	if resp.StatusCode != http.StatusOK {
@@ -144,8 +158,8 @@ func (s Source) Version(ctx context.Context) (string, bool, error) {
 		return "", false, err
 	}
 	v := strings.TrimSpace(string(b))
-	if v == "" || strings.ContainsAny(v, " \t\r\n") {
-		return "", false, nil
+	if _, ok := parseVersion(v); !ok {
+		return "", false, nil // not a version: same as not publishing one
 	}
 	return v, true, nil
 }
@@ -455,6 +469,9 @@ func RecoveryHint(target string) string {
 	return fmt.Sprintf("if %s is ever missing, restore it with: copy \"%s\" \"%s\"", target, PreviousPath(target), target)
 }
 
+// rename is a var so a test can make it fail.
+var rename = os.Rename
+
 // Recover puts .previous back when nothing is at target.
 func Recover(goos, target string) (bool, error) {
 	if _, err := os.Stat(target); !errors.Is(err, fs.ErrNotExist) {
@@ -469,8 +486,8 @@ func Recover(goos, target string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if err := makeRunnable(path, PreviousPath(target), goos); err == nil {
-		err = os.Rename(path, target)
+	if err = makeRunnable(path, PreviousPath(target), goos); err == nil {
+		err = rename(path, target)
 	}
 	if err != nil {
 		_ = os.Remove(path)

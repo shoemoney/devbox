@@ -229,7 +229,7 @@ func (a App) run(cmd *cobra.Command, f flags) (result, error) {
 			return r, err
 		}
 	}
-	say("⬇️  downloading %s from %s", src.Asset(), src.Base)
+	say("⬇️  downloading %s from %s", src.Asset(), redact(src.Base))
 	st, err := src.Stage(ctx, target)
 	if err != nil {
 		return r, err
@@ -268,6 +268,9 @@ func (a App) run(cmd *cobra.Command, f flags) (result, error) {
 	} else if c, ok := Compare(st.Version, a.Current); st.Version == a.Current || ok && c <= 0 {
 		r.UpdateAvailable = false
 		return done("up-to-date", newerNote(a.Program, a.Current, st.Version, c))
+	}
+	if c, ok := Compare(st.Version, a.Current); ok && c > 0 {
+		r.UpdateAvailable = true // the release did not say before
 	}
 	if c, ok := Compare(st.Version, latest); known && st.Version != latest && (!ok || c != 0) {
 		return r, fmt.Errorf("the release says it is %s but the binary reports %s, refusing to install", latest, st.Version)
@@ -419,7 +422,8 @@ func (a App) rollback(ctx context.Context, cmd *cobra.Command, f flags, target s
 	fmt.Fprintf(out, "↩️  restored %s\n", st.Version)
 	note, err := ch.Start(ctx, st.Version)
 	if err != nil {
-		return r, fmt.Errorf("restored %s, but the service did not come back: %w\nOptions: [1 recommended] check the service logs; [2] %s upgrade --rollback to return to %s", st.Version, err, a.Program, a.Current)
+		// Put back what was working: the older binary may not even have this command.
+		return r, a.undo(ctx, ch, target, st, err)
 	}
 	r.Action, r.Note = "rolled-back", note
 	fmt.Fprintln(out, note)

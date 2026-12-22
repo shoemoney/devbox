@@ -21,6 +21,7 @@ type fakeHost struct {
 	pid       int
 	comesBack bool
 	active    bool
+	build     string // what the daemon reports
 }
 
 func newFakeHost(t *testing.T, goos, exe string) *fakeHost {
@@ -28,7 +29,7 @@ func newFakeHost(t *testing.T, goos, exe string) *fakeHost {
 	home := t.TempDir()
 	h := &fakeHost{pid: 10, comesBack: true, active: true}
 	h.s = clientService{goos: goos, home: home, dir: filepath.Join(home, ".config", "devbox"), uid: "501",
-		daemonPid: func() int { return h.pid }, answers: func() bool { return h.pid > 0 },
+		daemonPid: func() int { return h.pid }, answers: func() (string, bool) { return h.build, h.pid > 0 },
 		wait: 300 * time.Millisecond, settle: time.Millisecond,
 		run: func(name string, args ...string) ([]byte, error) {
 			call := name + " " + strings.Join(args, " ")
@@ -71,6 +72,7 @@ func TestServiceRestart(t *testing.T) {
 	for _, goos := range []string{"linux", "darwin"} {
 		t.Run(goos, func(t *testing.T) {
 			h := newFakeHost(t, goos, exe)
+			h.build = "v2.0.0"
 			note, err := h.s.restart(context.Background(), exe)
 			if err != nil || !strings.Contains(note, "restarted and answering") {
 				t.Fatal(note, err, h.calls)
@@ -133,6 +135,10 @@ func TestDoctorUpdateCheck(t *testing.T) {
 	version = "v1.0.0"
 	if got := run(); len(got) != 1 || !strings.Contains(got[0], "devbox upgrade") {
 		t.Fatal(got)
+	}
+	latest = "garbage"
+	if got := run(); got != nil {
+		t.Fatal("invalid VERSION reported:", got)
 	}
 	latest = ""
 	if got := run(); got != nil {

@@ -79,7 +79,9 @@ func (s *Server) close() {
 
 func (s *Server) handleState(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(s.d.StateSnapshot())
+	st := s.d.StateSnapshot()
+	st.Version = Version
+	_ = json.NewEncoder(w).Encode(st)
 }
 
 func (s *Server) handlePause(w http.ResponseWriter, r *http.Request) {

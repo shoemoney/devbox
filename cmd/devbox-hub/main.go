@@ -848,6 +848,7 @@ func checkDangling(db *meta.DB, store blobstore.Store) ([]danglingEntry, error) 
 func fsckCmd() *cobra.Command {
 	var data string
 	var asJSON bool
+	var dbDir string // restore checks a copy of the database against the real blobs
 	cmd := &cobra.Command{
 		Use:   "fsck",
 		Short: "🔍 at-rest blob integrity scan (re-hash every blob + dangling snapshot check)",
@@ -885,7 +886,7 @@ func fsckCmd() *cobra.Command {
 				return walkErr
 			}
 
-			db, err := openDB(data)
+			db, err := openDB(cmp.Or(dbDir, data))
 			if err != nil {
 				return err
 			}
@@ -938,6 +939,8 @@ func fsckCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&data, "data", "./devbox-hub-data", "hub data directory")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "output as JSON")
+	cmd.Flags().StringVar(&dbDir, "db-dir", "", "read the database from this directory instead")
+	_ = cmd.Flags().MarkHidden("db-dir")
 	return cmd
 }
 

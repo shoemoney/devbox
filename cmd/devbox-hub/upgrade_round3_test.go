@@ -82,22 +82,22 @@ func TestAccessDeniedIsUnverified(t *testing.T) {
 func TestRefusalsRunNothing(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "ran")
 	bin := []byte("#!/bin/sh\ntouch '" + marker + "'\necho devbox-hub v2.0.0\n")
-	h, _ := newHubUpgrade(t)
-	h.data, h.dataSet = filepath.Join(t.TempDir(), "guess"), false
-	app := h.app()
-	app.Target = filepath.Join(t.TempDir(), "devbox-hub")
-	os.WriteFile(app.Target, fakeHub("v1.0.0", 10), 0o700)
 	for name, tc := range map[string]struct {
-		asset string
-		args  []string
+		asset   string
+		guessed bool
+		args    []string
 	}{
-		"guessed database": {"v2.0.0", []string{"--yes", "--version", "v2.0.0"}},
-		"VERSION mismatch": {"v2.0.1", []string{"--yes", "--version", "v2.0.0"}},
-		"development hub":  {"v2.0.0", []string{"--yes"}},
+		"guessed database": {"v2.0.0", true, []string{"--yes", "--version", "v2.0.0"}},
+		"VERSION mismatch": {"v2.0.1", false, []string{"--yes", "--version", "v2.0.0"}},
+		"development hub":  {"v2.0.0", false, []string{"--yes"}},
 	} {
-		if name != "guessed database" {
-			h.data, h.dataSet = t.TempDir(), true
+		h, _ := newHubUpgrade(t) // fresh: map order must not matter
+		if tc.guessed {
+			h.data, h.dataSet = filepath.Join(t.TempDir(), "guess"), false
 		}
+		app := h.app()
+		app.Target = filepath.Join(t.TempDir(), "devbox-hub")
+		os.WriteFile(app.Target, fakeHub("v1.0.0", 10), 0o700)
 		if out, err := runUpgrade(app, append(tc.args, "--release-url", hubRelease(t, tc.asset, bin))...); err == nil {
 			t.Error(name, out)
 		}

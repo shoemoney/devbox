@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"os/user"
 	"path/filepath"
 	"runtime"
@@ -21,7 +20,10 @@ import (
 	"github.com/shoemoney/devbox/internal/upgrade"
 )
 
-func init() { transport.Version = version } // the hub shows what each box runs
+func init() {
+	transport.Version = version // the hub shows what each box runs
+	control.Version = version   // upgrade checks the daemon runs what it installed
+}
 
 func upgradeCmd() *cobra.Command { return upgrade.Command(clientApp(hostService)) }
 
@@ -59,14 +61,14 @@ type clientChange struct {
 	reason string
 }
 
-func (c *clientChange) Start(ctx context.Context, _ string) (string, error) {
+func (c *clientChange) Start(ctx context.Context, want string) (string, error) {
 	if c.svc.name == "" {
 		if c.s.sudo == nil && c.s.daemonPid != nil && c.s.daemonPid() > 0 {
 			return c.reason + " A daemon is running now and still uses the old version.", nil
 		}
 		return c.reason, nil
 	}
-	return c.s.restartService(ctx, c.svc, c.target)
+	return c.s.restartService(ctx, c.svc, c.target, want)
 }
 func (*clientChange) Revert(context.Context) (string, error) { return "", nil }
 func (*clientChange) Abort(context.Context)                  {}
@@ -76,8 +78,8 @@ func (*clientChange) Close()                                 {}
 type clientService struct {
 	goos, home, dir, uid string
 	run                  func(name string, args ...string) ([]byte, error)
-	daemonPid            func() int  // 0 when no daemon runs
-	answers              func() bool // the control socket replies
+	daemonPid            func() int                       // 0 when no daemon runs
+	answers              func() (version string, ok bool) // the control socket replies
 	wait, settle         time.Duration
 	sudo                 *upgrade.Invoker
 }
@@ -100,14 +102,14 @@ func hostService() (clientService, error) {
 	}
 	return clientService{
 		goos: runtime.GOOS, home: home, dir: dir, uid: u.Uid,
-		run: func(name string, args ...string) ([]byte, error) { return exec.Command(name, args...).CombinedOutput() },
+		run: upgrade.RunBounded,
 		daemonPid: func() int {
 			pid, _ := runningPid(dir)
 			return pid
 		},
-		answers: func() bool {
-			_, err := control.DialState(dir)
-			return err == nil
+		answers: func() (string, bool) {
+			st, err := control.DialState(dir)
+			return st.Version, err == nil
 		},
 		wait: 30 * time.Second, settle: 3 * time.Second,
 		sudo: upgrade.SudoInvoker(),
@@ -158,7 +160,8 @@ func (s clientService) find(exe string) (found installedService, reason string) 
 				continue
 			}
 			unit = string(out)
-			active = strings.HasPrefix(strings.TrimSpace(unit), "Running") || crashedTask(unit)
+			state := strings.TrimSpace(unit)
+			active = strings.HasPrefix(state, "Running") || !strings.HasPrefix(state, "Disabled") && crashedTask(unit)
 			restart = [][]string{{"powershell.exe", "-NoProfile", "-NonInteractive", "-Command", windowsRestart(name)}}
 		default:
 			continue
@@ -182,7 +185,11 @@ func (s clientService) powershell(script string) ([]byte, error) {
 // unitRuns reports whether a unit, plist or task starts exe, directly or
 // through a symlink.
 func unitRuns(unit, exe, goos string) bool {
-	for _, field := range strings.FieldsFunc(unit, func(r rune) bool { return r == '\n' || r == '\r' || r == '"' || r == '<' || r == '>' || r == '=' }) {
+	// "=" is legal in a path, so only the key itself is cut off.
+	for _, field := range strings.FieldsFunc(unit, func(r rune) bool { return r == '\n' || r == '\r' || r == '"' || r == '<' || r == '>' }) {
+		if k, v, ok := strings.Cut(field, "="); ok && strings.TrimSpace(k) == "ExecStart" {
+			field = strings.TrimLeft(strings.TrimSpace(v), "-@:+!")
+		}
 		for _, p := range []string{field, strings.TrimSuffix(field, " start")} {
 			p = strings.NewReplacer(`%%`, `%`, `$$`, `$`, `&amp;`, `&`, `&#39;`, `'`, `\\`, `\`).Replace(strings.TrimSpace(p))
 			if p == exe || goos == "windows" && strings.EqualFold(p, exe) {
@@ -265,7 +272,7 @@ func (s clientService) underSudo() string {
 
 // restartService restarts svc, whatever state it is in now, and waits for the
 // new process to answer.
-func (s clientService) restartService(ctx context.Context, svc installedService, exe string) (string, error) {
+func (s clientService) restartService(ctx context.Context, svc installedService, exe, want string) (string, error) {
 	if s.goos == "linux" { // a crash loop may have hit the start limit
 		_, _ = s.run("systemctl", "--user", "reset-failed", svc.name+".service")
 	}
@@ -279,6 +286,10 @@ func (s clientService) restartService(ctx context.Context, svc installedService,
 		if out, err := s.run(c[0], c[1:]...); err != nil {
 			return "", fmt.Errorf("restart %s: %w: %s", svc.name, err, strings.TrimSpace(string(out)))
 		}
+	}
+	running := "" // what the daemon says it is
+	unverified := func(why string) string {
+		return fmt.Sprintf("Service %s restarted; health is unverified (%s). Check with devbox status.", svc.name, why)
 	}
 	healthy := func() (int, bool) {
 		if s.goos == "windows" { // no control socket there: a running task with a new process
@@ -299,7 +310,12 @@ func (s clientService) restartService(ctx context.Context, svc installedService,
 			return newest, ok && newest > 0
 		}
 		pid := s.daemonPid()
-		return pid, pid > 0 && pid != old && s.answers()
+		if pid <= 0 || pid == old {
+			return pid, false
+		}
+		v, ok := s.answers()
+		running = v
+		return pid, ok
 	}
 	deadline := time.Now().Add(s.wait)
 	for {
@@ -308,10 +324,17 @@ func (s clientService) restartService(ctx context.Context, svc installedService,
 			// A crash loop can answer once; require the same process to stay up.
 			time.Sleep(s.settle)
 			if again, still := healthy(); still && again == pid {
-				if s.goos == "windows" && !listed {
-					return fmt.Sprintf("Task %s restarted; health is unverified (processes cannot be listed). Check with devbox status.", svc.name), nil
+				switch {
+				case s.goos == "windows" && !listed:
+					return unverified("processes cannot be listed"), nil
+				case s.goos == "windows":
+					return unverified("Windows has no control socket to ask which build runs"), nil
+				case running == "":
+					return unverified("the daemon does not say which build it runs"), nil
+				case running != want:
+					return unverified("the daemon answers as " + running + ", not " + want + "; does the service start another binary?"), nil
 				}
-				return fmt.Sprintf("Service %s restarted and answering.", svc.name), nil
+				return fmt.Sprintf("Service %s restarted and answering as %s.", svc.name, running), nil
 			}
 		}
 		if time.Now().After(deadline) {

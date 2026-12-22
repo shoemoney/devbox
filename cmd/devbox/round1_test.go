@@ -51,7 +51,7 @@ func TestWindowsRestart(t *testing.T) {
 			return []byte("Running\r\n"), nil
 		}
 		note, err := h.s.restart(context.Background(), exe)
-		if err != nil || strings.Contains(note, "unverified") == listable {
+		if err != nil || !strings.Contains(note, "unverified") || strings.Contains(note, "cannot be listed") == listable {
 			t.Fatal(listable, note, err)
 		}
 		if stop, start := strings.Index(script, "-eq 'Running'"), strings.Index(script, "Start-ScheduledTask"); stop < 0 || start < stop || !strings.Contains(script, "$ErrorActionPreference='Stop'") {

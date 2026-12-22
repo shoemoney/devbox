@@ -815,30 +815,46 @@ with `--version`. `--release-url` or `DEVBOX_RELEASE_URL` points at a mirror, an
 tells you, and `[update] disable_check = true` in `config.toml` stops that.
 
 The installed background service is restarted and checked, and the old binary is
-restored if it does not come back. For the hub that means the service stops,
+restored if it does not come back; a failed `--rollback` likewise puts back the
+binary you were running. The client is reported as verified only when the daemon
+says it runs the new version (never on Windows, which has no control socket). For the hub that means the service stops,
 keeps restarting, or its own endpoint answers wrongly. A hub that runs steadily
 but cannot be asked (tailnet only, or a dashboard that does not trust loopback)
 stays in place and is reported as unverified. Without a service, restart it
 yourself (`devbox stop`, then `devbox start`). A system-level hub unit needs root
 to restart, and under `sudo` the command prints how to restart your own user
 service. A hub with no installed service needs `--data`, so that the right
-database is checked and backed up.
+database is checked and backed up. The hub upgrade takes the data directory's
+serve lock: if a hub it cannot stop (run by hand, another user's, or a system
+unit without root) is using it, the upgrade refuses and tells you to stop it.
 
 **Containers:** do not run `upgrade` inside one. Rebuild the image with the new
 release; a recreated container would otherwise bring the old binary back.
 
 On Windows the running `.exe` is renamed aside before the new one takes its
-name. If the machine dies exactly in between, restore it with
-`copy devbox.exe.previous devbox.exe` (or rerun `install.ps1`).
+name. If the machine dies exactly in between, restore it from the install
+directory (`%LOCALAPPDATA%\Programs\devbox` unless you chose `-BinDir`):
+
+```powershell
+copy "$env:LOCALAPPDATA\Programs\devbox\devbox.exe.previous" "$env:LOCALAPPDATA\Programs\devbox\devbox.exe"
+```
+
+or rerun `install.ps1`.
 
 Going below v2.7.0 (`--version` or `--rollback`) asks you to run
 `devbox links prepare-downgrade` first, and to confirm.
 
 Hub databases only migrate forward. Before each swap `devbox-hub upgrade` stops
 the service it manages and saves `devbox-hub.db.pre-upgrade-*` beside the
-database. If the new hub migrated the database and then fails its health check,
-the binary and that copy are restored together; the migrated database is kept as
-`devbox-hub.db.newer-*`. Remove old copies when you no longer need them.
+database. If the new hub migrated the database, fails its health check and has
+accepted nothing, the binary and that copy are restored together and the
+migrated database is kept as `devbox-hub.db.newer-*`. If it accepted anything
+(a push, device, invite, member or revocation), nothing is reverted: the new
+binary and database stay and the command lists your choices. Remove old copies
+when you no longer need them.
+
+**Take a full backup first** (`devbox-hub backup`). The `.pre-upgrade-*` copy is
+the database alone: it cannot bring back file contents that `gc` removed later.
 
 A later `devbox-hub upgrade --rollback` does not restore data: it refuses when
 the database is newer than the previous binary can open. To go back anyway, stop
@@ -847,7 +863,8 @@ before the upgrade, into a new directory; a restore keeps the backup's database
 version. Point the hub's `--data` there and roll back. Changes made since that
 backup are lost. Only if you have no such backup, put the
 `devbox-hub.db.pre-upgrade-*` copy in place of `devbox-hub.db` and delete its
-`-wal` and `-shm` files.
+`-wal` and `-shm` files; snapshots whose contents `gc` has since removed will be
+incomplete (`devbox-hub fsck` shows them).
 
 `devbox-hub device ls` shows the version and platform each box reports for
 itself, updated at most once a minute.

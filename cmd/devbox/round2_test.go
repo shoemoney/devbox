@@ -22,7 +22,7 @@ func TestRestartAfterCrash(t *testing.T) {
 		if _, err := change.Start(context.Background(), "v2.0.0"); err == nil {
 			t.Fatal("silent daemon accepted")
 		}
-		h.active, h.comesBack, h.calls = false, true, nil
+		h.active, h.comesBack, h.calls, h.build = false, true, nil, "v1.0.0"
 		note, err := change.Start(context.Background(), "v1.0.0")
 		if err != nil || h.pid != 11 || !strings.Contains(note, "restarted and answering") {
 			t.Fatal(goos, note, err, h.calls)
