@@ -49,6 +49,19 @@ func restoreCmd() *cobra.Command {
 				return err
 			}
 			out := cmd.OutOrStdout()
+			// fsck opens the database, which migrates it. Keep what the backup held,
+			// so a restore is also a way back to an older hub.
+			restored := filepath.Join(data, "devbox-hub.db")
+			asRestored := restored + ".as-restored"
+			if err := copyFile(restored, asRestored); err != nil {
+				return err
+			}
+			defer func() {
+				for _, sidecar := range []string{"-wal", "-shm"} {
+					_ = os.Remove(restored + sidecar)
+				}
+				_ = os.Rename(asRestored, restored)
+			}()
 			fsck := fsckCmd()
 			fsck.SetArgs([]string{"--data", data})
 			fsck.SetOut(out)

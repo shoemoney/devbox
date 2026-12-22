@@ -153,7 +153,7 @@ func TestUnreachableButStableHubIsUnverified(t *testing.T) {
 		ok  bool
 	}{
 		"stable":     {func() string { return "42" }, true},
-		"restarting": {func() string { n++; return strconv.Itoa(100 + n/2) }, false},
+		"restarting": {func() string { n++; return strconv.Itoa(100 + n) }, false},
 	} {
 		h, data := newHubUpgrade(t)
 		h.run = fakeSystemd("active", tc.pid)

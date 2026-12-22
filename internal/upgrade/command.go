@@ -32,6 +32,9 @@ type App struct {
 	Begin func(ctx context.Context, target string, old Previous) (Change, error)
 	// Advice is printed before the confirmation; when set, the default is No.
 	Advice func(target string) string
+	// Preflight refuses, before anything is downloaded, what needs no execution;
+	// to is the expected version, "" when unknown.
+	Preflight func(ctx context.Context, target, to string, explicit bool) error
 	// AllowStaged vetoes installing a downloaded binary; explicit means the user
 	// named the version.
 	AllowStaged func(ctx context.Context, target string, st *Staged, explicit bool) error
@@ -212,6 +215,20 @@ func (a App) run(cmd *cobra.Command, f flags) (result, error) {
 		}
 	}
 
+	if f.version != "" && known && !same {
+		if c, ok := Compare(latest, f.version); !ok || c != 0 {
+			return r, fmt.Errorf("asked for %s but the release says it is %s, refusing to install", f.version, latest)
+		}
+	}
+	if a.Preflight != nil {
+		to := f.version
+		if to == "" && known {
+			to = latest
+		}
+		if err := a.Preflight(ctx, target, to, f.version != ""); err != nil {
+			return r, err
+		}
+	}
 	say("⬇️  downloading %s from %s", src.Asset(), src.Base)
 	st, err := src.Stage(ctx, target)
 	if err != nil {
@@ -232,7 +249,7 @@ func (a App) run(cmd *cobra.Command, f flags) (result, error) {
 		expected = latest
 	}
 	warned := a.caution(expected)
-	if ok, err := a.confirm(cmd, f, out, target, warned, fmt.Sprintf("replace %s %s with %s", a.Program, a.Current, to)); err != nil {
+	if ok, err := a.confirm(cmd, f, out, target, warned, fmt.Sprintf("replace %s %s with %s (this runs the downloaded binary to check it)", a.Program, a.Current, to)); err != nil {
 		return r, err
 	} else if !ok {
 		return done("cancelled", "Nothing changed.")
@@ -344,6 +361,11 @@ func (a App) rollback(ctx context.Context, cmd *cobra.Command, f flags, target s
 	if err != nil {
 		return r, err
 	}
+	if a.Preflight != nil {
+		if err := a.Preflight(ctx, target, p.Version, true); err != nil {
+			return r, err
+		}
+	}
 	st, err := StagePrevious(runtime.GOOS, target)
 	if err != nil {
 		return r, err
@@ -354,7 +376,7 @@ func (a App) rollback(ctx context.Context, cmd *cobra.Command, f flags, target s
 		to = "the previous binary"
 	}
 	warned := a.caution(p.Version)
-	if ok, err := a.confirm(cmd, f, out, target, warned, fmt.Sprintf("roll %s back from %s to %s", a.Program, a.Current, to)); err != nil {
+	if ok, err := a.confirm(cmd, f, out, target, warned, fmt.Sprintf("roll %s back from %s to %s (this runs the kept binary to check it)", a.Program, a.Current, to)); err != nil {
 		return r, err
 	} else if !ok {
 		r.Action, r.Note = "cancelled", "Nothing changed."

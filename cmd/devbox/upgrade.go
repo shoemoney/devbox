@@ -223,7 +223,9 @@ func windowsRestart(name string) string {
 // windowsProcesses lists other processes running a binary named like exe.
 func (s clientService) windowsProcesses(exe string) (map[int]bool, bool) {
 	base := exe[strings.LastIndexAny(exe, `\/`)+1:]
-	base = strings.TrimSuffix(base, ".exe")
+	if n := len(base) - 4; n > 0 && strings.EqualFold(base[n:], ".exe") {
+		base = base[:n]
+	}
 	out, err := s.powershell(fmt.Sprintf(`Get-Process -Name %s -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne %d } | ForEach-Object { $_.Id }; exit 0`, servicePS(base), os.Getpid()))
 	if err != nil {
 		return nil, false

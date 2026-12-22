@@ -99,7 +99,7 @@ type hubUpgrade struct {
 func (h *hubUpgrade) app() upgrade.App {
 	return upgrade.App{
 		Program: "devbox-hub", Current: version, Schema: meta.SchemaVersion(),
-		Begin: h.begin, Advice: h.advice,
+		Begin: h.begin, Advice: h.advice, Preflight: h.preflight,
 		AllowStaged: h.allowStaged, AllowPrevious: h.allowPrevious,
 	}
 }
@@ -120,12 +120,11 @@ var (
 )
 
 // readHubUnit reads a unit and its drop-ins the way systemd combines them.
-func readHubUnit(path string) (u hubUnit, ok bool) {
+func readHubUnit(path string, dropins []string) (u hubUnit, ok bool) {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return u, false
 	}
-	dropins, _ := filepath.Glob(filepath.Join(path+".d", "*.conf"))
 	for _, p := range dropins {
 		if d, err := os.ReadFile(p); err == nil {
 			b = append(append(b, '\n'), d...)
@@ -189,6 +188,30 @@ func resolved(p string) string {
 	return filepath.Clean(p)
 }
 
+// unitFiles is where systemd loaded the unit from, wherever that is. The
+// conventional directory covers a manager that cannot be asked.
+func (h *hubUpgrade) unitFiles(p hubUnit) (string, []string) {
+	if p.invoker == nil {
+		show := func(property string) string {
+			args := []string{"show", "-p", property, "--value", "devbox-hub.service"}
+			if p.user {
+				args = append([]string{"--user"}, args...)
+			}
+			out, err := h.run("systemctl", args...)
+			if err != nil {
+				return ""
+			}
+			return strings.TrimSpace(string(out))
+		}
+		if path := show("FragmentPath"); filepath.IsAbs(path) {
+			return path, strings.Fields(show("DropInPaths"))
+		}
+	}
+	path := filepath.Join(p.dir, "devbox-hub.service")
+	dropins, _ := filepath.Glob(filepath.Join(path+".d", "*.conf"))
+	return path, dropins
+}
+
 // units lists the installed units whose ExecStart is target.
 func (h *hubUpgrade) units(target string) []hubUnit {
 	if h.goos != "linux" {
@@ -203,7 +226,7 @@ func (h *hubUpgrade) units(target string) []hubUnit {
 		if p.dir == "" {
 			continue
 		}
-		u, ok := readHubUnit(filepath.Join(p.dir, "devbox-hub.service"))
+		u, ok := readHubUnit(h.unitFiles(p))
 		if ok && resolved(u.exec[0]) == resolved(target) {
 			u.user, u.invoker = p.user, p.invoker
 			out = append(out, u)
@@ -331,7 +354,7 @@ func (h *hubUpgrade) advice(target string) string {
 	case err != nil:
 		return fmt.Sprintf("Hub databases only migrate forward. There is no database at %s, so no backup will be made.", db)
 	}
-	return fmt.Sprintf("Hub databases only migrate forward. A copy of %s is saved beside it before the swap. To keep your own too:\n  devbox-hub backup %q --data %q", db, data+"-backup-"+time.Now().Format("20060102-150405"), data)
+	return fmt.Sprintf("Hub databases only migrate forward. A copy of %s is saved beside it before the swap. For a backup you can `devbox-hub restore`, run first:\n  devbox-hub backup %q --data %q", db, data+"-backups", data)
 }
 
 // mustKnow refuses to act on a database location that is only a guess.
@@ -362,7 +385,8 @@ func (h *hubUpgrade) schemaFits(target string, supports int) error {
 		return fmt.Errorf("the database is at version %d and that binary does not say which versions it opens, so it may not start.\nOptions: [1 recommended] stay on the current version; [2] choose a release from v2.4.0 on", cur)
 	}
 	if cur > supports {
-		return fmt.Errorf("the database is at version %d, but that binary opens up to version %d, so it could not start.\nOptions: [1 recommended] stay on the current version; [2] stop the hub, keep a copy of %s, restore a backup made at version %d or lower (%s.pre-upgrade-* or %s.pre-v2.bak) over it, delete its -wal and -shm files, then retry — changes made since that backup are lost", cur, supports, db, supports, db, db)
+		data := filepath.Dir(db)
+		return fmt.Errorf("the database is at version %d, but that binary opens up to version %d, so it could not start.\nOptions: [1 recommended] stay on the current version; [2] stop the hub, run `devbox-hub restore %s-backups --data %s-restored` with a backup taken at version %d or lower (`devbox-hub backup ls` shows them), point the hub's --data at the restored directory and retry — changes made since that backup are lost; [3] without such a backup, the automatic copy %s.pre-upgrade-* holds the database alone: put it in place of %s and delete its -wal and -shm files", cur, supports, data, data, supports, db, db)
 	}
 	return nil
 }
@@ -399,12 +423,30 @@ func (h *hubUpgrade) allowPrevious(ctx context.Context, target string, st *upgra
 	return h.schemaFits(target, st.Schema)
 }
 
+// preflight refuses whatever can be refused without running the download.
+func (h *hubUpgrade) preflight(_ context.Context, target, to string, explicit bool) error {
+	if upgrade.IsDevelopment(version) && !explicit {
+		if to == "" {
+			to = "vX.Y.Z"
+		}
+		return fmt.Errorf("this hub is a development build (%s), so it cannot tell whether a release is newer\nOptions: [1 recommended] name it: devbox-hub upgrade --version %s; [2] keep this build", version, to)
+	}
+	db, known, err := h.locate(target)
+	if err != nil {
+		return err
+	}
+	if err := mustKnow(db, known); err != nil {
+		return err
+	}
+	if _, err := meta.ReadSchemaVersion(db); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("cannot check the database version at %s: %w\nOptions: [1 recommended] pass --data with the hub's data directory; [2] keep the current version", db, err)
+	}
+	return nil
+}
+
 // allowStaged checks every downloaded hub against the database, whatever the
 // version numbers say.
-func (h *hubUpgrade) allowStaged(ctx context.Context, target string, st *upgrade.Staged, explicit bool) error {
-	if upgrade.IsDevelopment(version) && !explicit {
-		return fmt.Errorf("this hub is a development build (%s), so it cannot tell whether %s is newer\nOptions: [1 recommended] name the release: devbox-hub upgrade --version %s; [2] keep this build", version, st.Version, st.Version)
-	}
+func (h *hubUpgrade) allowStaged(ctx context.Context, target string, st *upgrade.Staged, _ bool) error {
 	st.Schema = supportedSchema(ctx, st.Path)
 	return h.schemaFits(target, st.Schema)
 }
@@ -431,16 +473,10 @@ func (h *hubUpgrade) begin(_ context.Context, target string, old upgrade.Previou
 		return nil, err
 	}
 	c := &hubChange{h: h, db: db, old: old, release: func() {},
-		idle: "Installed. Restart the hub the way you started it (Docker: rebuild or recreate the container)."}
+		idle: "Installed. Restart the hub the way you started it. In a container, do not use upgrade: rebuild the image with the new release, or the old binary comes back."}
 	info, statErr := os.Stat(db)
 	if statErr != nil && !errors.Is(statErr, fs.ErrNotExist) {
 		return nil, statErr
-	}
-	if statErr == nil {
-		if c.release, err = dataLock(filepath.Dir(db)); err != nil {
-			return nil, fmt.Errorf("lock the hub data directory: %w", err)
-		}
-		chownLike(filepath.Join(filepath.Dir(db), ".lock"), info)
 	}
 	defer func() {
 		if err != nil {
@@ -465,12 +501,32 @@ func (h *hubUpgrade) begin(_ context.Context, target string, old upgrade.Previou
 			c.stopped = append(c.stopped, u)
 		}
 	}
+	// Locked only now: the hub's own backups wait for this lock, and stopping it
+	// waits for them.
 	if statErr == nil {
+		if err = c.lock(info); err != nil {
+			return nil, err
+		}
 		if c.backup, err = backupDatabase(db, info, old.Version); err != nil {
 			return nil, fmt.Errorf("back up the database before upgrading: %w", err)
 		}
 	}
 	return c, nil
+}
+
+func (c *hubChange) lock(info os.FileInfo) (err error) {
+	release, err := dataLock(filepath.Dir(c.db))
+	if err != nil {
+		return fmt.Errorf("lock the hub data directory: %w", err)
+	}
+	chownLike(filepath.Join(filepath.Dir(c.db), ".lock"), info)
+	c.release = release
+	return nil
+}
+
+func (c *hubChange) unlock() {
+	c.release()
+	c.release = func() {}
 }
 
 func stamp() string { return time.Now().Format("20060102-150405.000000") }
@@ -611,6 +667,7 @@ func (c *hubChange) Start(ctx context.Context, want string) (string, error) {
 // Revert stops the new hub and, if it migrated the database, restores the copy
 // taken before the swap.
 func (c *hubChange) Revert(context.Context) (string, error) {
+	c.unlock()
 	for _, u := range c.stopped {
 		if out, err := c.h.systemctl(u, "stop"); err != nil {
 			return "", fmt.Errorf("stop the new hub: %w: %s", err, strings.TrimSpace(string(out)))
@@ -618,6 +675,13 @@ func (c *hubChange) Revert(context.Context) (string, error) {
 	}
 	if c.backup == "" {
 		return "", nil
+	}
+	info, err := os.Stat(c.db)
+	if err != nil {
+		return "", err
+	}
+	if err := c.lock(info); err != nil {
+		return "", err
 	}
 	if cur, err := meta.ReadSchemaVersion(c.db); err == nil && cur <= c.old.Schema {
 		return "The database was not migrated and is unchanged.", nil
@@ -635,7 +699,7 @@ func (c *hubChange) Abort(context.Context) {
 	}
 }
 
-func (c *hubChange) Close() { c.release() }
+func (c *hubChange) Close() { c.unlock() }
 
 // probe returns the local endpoint that shows which version is serving, or "".
 // A tailnet-only hub has none unless its local dashboard is on; that starts only
@@ -648,9 +712,22 @@ func probe(u hubUnit) (url string, dashboard bool) {
 		if t, ok := u.flag("--dashboard-token"); ok && t != "" {
 			return "", false
 		}
+		// The same rule serve applies: with these flags loopback is not trusted.
+		public, _ := u.flag("--dashboard-public-url")
+		var hosts []string
+		if v, ok := u.flag("--dashboard-host"); ok {
+			hosts = []string{v}
+		}
+		trust, changed := u.flag("--dashboard-trust-loopback")
+		if !dashboardLoopbackTrusted(hosts, public, changed, trust != "false") {
+			return "", false
+		}
 		addr, ok := u.flag("--dashboard-addr")
 		if !ok {
 			addr = "127.0.0.1:8099"
+		}
+		if host, _, err := net.SplitHostPort(addr); err != nil || host != "" && host != "0.0.0.0" && host != "::" && !isLoopback(addr) {
+			return "", false
 		}
 		return localURL(addr, "/api/state"), true
 	}
@@ -699,78 +776,77 @@ func (h *hubUpgrade) mainPid(u hubUnit) int {
 }
 
 // verify fails, and so rolls back, only when the unit is not really running,
-// keeps restarting, or a reachable endpoint answers wrongly. A steady process
+// keeps restarting, or the hub's own endpoint answers wrongly. A steady process
 // that cannot be asked is unverified: a false rollback would revert a live
-// database.
+// database. Only the latest process counts: one restart, then steady, is steady.
 func (h *hubUpgrade) verify(ctx context.Context, u hubUnit, want string) (string, error) {
 	url, dashboard := probe(u)
-	reached := false // did the last probe get any reply?
-	answers := func() bool {
+	// ask reports whether the hub judged itself (spoke) and as the wanted build.
+	ask := func() (ok, spoke bool) {
 		resp, err := probeClient.Get(url)
-		if reached = err == nil; !reached {
-			return false
+		if err != nil {
+			return false, false
 		}
 		defer resp.Body.Close()
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-		if resp.StatusCode != http.StatusOK {
-			return false
+		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+			return false, false // refused entry says nothing about health
 		}
 		if !dashboard {
-			return strings.TrimSpace(string(b)) == "ok "+want
+			return resp.StatusCode == http.StatusOK && strings.TrimSpace(string(b)) == "ok "+want, true
 		}
 		var state struct {
 			Hub struct {
 				Version string `json:"version"`
 			} `json:"hub"`
 		}
-		return json.Unmarshal(b, &state) == nil && state.Hub.Version == want
-	}
-	pids := map[int]bool{} // more than one: the unit restarted
-	look := func() int {
-		pid := h.mainPid(u)
-		if pid != 0 {
-			pids[pid] = true
-		}
-		return pid
-	}
-	stable := func() (up, answered bool) {
-		pid := look()
-		if pid == 0 {
+		// Anything else on that port may not be the hub at all.
+		if resp.StatusCode != http.StatusOK || json.Unmarshal(b, &state) != nil || state.Hub.Version == "" {
 			return false, false
 		}
-		answered = url != "" && answers()
-		if url != "" && !answered {
-			return true, false
-		}
-		time.Sleep(h.settle)
-		return look() == pid, answered && answers()
+		return state.Hub.Version == want, true
 	}
 	unverified := func(why string) string {
 		return "Service devbox-hub restarted; health is unverified (" + why + "). Check it with devbox status on a box."
 	}
-	// With nothing to ask, the same process must still be there on every look
-	// after it first stayed up.
-	first := 0
+	var last, confirmed int
+	var since time.Time
+	var spoke bool
+	look := func() int {
+		pid := h.mainPid(u)
+		if pid != last {
+			last, since = pid, time.Now()
+		}
+		return pid
+	}
 	deadline := time.Now().Add(h.wait)
 	for {
-		up, answered := stable()
-		switch {
-		case up && answered:
-			return "Service devbox-hub restarted and healthy.", nil
-		case up && url == "":
-			if pid := h.mainPid(u); first != 0 && pid == first {
-				return unverified("it serves only the tailnet and there is no local endpoint to ask"), nil
-			} else if first != 0 {
-				return "", errors.New("the hub keeps restarting")
-			} else {
-				first = pid
+		if pid := look(); pid != 0 {
+			ok := false
+			if url != "" {
+				ok, spoke = ask()
+			}
+			if url == "" || ok {
 				time.Sleep(h.settle)
-				continue
+				if look() == pid {
+					switch {
+					case url == "" && confirmed == pid: // still there on a second look
+						return unverified("it serves only the tailnet and there is no local endpoint to ask"), nil
+					case url == "":
+						confirmed = pid
+					default:
+						if ok, spoke = ask(); ok {
+							return "Service devbox-hub restarted and healthy.", nil
+						}
+					}
+				}
 			}
 		}
 		if time.Now().After(deadline) {
-			if up && !reached && len(pids) == 1 {
-				return unverified("nothing answered at " + url), nil
+			// The latest process has been up for a good part of the wait and
+			// nothing said it is wrong.
+			if !spoke && last != 0 && time.Since(since) >= h.wait/3 {
+				return unverified("no endpoint would say how it is"), nil
 			}
 			return "", errors.New("the hub did not become healthy after the restart")
 		}
