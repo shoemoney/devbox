@@ -14,7 +14,10 @@ package daemon
 //  2. no local bytes vanish: they stay on disk (conflict copies included) or
 //     in a snapshot;
 //  3. once edits stop the boxes converge;
-//  4. idle boxes do not push back and forth.
+//  4. idle boxes do not push back and forth;
+//  5. a box adds or changes a hub entry only if its user wrote it.
+//
+// Syncs also run with injected failures (model_fault_test.go).
 
 import (
 	"encoding/json"
@@ -57,6 +60,12 @@ type modelBox struct {
 	base    string
 	guard   *secret.Guard
 	removed map[string]bool // entries this box's user destroyed
+	made    map[string]bool // entries this box's user wrote, not yet on the hub
+	// stuck holds hub removals this box did not apply, because it could not
+	// (reported as skipped) or because the path was withheld: a deletion while
+	// pending keeps the local copy, and a later push brings it back.
+	stuck  map[string]bool
+	bearer string
 }
 
 type model struct {
@@ -70,6 +79,7 @@ type model struct {
 	n       int
 	now     int64
 	restore []string // violations caused by a restore step
+	fault   fault
 }
 
 func newModel(t *testing.T, seed int64) (*model, func()) {
@@ -81,8 +91,8 @@ func newModel(t *testing.T, seed int64) (*model, func()) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(hub.NewServer(db, store).Handler())
 	m := &model{t: t, seed: seed, rnd: rand.New(rand.NewSource(seed)), history: map[string]bool{}, now: 1000}
+	srv := httptest.NewServer(m.fault.wrap(hub.NewServer(db, store).Handler()))
 	m.boxes = []*modelBox{
 		{name: "a", links: true},
 		{name: "b", links: true, extra: []string{"secret*"}, excludes: []string{"ig*"}},
@@ -90,7 +100,7 @@ func newModel(t *testing.T, seed int64) (*model, func()) {
 	}
 	for i, b := range m.boxes {
 		bearer := join(t, db, srv.URL, b.name+strconv.FormatInt(seed, 10))
-		b.c = transport.New(srv.URL)
+		b.c, b.bearer = transport.New(srv.URL), bearer
 		b.c.SetBearer(bearer)
 		if i == 0 {
 			if err := b.c.Publish("s"); err != nil {
@@ -102,7 +112,7 @@ func newModel(t *testing.T, seed int64) (*model, func()) {
 		}
 		b.g = &Guard{Dir: t.TempDir(), Host: b.name, Secret: b.guard}
 		b.mount = config.Mount{Share: "s", Local: t.TempDir(), Hub: srv.URL, Exclude: b.excludes}
-		b.removed = map[string]bool{}
+		b.removed, b.made, b.stuck = map[string]bool{}, map[string]bool{}, map[string]bool{}
 	}
 	return m, func() {
 		srv.Close()
@@ -180,6 +190,7 @@ func (m *model) edit(b *modelBox) {
 		if err := os.WriteFile(b.disk(p), []byte(content), 0o644); err != nil {
 			m.failf("write: %v", err)
 		}
+		b.made[p] = true
 		m.log = append(m.log, fmt.Sprintf("%s writes %s = %s", b.name, p, content))
 	case k < 7:
 		b.destroy(p)
@@ -196,6 +207,7 @@ func (m *model) edit(b *modelBox) {
 		if err := os.Symlink(target, b.disk(p)); err != nil {
 			m.failf("link: %v", err)
 		}
+		b.made[p+manifest.LinkSuffix] = true
 		m.log = append(m.log, fmt.Sprintf("%s links %s -> %s", b.name, p, target))
 	}
 }
@@ -271,8 +283,11 @@ func (b *modelBox) sees(ig *ignore.Matcher, p string) bool {
 func (m *model) check(b *modelBox, restored bool, op func()) {
 	manifest.SetSymlinks(b.links)
 	before, had := m.head(), b.local()
+	pending := b.withheld()
+	m.noteStuck(b, pending, before)
 	op()
 	after, has := m.head(), b.local()
+	m.noteStuck(b, pending, after)
 	report := func(format string, args ...any) {
 		msg := fmt.Sprintf(format, args...)
 		if restored && os.Getenv("DEVBOX_MODEL_STRICT_RESTORE") == "" {
@@ -300,6 +315,14 @@ func (m *model) check(b *modelBox, restored bool, op func()) {
 			report("invariant 1: %q left the hub head through box %s, which did not remove it (sees it: %v)", p, b.name, b.sees(ig, p))
 		}
 	}
+	for p, e := range after {
+		if old, ok := before[p]; ok && slices.Equal(old.Chunks, e.Chunks) {
+			continue
+		}
+		if !restored && !b.made[p] && !b.stuck[p] && !strings.Contains(p, ".conflict-") {
+			report("invariant 5: box %s put %q on the hub without its user writing it", b.name, p)
+		}
+	}
 	kept := map[string]bool{}
 	for _, content := range has {
 		kept[content] = true
@@ -325,11 +348,53 @@ func (m *model) sync(b *modelBox, readOnlyDir string) (syncer.PullResult, error)
 		m.now++
 		var base string
 		base, pr, err = b.g.Sync(b.c, b.mount, b.base, m.now, b.excludes, nil)
+		m.noteSkipped(b, pr)
 		if err == nil {
 			b.base = base
 		}
 	})
+	if err == nil {
+		m.published(b)
+	}
 	return pr, err
+}
+
+// noteStuck remembers paths the box was told to skip, or had withheld, that
+// the hub no longer has.
+func (m *model) noteStuck(b *modelBox, paths map[string]bool, head map[string]manifest.Entry) {
+	for p := range paths {
+		if _, ok := head[p]; !ok {
+			b.stuck[p] = true
+		}
+	}
+}
+
+func (m *model) noteSkipped(b *modelBox, pr syncer.PullResult) {
+	skipped := map[string]bool{}
+	for _, p := range pr.Skipped {
+		skipped[p] = true
+	}
+	m.noteStuck(b, skipped, m.head())
+}
+
+// published forgets the user's intents the hub now reflects.
+func (m *model) published(b *modelBox) {
+	head, has := m.head(), b.local()
+	for p := range b.made {
+		q, stub := manifest.LinkPath(p)
+		content, here := has[p]
+		if stub {
+			content, here = has[q]
+		}
+		if e, ok := head[p]; ok && here && len(e.Chunks) == 1 && e.Chunks[0] == chunk.Hash([]byte(content)) {
+			delete(b.made, p)
+		}
+	}
+	for p := range b.removed {
+		if _, ok := head[p]; !ok {
+			delete(b.removed, p)
+		}
+	}
 }
 
 func (m *model) step() {
@@ -337,6 +402,8 @@ func (m *model) step() {
 	switch k := m.rnd.Intn(100); {
 	case k < 45:
 		m.edit(b)
+	case k < 73:
+		m.faultySync(b)
 	case k < 85:
 		m.log = append(m.log, b.name+" syncs")
 		if _, err := m.sync(b, ""); err != nil {

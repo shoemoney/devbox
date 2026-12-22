@@ -62,9 +62,13 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 		return PullResult{}, err
 	}
 	res := PullResult{Base: base}
+	journaled, err := loadJournal(root, share, subpath, base)
+	if err != nil {
+		return PullResult{}, err
+	}
 	rules := newLinkRules(ig, guard)
 	convKey := root + "\x00" + share + "\x00" + subpath
-	if head == "" || (head == base && len(w) == 0) {
+	if head == "" || (head == base && len(w) == 0 && len(journaled.Changed) == 0) {
 		// Nothing to merge, but stubs may still be waiting: all of them after an
 		// upgrade, or those whose path was occupied and may now be free.
 		if head != "" && manifest.SymlinksEnabled() {
@@ -120,6 +124,23 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 	}
 
 	bi, oi, ti := indexEntries(baseM), indexEntries(ours), indexEntries(theirs)
+	// Record before changing anything, then allow for what an earlier,
+	// unfinished pull from this base already applied.
+	// A withheld mark stays while the saved base still has the path: this pull
+	// may never be recorded, and the push after it must still carry the entry.
+	saved := indexEntries(baseM)
+	release := func(p string) {
+		if _, ok := saved[p]; !ok {
+			delete(w, p)
+		}
+	}
+	if err := journaled.record(root, share, subpath, bi, ti); err != nil {
+		return PullResult{}, err
+	}
+	journaled.rebase(bi, oi, func(p string) bool {
+		// Not paths behind a link: an unfinished pull may have put it there.
+		return Ignored(ig, p) || (guard != nil && guard.Blocked(p))
+	})
 	paths := make([]string, 0)
 	all := unionKeys(bi, oi, ti)
 	for p := range w {
@@ -215,7 +236,7 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 			if _, ok := ti[p]; ok {
 				res.skip(w, ti, p)
 			} else {
-				delete(w, p)
+				release(p)
 			}
 			continue
 		}
@@ -226,7 +247,7 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 		if w[p] {
 			if !tOK {
 				// A deletion while invisible is not permission to remove local bytes.
-				delete(w, p)
+				release(p)
 				continue
 			}
 			// The base includes hub content this mount never applied. Rebase
@@ -402,6 +423,12 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 		res.Warnings = append(res.Warnings, err.Error())
 	}
 
+	// Back at the saved base: nothing is left for a new base to acknowledge.
+	if head == base {
+		if err := removeJournal(root, share, subpath); err != nil {
+			return res, err
+		}
+	}
 	res.Base = head
 	return res, nil
 }
@@ -660,8 +687,9 @@ func ConflictBackoff(attempt int) time.Duration {
 // the merged local state; retries if the hub advanced underneath. Returns the new
 // base snapshot and the pull result.
 func Sync(c *transport.Client, root, share, subpath, base, host string, now int64, ig *ignore.Matcher, guard *secret.Guard, hk *hooks.Runner) (string, PullResult, error) {
+	saved := base // Pull needs the base the caller really holds, also on retry
 	for attempt := 0; attempt < MaxConflictRetries; attempt++ {
-		pr, err := Pull(c, root, share, subpath, base, host, now, ig, guard, hk)
+		pr, err := Pull(c, root, share, subpath, saved, host, now, ig, guard, hk)
 		if err != nil {
 			return base, pr, err
 		}

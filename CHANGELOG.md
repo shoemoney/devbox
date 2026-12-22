@@ -20,6 +20,7 @@ All notable changes to devbox. Newest first. Dates are release dates.
 - A directory replaced by a symlink no longer stalls its mount (every push was refused as a mass delete), and hub files are no longer written through it to wherever it points. Files behind a link stay on the hub and return when the link is removed; to delete them everywhere, delete the directory, let it sync, then create the link.
 - A pull, restore or deploy no longer overwrites a local file the secret guard protects when another box holds a file of that name. It is left alone, the hub keeps its version, and no conflict copy of a guarded path is made or uploaded.
 - A box no longer downloads a file its secret guard blocks. It used to write it and then, on its next push, delete it from the hub and so from every other box.
+- A pull that stops partway (network error, disk error, kill, or a lost saved state) no longer leaves deletions or files that a later sync publishes as your own edits. A pull now records in `.devbox` what it is about to apply before it changes anything.
 - A pull that could not record what it skipped (for example under a read-only mount folder) no longer applies deletions first, which a later sync could push as your own.
 - A box whose own symlink is not synced no longer deletes the hub's file at that path when the hub also holds a link there.
 - A symlink pointing at a looping or unreadable directory no longer aborts the sync.

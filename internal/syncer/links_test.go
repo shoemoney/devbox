@@ -2,6 +2,7 @@ package syncer
 
 import (
 	"errors"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -22,6 +23,7 @@ type linkHub struct {
 	url   string
 	now   int64
 	boxes int
+	fail  func(*http.Request) bool // injected request failures
 }
 
 // box is one device. plain runs this code with symlinks = false, so stubs stay
@@ -46,9 +48,18 @@ func newLinkHub(t *testing.T) *linkHub {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(hub.NewServer(db, store).Handler())
+	h := &linkHub{t: t, db: db, now: 1000}
+	next := hub.NewServer(db, store).Handler()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if h.fail != nil && h.fail(r) {
+			http.Error(w, "injected failure", http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
+	}))
 	t.Cleanup(srv.Close)
-	return &linkHub{t: t, db: db, url: srv.URL, now: 1000}
+	h.url = srv.URL
+	return h
 }
 
 func (h *linkHub) box(name string) *box {
