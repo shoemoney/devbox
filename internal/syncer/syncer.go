@@ -75,6 +75,12 @@ func Push(c *transport.Client, root, share, subpath string, ig *ignore.Matcher, 
 	}
 	manHash := fullM.ID()
 
+	// A mount prepared for downgrade needs a stub beside every link, whether or
+	// not anything changed.
+	if KeepsStubs(root) {
+		repairStubs(c, root, filterStrip(fullM, subpath).Entries, newLinkRules(ig, guard))
+	}
+
 	// An unchanged snapshot needs no chunk inventory or refcount transaction.
 	// Recheck the head so Sync still retries an advance that raced with Pull.
 	if manHash == parent {
@@ -87,17 +93,6 @@ func Push(c *transport.Client, root, share, subpath string, ig *ignore.Matcher, 
 		}
 		_ = hk.Run(hooks.PostPush, paths, parent)
 		return Result{Snapshot: parent, Head: parent, Files: len(localM.Entries), Blocked: blocked}, nil
-	}
-
-	// A mount prepared for downgrade also needs stubs for links made here.
-	if KeepsStubs(root) {
-		for _, e := range localM.Entries {
-			if q, ok := manifest.LinkPath(e.Path); ok && manifest.IsLink(root, q) {
-				if content, why := manifest.ReadLink(root, q); why == "" {
-					keepNewStubs(root, e.Path, content)
-				}
-			}
-		}
 	}
 
 	// Upload only what the hub lacks.

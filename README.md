@@ -705,8 +705,9 @@ create the link.
 
 Not synced: absolute targets, targets outside the mount or into `.devbox`, a
 `..` after a name (`a/../b`), and links the secret guard blocks. `devbox status`
-counts them, `devbox doctor` lists each one with the reason, and `devbox links`
-lists every synced link, skipped link and stub file (`--json` too).
+counts them, `devbox doctor` lists them with the reason (the first 20 per mount),
+and `devbox links` lists every synced link, skipped link and stub file (`--json`
+too).
 
 On the hub, and on clients older than this feature or with `symlinks = false`, a
 link is a small `name.devboxlink` text file, so those boxes keep it intact. The
@@ -733,6 +734,9 @@ devbox stop
 devbox links prepare-downgrade   # writes name.devboxlink beside every synced link
 # now install the old release, without starting this version again
 ```
+
+A sync on a prepared box restores a missing stub file; until then `devbox links`
+and `devbox doctor` say it is not fully prepared.
 
 Staying on this version after all? `devbox links prepare-downgrade --undo`.
 Until then the box keeps those files, and a link you retarget there does not

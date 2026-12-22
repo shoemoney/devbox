@@ -13,10 +13,11 @@ import (
 )
 
 type mountLinks struct {
-	Share    string `json:"share"`
-	Subpath  string `json:"subpath,omitempty"`
-	Local    string `json:"local"`
-	Prepared bool   `json:"prepared_for_downgrade"`
+	Share    string   `json:"share"`
+	Subpath  string   `json:"subpath,omitempty"`
+	Local    string   `json:"local"`
+	Prepared bool     `json:"prepared_for_downgrade"` // marker present and no stub missing
+	Missing  []string `json:"missing_stubs,omitempty"`
 	manifest.LinkList
 	Error string `json:"error,omitempty"`
 }
@@ -43,8 +44,12 @@ func linksCmd() *cobra.Command {
 			all := []mountLinks{}
 			failed := 0
 			for _, m := range d.Mounts {
-				ml := mountLinks{Share: m.Share, Subpath: m.Subpath, Local: m.Local, Prepared: syncer.KeepsStubs(m.Local)}
+				ml := mountLinks{Share: m.Share, Subpath: m.Subpath, Local: m.Local}
 				ml.LinkList, err = scan.list(m)
+				if err == nil && syncer.KeepsStubs(m.Local) {
+					ml.Missing, err = scan.missingStubs(m)
+					ml.Prepared = err == nil && len(ml.Missing) == 0
+				}
 				if err != nil {
 					ml.Error = err.Error()
 					failed++
@@ -97,8 +102,11 @@ func printLinks(out io.Writer, all []mountLinks) {
 		if len(m.Synced)+len(m.Skipped)+len(m.Stubs) == 0 {
 			fmt.Fprintln(out, "  no symlinks")
 		}
+		if len(m.Missing) > 0 {
+			fmt.Fprintf(out, "  ⚠️  %s\n", notFullyPrepared(m.Missing))
+		}
 		if m.Prepared {
-			fmt.Fprintln(out, "  📦 prepared for downgrade. next (recommended): install the old release now\n"+
+			fmt.Fprintln(out, "  📦 stub files are in place. next (recommended): install the old release, if prepare-downgrade ended with ✅\n"+
 				"     or, staying on this version: devbox links prepare-downgrade --undo")
 		}
 	}

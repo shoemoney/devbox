@@ -78,6 +78,13 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 			}
 			converted.Store(convKey, rules.convertStubs(root, waiting.([]manifest.Entry)))
 		}
+		if head != "" && KeepsStubs(root) {
+			full, err := fetchManifest(c, head)
+			if err != nil {
+				return PullResult{}, err
+			}
+			repairStubs(c, root, filterStrip(full, subpath).Entries, rules)
+		}
 		return res, nil // nothing on the hub, or already up to date
 	}
 

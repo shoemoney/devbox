@@ -50,6 +50,20 @@ func (s linkScan) list(m config.Mount) (manifest.LinkList, error) {
 	return manifest.ListLinks(m.Local, ig, s.guard)
 }
 
+func (s linkScan) missingStubs(m config.Mount) ([]string, error) {
+	ig, err := s.ignore(m)
+	if err != nil {
+		return nil, err
+	}
+	return syncer.MissingStubs(m.Local, ig, s.guard)
+}
+
+func notFullyPrepared(missing []string) string {
+	return fmt.Sprintf("not fully prepared for downgrade: %d stub file(s) missing (%s)"+
+		"\n     next (recommended): devbox stop, then devbox links prepare-downgrade\n     or let the next sync repair them",
+		len(missing), strings.Join(missing[:min(len(missing), doctorListLimit)], ", "))
+}
+
 // skipped lists the symlinks of one mount that are not synced.
 func (s linkScan) skipped(m config.Mount) ([]manifest.SkippedLink, error) {
 	l, err := s.list(m)
@@ -128,7 +142,13 @@ func checkSkippedLinks(check func(ok, warn bool, name, detail string), dir strin
 				len(pending), strings.Join(pending[:min(len(pending), doctorListLimit)], ", ")))
 		}
 		if syncer.KeepsStubs(m.Local) {
-			check(false, true, "downgrade "+m.Share, "stub files are kept beside links\n     next (recommended): install the old release\n     or: devbox links prepare-downgrade --undo")
+			detail := "stub files are kept beside links\n     next (recommended): install the old release, if prepare-downgrade ended with ✅\n     or: devbox links prepare-downgrade --undo"
+			if missing, err := scan.missingStubs(m); err != nil {
+				detail = "not fully prepared: could not check: " + err.Error() + "\n     next (recommended): fix that, then devbox links prepare-downgrade"
+			} else if len(missing) > 0 {
+				detail = notFullyPrepared(missing)
+			}
+			check(false, true, "downgrade "+m.Share, detail)
 		}
 		links := list.Skipped
 		if len(links) == 0 {
@@ -138,7 +158,7 @@ func checkSkippedLinks(check func(ok, warn bool, name, detail string), dir strin
 		fmt.Fprintf(&b, "%d not synced:", len(links))
 		for i, l := range links {
 			if i == doctorListLimit {
-				fmt.Fprintf(&b, "\n     … and %d more", len(links)-i)
+				fmt.Fprintf(&b, "\n     … and %d more: devbox links lists them all", len(links)-i)
 				break
 			}
 			fmt.Fprintf(&b, "\n     %s -> %s (%s)", l.Path, l.Target, l.Reason)

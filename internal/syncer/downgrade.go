@@ -60,11 +60,55 @@ func writeKeptStub(root, p string, content []byte) error {
 	return saveKeptStubs(root, m)
 }
 
-// keepNewStubs writes a stub only where nothing is yet.
-func keepNewStubs(root, p string, content []byte) {
-	if _, err := os.Lstat(diskPath(root, p)); os.IsNotExist(err) && !manifest.HasLinkParent(root, p) {
-		_ = writeKeptStub(root, p, content) // prepare-downgrade reports and repairs failures
+// repairStubs writes any stub a prepared mount is missing beside a link: from
+// the link itself when this box syncs it, else the hub's entry. Failures are
+// left for MissingStubs to report.
+func repairStubs(c *transport.Client, root string, entries []manifest.Entry, r linkRules) {
+	for _, e := range entries {
+		q, ok := manifest.LinkPath(e.Path)
+		if !ok || !filepath.IsLocal(filepath.FromSlash(e.Path)) || !manifest.IsLink(root, q) || manifest.HasLinkParent(root, q) {
+			continue
+		}
+		if _, err := os.Lstat(diskPath(root, e.Path)); !os.IsNotExist(err) {
+			continue
+		}
+		content, why := manifest.SyncedLink(root, q, r.ig, r.guard)
+		if why != "" {
+			want := map[string][]byte{}
+			if stubsFrom(c, root, []manifest.Entry{e}, r.guard, want) != nil {
+				continue
+			}
+			content = want[e.Path]
+		}
+		if content != nil {
+			_ = writeKeptStub(root, e.Path, content)
+		}
 	}
+}
+
+// MissingStubs names the stubs a prepared mount should have and does not: those
+// of synced links, and those devbox wrote before beside a link still there.
+func MissingStubs(root string, ig *ignore.Matcher, guard *secret.Guard) ([]string, error) {
+	list, err := manifest.ListLinks(root, ig, guard)
+	if err != nil {
+		return nil, err
+	}
+	want := keptStubs(root)
+	for _, l := range list.Synced {
+		want[l.Path+manifest.LinkSuffix] = ""
+	}
+	var missing []string
+	for p := range want {
+		q, ok := manifest.LinkPath(p)
+		if !ok || !filepath.IsLocal(filepath.FromSlash(p)) || !manifest.IsLink(root, q) || manifest.HasLinkParent(root, q) {
+			continue
+		}
+		if _, ok := readStub(root, p); !ok {
+			missing = append(missing, p)
+		}
+	}
+	sort.Strings(missing)
+	return missing, nil
 }
 
 // Downgrade reports one mount's preparation.
