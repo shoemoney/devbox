@@ -59,6 +59,12 @@ type Server struct {
 	streamMu     sync.Mutex
 	streams      map[string]map[chan struct{}]struct{}
 	metricsToken string // optional; "" = open (default, matches existing behaviour)
+	health       HealthSink
+	accessMu     sync.Mutex // each box's readable shares, briefly, for health reports
+	access       map[string]shareAccess
+	headMu       sync.Mutex // the last manifest read for alert subpaths
+	headID       string
+	headFiles    []manifest.Entry
 	extraMetrics []func(io.Writer)
 
 	// Prometheus counters (monotonic). bytesIn/Out are the WAN signal now the hub
@@ -132,6 +138,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET "+proto.PathMetrics, s.handleMetrics)
 	mux.HandleFunc("GET /healthz", s.handleHealthz)
 	mux.HandleFunc("GET /readyz", s.handleReadyz)
+	s.healthRoutes(mux)
 	return mux
 }
 
@@ -832,6 +839,8 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(w, "# TYPE %s gauge\n", g.name)
 		fmt.Fprintf(w, "%s %s\n", g.name, strconv.FormatInt(n, 10))
 	}
+
+	s.writeAlertMetrics(w)
 
 	counters := []struct {
 		name, help string
