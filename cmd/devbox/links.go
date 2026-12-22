@@ -29,9 +29,8 @@ func newLinkScan(dir string) (linkScan, error) {
 	return linkScan{settings.Sync.IgnoreDefaults, guard}, err
 }
 
-// skipped lists the symlinks of one mount that are not synced, applying the
-// same settings and filters as the daemon.
-func (s linkScan) skipped(m config.Mount) ([]manifest.SkippedLink, error) {
+// ignore loads a mount's rules the way the daemon layers them.
+func (s linkScan) ignore(m config.Mount) (*ignore.Matcher, error) {
 	if _, err := os.Stat(m.Local); err != nil {
 		return nil, err
 	}
@@ -39,11 +38,22 @@ func (s linkScan) skipped(m config.Mount) ([]manifest.SkippedLink, error) {
 	if s.defaults {
 		excludes = append(excludes, ignore.Defaults...)
 	}
-	ig, err := syncer.LoadIgnoreWith(m.Local, excludes)
+	return syncer.LoadIgnoreWith(m.Local, excludes)
+}
+
+// list applies the same settings and filters as the daemon.
+func (s linkScan) list(m config.Mount) (manifest.LinkList, error) {
+	ig, err := s.ignore(m)
 	if err != nil {
-		return nil, err
+		return manifest.LinkList{}, err
 	}
-	return manifest.SkippedLinks(m.Local, ig, s.guard)
+	return manifest.ListLinks(m.Local, ig, s.guard)
+}
+
+// skipped lists the symlinks of one mount that are not synced.
+func (s linkScan) skipped(m config.Mount) ([]manifest.SkippedLink, error) {
+	l, err := s.list(m)
+	return l.Skipped, err
 }
 
 func countSkippedLinks(dir string, mounts []statusMount, cfg []config.Mount) {
@@ -76,6 +86,9 @@ func printSkippedLinks(out io.Writer, dir string, mounts []config.Mount) {
 		return
 	}
 	for _, m := range mounts {
+		if syncer.KeepsStubs(m.Local) {
+			fmt.Fprintf(out, "📦 %s: prepared for downgrade — staying on this version? devbox links prepare-downgrade --undo\n", m.Share)
+		}
 		links, err := scan.skipped(m)
 		if err != nil {
 			fmt.Fprintf(out, "⚠️  %s: could not check symlinks in %s: %v — recommended: devbox doctor\n", m.Share, m.Local, err)
@@ -96,11 +109,26 @@ func checkSkippedLinks(check func(ok, warn bool, name, detail string), dir strin
 	}
 	for _, m := range mounts {
 		name := "symlinks " + m.Share + " -> " + m.Local
-		links, err := scan.skipped(m)
+		list, err := scan.list(m)
 		if err != nil {
 			check(false, true, name, "could not scan: "+err.Error()+"\n     next: fix the path above, then rerun devbox doctor")
 			continue
 		}
+		var pending []string
+		for _, s := range list.Stubs {
+			if s.BecomesLink {
+				pending = append(pending, s.Path+" -> "+s.Target)
+			}
+		}
+		if len(pending) > 0 {
+			check(false, true, "stub files "+m.Share, fmt.Sprintf("%d will be treated as a link: %s"+
+				"\n     next (recommended): leave them if they are links from another box\n     or, if one is your own file, change its content or rename it before the next sync",
+				len(pending), strings.Join(pending[:min(len(pending), doctorListLimit)], ", ")))
+		}
+		if syncer.KeepsStubs(m.Local) {
+			check(false, true, "downgrade "+m.Share, "stub files are kept beside links\n     next (recommended): install the old release\n     or: devbox links prepare-downgrade --undo")
+		}
+		links := list.Skipped
 		if len(links) == 0 {
 			continue
 		}

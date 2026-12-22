@@ -206,3 +206,38 @@ func TestFreedPathConvertsStubWithoutRestart(t *testing.T) {
 	b.wantLink("foo", "x")
 	b.wantGone("foo" + sfx)
 }
+
+// A prepared mount keeps its pairs if this version runs again, and a link only
+// the hub knows as synced (retargeted to an unsyncable target here) gets a stub.
+func TestPrepareDowngradeSurvivesAnotherSyncAndCoversHubOnlyLinks(t *testing.T) {
+	h := newLinkHub(t)
+	a, b := h.box("a"), h.box("b")
+	a.write("x", "x")
+	a.write("y", "y")
+	a.link("l", "x")
+	a.link("unsynced-here", "x")
+	a.sync()
+	b.sync()
+	b.link("unsynced-here", "/etc/hostname")
+	b.sync()
+	ig, _ := LoadIgnore(b.root)
+	guard, _ := secret.New(nil)
+	res, err := PrepareDowngrade(b.c, b.root, "s", "", ig, guard)
+	if err != nil || len(res.Failed) != 0 || len(res.Ready) != 2 {
+		t.Fatalf("%+v %v", res, err)
+	}
+	b.wantFile("unsynced-here"+sfx, stub("x"))
+	converted.Delete(b.root + "\x00s\x00") // as after a restart
+	b.sync()
+	b.wantFile("l"+sfx, stub("x"))
+	a.link("l", "y")
+	a.sync()
+	b.sync()
+	b.wantLink("l", "y")
+	b.wantFile("l"+sfx, stub("y")) // the pair stays in step
+	if _, err := UndoDowngrade(b.root, ig, guard); err != nil {
+		t.Fatal(err)
+	}
+	b.wantGone("l" + sfx)
+	b.wantLink("l", "y")
+}

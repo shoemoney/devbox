@@ -435,6 +435,8 @@ probes the host-network API, so it must be replaced for tailnet-only mode.
 | `devbox start` / `stop` | Run or stop the sync daemon |
 | `devbox pause` / `resume` | Pause or resume daemon sync |
 | `devbox status --json` | Inspect device and mount status |
+| `devbox links` | List synced and skipped symlinks and stub files |
+| `devbox links prepare-downgrade` | Keep synced links safe before installing an older release |
 | `devbox doctor --json` | Diagnose config, connection, and filesystem issues |
 | `devbox log <share>` | List snapshots |
 | `devbox restore <share> <snapshot> [path]` | Restore a file or share |
@@ -668,7 +670,8 @@ create the link.
 
 Not synced: absolute targets, targets outside the mount or into `.devbox`, a
 `..` after a name (`a/../b`), and links the secret guard blocks. `devbox status`
-counts them and `devbox doctor` lists each one with the reason.
+counts them, `devbox doctor` lists each one with the reason, and `devbox links`
+lists every synced link, skipped link and stub file (`--json` too).
 
 On the hub, and on clients older than this feature or with `symlinks = false`, a
 link is a small `name.devboxlink` text file, so those boxes keep it intact. The
@@ -676,6 +679,22 @@ same file appears where a link cannot be created: Windows without Developer
 Mode, or a path already taken by a file or a non-empty directory (both are
 kept). The `.devboxlink` suffix is reserved for this. **Existing links start
 syncing when you upgrade**; set `symlinks = false` first if you do not want that.
+
+#### ⚠️ Before downgrading to v2.6.3 or older
+
+Releases without symlink sync see only files, so a synced link looks deleted to
+them and their next sync **deletes it on every box**. On each box you downgrade:
+
+```bash
+devbox stop
+devbox links prepare-downgrade   # writes name.devboxlink beside every synced link
+# now install the old release, without starting this version again
+```
+
+Staying on this version after all? `devbox links prepare-downgrade --undo`.
+Until then the box keeps those files, and a link you retarget there does not
+sync. Old releases also write through symlinked directories, so move links that
+stand where the hub has a directory aside first.
 
 A file of your own named `*.devboxlink` is left alone unless its whole content is
 exactly a stub (the line `devbox-symlink v1`, then one safe relative target and a

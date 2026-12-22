@@ -205,15 +205,44 @@ type SkippedLink struct {
 	Reason string `json:"reason"`
 }
 
+// SyncedPath is a link on disk that is being synced.
+type SyncedPath struct {
+	Path   string `json:"path"`
+	Target string `json:"target"`
+}
+
+// StubFile is a regular file whose whole content is a link stub.
+type StubFile struct {
+	Path   string `json:"path"`
+	Target string `json:"target"`
+	// BecomesLink is set when the next sync will replace the file by a link.
+	BecomesLink bool   `json:"becomes_link"`
+	Reason      string `json:"reason,omitempty"` // why it stays a file
+}
+
+// LinkList is everything link-related under a mount.
+type LinkList struct {
+	Synced  []SyncedPath  `json:"synced"`
+	Skipped []SkippedLink `json:"skipped"`
+	Stubs   []StubFile    `json:"stub_files"`
+}
+
 // SkippedLinks lists the links under root that Build leaves out, without hashing
 // anything. Links that .devignore hides are intentional and not listed.
 func SkippedLinks(root string, ig *ignore.Matcher, guard *secret.Guard) ([]SkippedLink, error) {
+	l, err := ListLinks(root, ig, guard)
+	return l.Skipped, err
+}
+
+// ListLinks walks a mount for links and stub files. Only files named like a
+// stub are read.
+func ListLinks(root string, ig *ignore.Matcher, guard *secret.Guard) (LinkList, error) {
+	out := LinkList{Synced: []SyncedPath{}, Skipped: []SkippedLink{}, Stubs: []StubFile{}}
 	root, err := filepath.Abs(root)
 	if err != nil {
-		return nil, err
+		return out, err
 	}
 	ig.Refresh()
-	var out []SkippedLink
 	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -229,19 +258,66 @@ func SkippedLinks(root string, ig *ignore.Matcher, guard *secret.Guard) ([]Skipp
 			}
 			return nil
 		}
-		if d.Type()&fs.ModeSymlink == 0 || strings.HasPrefix(d.Name(), ".devbox-tmp-") || rel == ".devbox" {
+		if strings.HasPrefix(d.Name(), ".devbox-tmp-") || rel == ".devbox" {
+			return nil
+		}
+		if d.Type()&fs.ModeSymlink == 0 {
+			if stub, ok := describeStub(root, rel, ig, guard); ok && d.Type().IsRegular() {
+				out.Stubs = append(out.Stubs, stub)
+			}
 			return nil
 		}
 		if ig != nil && (ig.Match(rel, false) || ig.Match(rel+LinkSuffix, false)) {
 			return nil
 		}
+		target, _ := os.Readlink(p)
 		if _, why := SyncedLink(root, rel, ig, guard); why != "" {
-			target, _ := os.Readlink(p)
-			out = append(out, SkippedLink{Path: rel, Target: filepath.ToSlash(target), Reason: why})
+			out.Skipped = append(out.Skipped, SkippedLink{Path: rel, Target: filepath.ToSlash(target), Reason: why})
+		} else {
+			out.Synced = append(out.Synced, SyncedPath{Path: rel, Target: filepath.ToSlash(target)})
 		}
 		return nil
 	})
 	return out, err
+}
+
+func describeStub(root, rel string, ig *ignore.Matcher, guard *secret.Guard) (StubFile, bool) {
+	q, ok := LinkPath(rel)
+	if !ok || (ig != nil && (ig.Match(rel, false) || ig.Match(q, false))) || (guard != nil && guard.Blocked(rel)) {
+		return StubFile{}, false
+	}
+	p := filepath.Join(root, filepath.FromSlash(rel))
+	info, err := os.Lstat(p)
+	if err != nil || info.Size() > MaxStubSize {
+		return StubFile{}, false
+	}
+	content, err := os.ReadFile(p)
+	if err != nil {
+		return StubFile{}, false
+	}
+	target, ok := DecodeLink(content)
+	if !ok {
+		return StubFile{}, false
+	}
+	s := StubFile{Path: rel, Target: target}
+	switch at, err := os.Lstat(filepath.Join(root, filepath.FromSlash(q))); {
+	case !SymlinksEnabled():
+		s.Reason = "symlink sync is off"
+	case UnsafeLink(q, target) != "":
+		s.Reason = UnsafeLink(q, target)
+	case guard != nil && (guard.Blocked(q) || GuardedTarget(guard, q, target)):
+		s.Reason = "blocked by the secret guard"
+	case os.IsNotExist(err):
+		s.BecomesLink = true
+	case err == nil && at.Mode()&os.ModeSymlink != 0:
+		if have, why := ReadLink(root, q); why == "" && bytes.Equal(have, content) {
+			return StubFile{}, false // the link itself is listed
+		}
+		s.Reason = "another link is at " + q
+	default:
+		s.Reason = q + " is taken"
+	}
+	return s, true
 }
 
 // SyncedLink is the one rule for "the link at q is synced". Build sends by it,

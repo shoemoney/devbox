@@ -55,6 +55,7 @@ func main() {
 		hookCmd(),
 		ignoreCmd(),
 		conflictsCmd(),
+		linksCmd(),
 		membersCmd(),
 		inviteCmd(),
 		startCmd(),

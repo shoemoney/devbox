@@ -3,6 +3,7 @@ package main
 import (
 	"archive/tar"
 	"bytes"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -135,6 +136,59 @@ func TestInteropWithOldRelease(t *testing.T) {
 		}
 	}
 	wantInterop(t, filepath.Join(b, "tofile.devboxlink"), "devbox-symlink v1\nd/f\n")
+
+	// Downgrade: the box holding real links is put back on the old release,
+	// which shares its config, state and tree.
+	downgrade := func(prepare bool) {
+		t.Helper()
+		if prepare {
+			t.Log(box("new", newBin, "links", "prepare-downgrade"))
+		}
+		writeInterop(t, filepath.Join(a, "d", "f"), fmt.Sprint("edited after downgrade ", prepare))
+		for range 2 {
+			box("new", oldBin, "mount", "s", a)
+			box("old", oldBin, "mount", "s", b)
+		}
+	}
+	entries := func() int {
+		box("check", newBin, "mount", "s", filepath.Join(tmp, "check"))
+		n := 0
+		for _, link := range []string{"tofile", "todir", "dangling"} {
+			if _, err := os.Readlink(filepath.Join(tmp, "check", link)); err == nil {
+				n++
+			}
+		}
+		return n
+	}
+	join("check", newBin)
+	downgrade(true)
+	wantInterop(t, filepath.Join(b, "d", "f"), "edited after downgrade true")
+	wantInterop(t, filepath.Join(b, "tofile.devboxlink"), "devbox-symlink v1\nd/f\n")
+	if n := entries(); n != 3 {
+		t.Fatalf("links after a prepared downgrade = %d, want 3", n)
+	}
+	if _, err := os.Readlink(filepath.Join(a, "tofile")); err != nil {
+		t.Fatalf("the downgraded box lost its link: %v", err)
+	}
+
+	// The same without the step: upgrade again, let the stub files be cleared,
+	// then downgrade. This is the loss the documentation warns about.
+	box("new", newBin, "links", "prepare-downgrade", "--undo")
+	box("new", newBin, "mount", "s", a)
+	downgrade(false)
+	if err := os.RemoveAll(filepath.Join(tmp, "check")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(tmp, "cfg-check")); err != nil {
+		t.Fatal(err)
+	}
+	join("check", newBin)
+	if n := entries(); n != 0 {
+		t.Fatalf("expected the unprepared downgrade to delete the links, %d survive", n)
+	}
+	if _, err := os.Lstat(filepath.Join(b, "tofile.devboxlink")); !os.IsNotExist(err) {
+		t.Fatal("the other old box kept the stub")
+	}
 	t.Logf("%s and this build converged; %d bytes of snapshot log unchanged over rounds", tag, len(before))
 }
 

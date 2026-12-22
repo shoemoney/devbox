@@ -73,3 +73,48 @@ func TestStatusSurfacesLinkScanErrors(t *testing.T) {
 		t.Fatalf("status = %q", out.String())
 	}
 }
+
+func TestLinksCommandListsAndPreparesStubs(t *testing.T) {
+	cfg, root := t.TempDir(), t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", cfg)
+	dir := filepath.Join(cfg, "devbox")
+	if err := os.Symlink("f", filepath.Join(root, "l")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	os.Symlink("/etc", filepath.Join(root, "abs"))
+	os.WriteFile(filepath.Join(root, "mine"+manifest.LinkSuffix), manifest.EncodeLink("f"), 0o644)
+	// Pinned: no hub is contacted.
+	if err := config.SaveDaemon(dir, config.Daemon{Mounts: []config.Mount{{Share: "s", Local: root, Pinned: true}}}); err != nil {
+		t.Fatal(err)
+	}
+	run := func(args ...string) string {
+		t.Helper()
+		cmd := linksCmd()
+		var out strings.Builder
+		cmd.SetOut(&out)
+		cmd.SetArgs(args)
+		if err := cmd.Execute(); err != nil {
+			t.Fatalf("links %v: %v\n%s", args, err, out.String())
+		}
+		return out.String()
+	}
+	got := run()
+	for _, want := range []string{"synced      l -> f", "not synced  abs -> /etc", "mine.devboxlink will be treated as a link"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %q in:\n%s", want, got)
+		}
+	}
+	stub := filepath.Join(root, "l"+manifest.LinkSuffix)
+	for range 2 { // idempotent
+		if got = run("prepare-downgrade"); !strings.Contains(got, "1 link(s) ready") || !strings.Contains(got, "every box") {
+			t.Fatalf("prepare:\n%s", got)
+		}
+		if b, err := os.ReadFile(stub); err != nil || string(b) != string(manifest.EncodeLink("f")) {
+			t.Fatalf("stub = %q %v", b, err)
+		}
+	}
+	run("prepare-downgrade", "--undo")
+	if _, err := os.Lstat(stub); !os.IsNotExist(err) {
+		t.Fatal("--undo left the stub")
+	}
+}
