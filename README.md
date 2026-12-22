@@ -746,7 +746,9 @@ must then run and report a version before it replaces anything. Downloads use
 HTTPS, except from loopback. The old binary stays beside the new one as
 `.previous`, and a `.lock` file there keeps two upgrades apart. The installed
 background service is restarted and checked; if it does not come back, the old
-binary is restored. When the check is not possible (a tailnet-only hub without a
+binary is restored. For the hub that means the service fails, keeps restarting
+or answers wrongly; one that runs steadily but cannot be reached is left in
+place and reported as unverified. When the check is not possible (a tailnet-only hub without a
 local dashboard, say) the command says health is unverified. Without a service,
 restart it yourself (`devbox stop`, then `devbox start`). A system-level hub unit
 needs root to restart, and under `sudo` the command prints how to restart your
@@ -777,7 +779,7 @@ the hub, keep a copy of the database, restore a backup over `devbox-hub.db`
 backup are lost.
 
 `devbox-hub device ls` shows the version and platform each box reports for
-itself.
+itself, updated at most once a minute.
 
 ## 🏗️ Build and release
 

@@ -698,13 +698,16 @@ func (h *hubUpgrade) mainPid(u hubUnit) int {
 	return pid
 }
 
-// verify requires one process to stay up across the settle time, and the right
-// version to answer wherever something can be asked.
+// verify fails, and so rolls back, only when the unit is not really running,
+// keeps restarting, or a reachable endpoint answers wrongly. A steady process
+// that cannot be asked is unverified: a false rollback would revert a live
+// database.
 func (h *hubUpgrade) verify(ctx context.Context, u hubUnit, want string) (string, error) {
 	url, dashboard := probe(u)
+	reached := false // did the last probe get any reply?
 	answers := func() bool {
 		resp, err := probeClient.Get(url)
-		if err != nil {
+		if reached = err == nil; !reached {
 			return false
 		}
 		defer resp.Body.Close()
@@ -722,8 +725,16 @@ func (h *hubUpgrade) verify(ctx context.Context, u hubUnit, want string) (string
 		}
 		return json.Unmarshal(b, &state) == nil && state.Hub.Version == want
 	}
-	stable := func() (up, answered bool) {
+	pids := map[int]bool{} // more than one: the unit restarted
+	look := func() int {
 		pid := h.mainPid(u)
+		if pid != 0 {
+			pids[pid] = true
+		}
+		return pid
+	}
+	stable := func() (up, answered bool) {
+		pid := look()
 		if pid == 0 {
 			return false, false
 		}
@@ -732,7 +743,7 @@ func (h *hubUpgrade) verify(ctx context.Context, u hubUnit, want string) (string
 			return true, false
 		}
 		time.Sleep(h.settle)
-		return h.mainPid(u) == pid, answered && answers()
+		return look() == pid, answered && answers()
 	}
 	unverified := func(why string) string {
 		return "Service devbox-hub restarted; health is unverified (" + why + "). Check it with devbox status on a box."
@@ -758,8 +769,8 @@ func (h *hubUpgrade) verify(ctx context.Context, u hubUnit, want string) (string
 			}
 		}
 		if time.Now().After(deadline) {
-			if dashboard && up {
-				return unverified("its local dashboard did not answer"), nil
+			if up && !reached && len(pids) == 1 {
+				return unverified("nothing answered at " + url), nil
 			}
 			return "", errors.New("the hub did not become healthy after the restart")
 		}

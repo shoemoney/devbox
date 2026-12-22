@@ -6,8 +6,10 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -136,5 +138,31 @@ func TestGuessedDatabaseIsRefused(t *testing.T) {
 func TestProbeIgnoresProxy(t *testing.T) {
 	if tr, ok := probeClient.Transport.(*http.Transport); !ok || tr.Proxy != nil {
 		t.Fatal("the health probe can be sent to a proxy")
+	}
+}
+
+// A serving hub that merely cannot be probed is never rolled back: that would
+// revert a live database. A unit that keeps restarting still fails.
+func TestUnreachableButStableHubIsUnverified(t *testing.T) {
+	closed := httptest.NewServer(http.NotFoundHandler())
+	addr := strings.TrimPrefix(closed.URL, "http://")
+	closed.Close()
+	n := 0
+	for name, tc := range map[string]struct {
+		pid func() string
+		ok  bool
+	}{
+		"stable":     {func() string { return "42" }, true},
+		"restarting": {func() string { n++; return strconv.Itoa(100 + n/2) }, false},
+	} {
+		h, data := newHubUpgrade(t)
+		h.run = fakeSystemd("active", tc.pid)
+		exe := filepath.Join(t.TempDir(), "devbox-hub")
+		os.WriteFile(exe, nil, 0o700)
+		os.WriteFile(filepath.Join(h.userDir, "devbox-hub.service"), []byte("[Service]\nExecStart="+exe+" serve --data "+data+" --listen "+addr+"\n"), 0o600)
+		note, err := h.restart(context.Background(), exe, "v2.0.0")
+		if (err == nil) != tc.ok || tc.ok && !strings.Contains(note, "unverified") {
+			t.Error(name, note, err)
+		}
 	}
 }
