@@ -269,3 +269,53 @@ func TestProblemSnapshotIsMarkedAsBlocking(t *testing.T) {
 		t.Fatalf("%v %+v", err, snaps)
 	}
 }
+
+// A hub too old to know the restore lock starts on the target mid-restore:
+// neither a failed nor a finishing restore may delete or replace its files.
+func TestRestoreNeverTouchesFilesItDidNotCreate(t *testing.T) {
+	for _, fail := range []bool{true, false} {
+		f := newFixture(t)
+		f.push("one")
+		d := open(t, t.TempDir(), "")
+		f.run(d, 0)
+		target := filepath.Join(t.TempDir(), "x")
+		theirs := map[string]string{dbName: "their database", "blobs/zz/theirs": "their blob", hubIDFile: "their id"}
+		h := hooked{Dest: d, gets: map[string]int{}}
+		h.fn = func(key string) {
+			// The chunk is the last object read before the database is placed.
+			if !strings.HasSuffix(key, f.head) && strings.HasPrefix(key, "blobs/") {
+				for name, body := range theirs {
+					if err := writeAtomic(filepath.Join(target, name), strings.NewReader(body)); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+		}
+		var dest Dest = h
+		if fail {
+			dest = failGet{h, f.head}
+		}
+		if _, err := Restore(bg, dest, target, ""); err == nil {
+			t.Errorf("fail=%v: restore reported success over another hub's files", fail)
+		}
+		for name, body := range theirs {
+			if got, err := os.ReadFile(filepath.Join(target, name)); err != nil || string(got) != body {
+				t.Errorf("fail=%v: %s = %q, %v", fail, name, got, err)
+			}
+		}
+	}
+}
+
+// failGet fails the chunk read, after the hook has run for it.
+type failGet struct {
+	hooked
+	manifest string
+}
+
+func (f failGet) Get(ctx context.Context, key string) ([]byte, error) {
+	b, err := f.hooked.Get(ctx, key)
+	if strings.HasPrefix(key, "blobs/") && !strings.HasSuffix(key, f.manifest) {
+		return nil, errors.New("read failed")
+	}
+	return b, err
+}

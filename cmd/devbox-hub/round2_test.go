@@ -121,6 +121,12 @@ func TestShutdownIsNotAFailedBackup(t *testing.T) {
 	data, dest := t.TempDir(), t.TempDir()
 	h := newTestHub(t)
 	h.serve(data)
+	a := &box{t: t, c: h.join(data, "a"), root: t.TempDir(), share: "docs"}
+	if err := a.c.Publish("docs"); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, a.root, "f.txt", "content\n")
+	a.sync() // the cancel is noticed between blobs, so there must be some
 	d, err := backup.Open(dest, backup.S3Options{})
 	if err != nil {
 		t.Fatal(err)

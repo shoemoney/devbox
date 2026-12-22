@@ -174,7 +174,7 @@ func requireEmpty(dataDir string) error {
 
 // Restore rebuilds a hub data directory from a snapshot. dataDir must be empty or
 // absent. Everything is hash-checked; the database is written last, and a failed
-// restore removes what it wrote. The restored hub gets a new backup identity.
+// restore removes only what it wrote. The restored hub gets a new backup identity.
 func Restore(ctx context.Context, d Dest, dataDir, at string) (res Restored, retErr error) {
 	if err := requireEmpty(dataDir); err != nil {
 		return res, err
@@ -215,12 +215,13 @@ func Restore(ctx context.Context, d Dest, dataDir, at string) (res Restored, ret
 	if err != nil {
 		return res, err
 	}
+	// A hub too old to honour the lock could still start here, so nothing is
+	// replaced, and a failure removes only what this restore created.
+	out := &created{root: dataDir}
 	defer func() {
 		_ = os.RemoveAll(tmp)
-		if retErr != nil { // the directory was empty, so everything in it is ours
-			for _, name := range []string{"blobs", "tailscale", hubIDFile, dbName} {
-				_ = os.RemoveAll(filepath.Join(dataDir, name))
-			}
+		if retErr != nil {
+			out.remove()
 		}
 	}()
 	manifests := map[string][]byte{}
@@ -245,7 +246,8 @@ func Restore(ctx context.Context, d Dest, dataDir, at string) (res Restored, ret
 				return res, restoreError(s.Name, err)
 			}
 		}
-		if err := writeAtomic(filepath.Join(dataDir, filepath.FromSlash(blobKey(h))), bytes.NewReader(b)); err != nil {
+		// A blob already there under its own hash is left alone and not ours.
+		if err := out.add(blobKey(h), bytes.NewReader(b)); err != nil && !errors.Is(err, os.ErrExist) {
 			return res, err
 		}
 		res.Blobs++
@@ -256,8 +258,8 @@ func Restore(ctx context.Context, d Dest, dataDir, at string) (res Restored, ret
 		if err != nil {
 			return res, restoreError(s.Name, err)
 		}
-		if err := writeAtomic(filepath.Join(dataDir, "tailscale", filepath.FromSlash(f.Path)), bytes.NewReader(b)); err != nil {
-			return res, err
+		if err := out.add("tailscale/"+f.Path, bytes.NewReader(b)); err != nil {
+			return res, intruder(dataDir, err)
 		}
 		res.Tailscale = true
 		res.Bytes += int64(len(b))
@@ -266,18 +268,31 @@ func Restore(ctx context.Context, d Dest, dataDir, at string) (res Restored, ret
 	if err != nil {
 		return res, err
 	}
-	if err := writeHubIDs(dataDir, []string{id}); err != nil {
-		return res, err
+	if err := out.add(hubIDFile, strings.NewReader(id+"\n")); err != nil {
+		return res, intruder(dataDir, err)
 	}
 	_, size, err := shaFile(db)
 	if err != nil {
 		return res, err
 	}
-	if err := copyFile(filepath.Join(dataDir, dbName), db); err != nil {
+	in, err := os.Open(db)
+	if err != nil {
 		return res, err
+	}
+	defer in.Close()
+	if err := out.add(dbName, in); err != nil {
+		return res, intruder(dataDir, err)
 	}
 	res.Bytes += size
 	return res, nil
+}
+
+// intruder explains a file that appeared in the empty target during a restore.
+func intruder(dataDir string, err error) error {
+	if !errors.Is(err, os.ErrExist) {
+		return err
+	}
+	return fmt.Errorf("another process wrote into %s during the restore; its files were left alone. Options: 1) restore into another new directory (recommended); 2) stop that process first", dataDir)
 }
 
 func restoreError(name string, err error) error {
