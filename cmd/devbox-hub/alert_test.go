@@ -43,8 +43,14 @@ func TestAlertTestCommand(t *testing.T) {
 	if out, err := run("--webhook", srv.URL+"/gone/hush"); err == nil || !strings.Contains(out, "HTTP 404") || !strings.Contains(out, "(recommended)") {
 		t.Fatal(out)
 	}
+	// The same destinations serve would use: flags and environment, once each.
+	t.Setenv(alertEnv, srv.URL+"/gone/hush "+srv.URL+"/ok/hush")
+	out, err := run("--webhook", srv.URL+"/ok/hush")
+	if err == nil || !strings.Contains(out, "testing 2 webhooks") || !strings.Contains(out, "test delivered") || !strings.Contains(out, "HTTP 404") {
+		t.Fatal(out, err)
+	}
 	t.Setenv(alertEnv, srv.URL+"/gone/hush")
-	out, _ := run("--json")
+	out, _ = run("--json")
 	var res []struct {
 		OK     bool
 		Status int

@@ -44,6 +44,17 @@ func (o *alertOptions) flags(cmd *cobra.Command) {
 	f.StringArrayVar(&o.ignoreKinds, "alert-ignore-kind", nil, "never send this kind of alert: "+strings.Join(alert.Kinds, ", ")+" (repeatable)")
 }
 
+// webhookURLs is every destination: the flags and the environment, once each.
+func webhookURLs(flags []string) []string {
+	var out []string
+	for _, u := range append(append([]string{}, flags...), strings.Fields(os.Getenv(alertEnv))...) {
+		if u != "" && !slices.Contains(out, u) {
+			out = append(out, u)
+		}
+	}
+	return out
+}
+
 func (o *alertOptions) parse() error {
 	if o.offlineAfter <= 0 || o.diskMB == 0 || o.diskMB > maxDiskMB {
 		return fmt.Errorf("--alert-offline-after must be positive and --alert-disk-free-mb between 1 and %d. Options: 1) omit them to use 10m and 1024 (recommended); 2) give values in range", uint64(maxDiskMB))
@@ -53,14 +64,8 @@ func (o *alertOptions) parse() error {
 			return fmt.Errorf("--alert-ignore-kind %q is not a kind. Options: 1) use one of %s (recommended); 2) remove the flag", k, strings.Join(alert.Kinds, ", "))
 		}
 	}
-	urls := append(append([]string{}, o.webhooks...), strings.Fields(os.Getenv(alertEnv))...)
 	o.hooks = nil
-	seen := map[string]bool{}
-	for i, u := range urls {
-		if seen[u] {
-			continue
-		}
-		seen[u] = true
+	for i, u := range webhookURLs(o.webhooks) {
 		w, err := alert.ParseWebhook(u, o.format)
 		if err != nil {
 			return fmt.Errorf("alert webhook %d: %w. Options: 1) copy the full URL from the receiving service (recommended); 2) check --alert-format; 3) remove it", i+1, err)
@@ -100,17 +105,15 @@ func (o *alertOptions) start(ctx context.Context, srv *hub.Server, d *dashboard.
 
 func alertCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "alert", Short: "🔔 check alert delivery"}
-	var url, format string
+	var flags []string
+	var format string
 	var asJSON bool
 	test := &cobra.Command{
 		Use:   "test",
 		Short: "send a sample alert to a webhook",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			urls := []string{url}
-			if url == "" {
-				urls = strings.Fields(os.Getenv(alertEnv))
-			}
+			urls := webhookURLs(flags)
 			if len(urls) == 0 {
 				return errors.New("no webhook given. Options: 1) set " + alertEnv + " and run devbox-hub alert test (recommended); 2) add --webhook <url>")
 			}
@@ -121,6 +124,13 @@ func alertCmd() *cobra.Command {
 				Status  int      `json:"status,omitempty"`
 				Error   string   `json:"error,omitempty"`
 				Next    []string `json:"next,omitempty"`
+			}
+			if !asJSON {
+				plural := "s"
+				if len(urls) == 1 {
+					plural = ""
+				}
+				fmt.Fprintf(cmd.OutOrStdout(), "testing %d webhook%s (--webhook and %s, as serve would use them)\n", len(urls), plural, alertEnv)
 			}
 			var results []result
 			failed := false
@@ -165,7 +175,7 @@ func alertCmd() *cobra.Command {
 			return nil
 		},
 	}
-	test.Flags().StringVar(&url, "webhook", "", "webhook URL (default: "+alertEnv+")")
+	test.Flags().StringArrayVar(&flags, "webhook", nil, "webhook URL (repeatable; "+alertEnv+" is tested too)")
 	test.Flags().StringVar(&format, "alert-format", "", "json, slack, ntfy or kuma (default: guessed from the URL)")
 	test.Flags().BoolVar(&asJSON, "json", false, "machine-readable output")
 	cmd.AddCommand(test)

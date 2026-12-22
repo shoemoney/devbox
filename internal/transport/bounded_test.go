@@ -43,3 +43,13 @@ func TestStatusErrorIsTyped(t *testing.T) {
 		t.Fatalf("%T %v", err, err)
 	}
 }
+
+func TestEventStreamErrorBodyIsBounded(t *testing.T) {
+	f := &fakeTransport{status: http.StatusBadGateway, errAfter: 1 << 27}
+	if err := clientWith(f).Events(context.Background(), "s", func(proto.Event) {}); err == nil {
+		t.Fatal("error accepted")
+	}
+	if got := f.bodies[0].read; got > maxErrorBody {
+		t.Fatalf("read %d bytes, cap %d", got, maxErrorBody)
+	}
+}

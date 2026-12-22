@@ -202,7 +202,7 @@ func (c *Client) events(ctx context.Context, share string, onEvent func(proto.Ev
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		b, _ := io.ReadAll(resp.Body)
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
 		return apiError(resp.StatusCode, b)
 	}
 	if ready != nil {

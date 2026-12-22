@@ -20,8 +20,10 @@ var (
 	authorization = regexp.MustCompile(`(?i)(authorization["']?\s*[:=]\s*["']?)(?:(?:bearer|basic|token)\s+)?[^\s,;"'<]+`)
 	bearer        = regexp.MustCompile(`(?i)\b(bearer|basic)(\s+)[A-Za-z0-9._~+/=-]{8,}`)
 	// name=value for secret-sounding names. A colon counts only where the name
-	// cannot be ordinary prose: quoted, compound (api_key) or password/secret.
-	assignment = regexp.MustCompile(`(?i)([\w-]*(?:token|key|password|passwd|pwd|secret|signature)\s*=\s*|` +
+	// cannot be ordinary prose: quoted, compound (api_key), password/secret, or
+	// the bare word a header or config line would use.
+	assignment = regexp.MustCompile(`(?i)([\w-]*(?:token|key|password|passwd|pwd|secret|signature|session|sessionid|cookie)\s*=\s*|` +
+		`\b(?:token|key|apikey|api-key|session|cookie)\s*:\s*|` +
 		`["'][\w-]*(?:token|key|password|passwd|pwd|secret|signature)["']\s*:\s*|` +
 		`(?:[\w-]*[_-](?:token|key|secret)|[\w-]*(?:password|passwd|secret))\s*:\s*)` +
 		`("[^"]*"|'[^']*'|[^\s&,;"'}]+)`)
