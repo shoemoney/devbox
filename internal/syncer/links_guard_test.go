@@ -235,7 +235,7 @@ func TestPrepareDowngradeSurvivesAnotherSyncAndCoversHubOnlyLinks(t *testing.T) 
 	b.sync()
 	b.wantLink("l", "y")
 	b.wantFile("l"+sfx, stub("y")) // the pair stays in step
-	if _, err := UndoDowngrade(b.root, ig, guard); err != nil {
+	if _, _, err := UndoDowngrade(b.root, ig, guard); err != nil {
 		t.Fatal(err)
 	}
 	b.wantGone("l" + sfx)

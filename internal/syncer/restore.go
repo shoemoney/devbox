@@ -159,9 +159,6 @@ func Restore(c *transport.Client, root, share, subpath, base, snapshot, onlyPath
 			applied, err = applySnapshot(c, root, subpath, snapshot, onlyPath, ig, guard, tracked, skip)
 			res.Skipped = applied.Skipped
 		}
-		if err == nil && KeepsStubs(root) {
-			err = pairStubs(root, visible, rules)
-		}
 		if errors.Is(err, errRefused) && attempt == 0 {
 			endangered = nil // a refusal changed nothing, so it needs no copies
 		}
@@ -172,7 +169,7 @@ func Restore(c *transport.Client, root, share, subpath, base, snapshot, onlyPath
 	}
 	// Written even when the apply failed partway, and before anything else can
 	// fail: these bytes exist only in memory.
-	err = errors.Join(err, keepEdits(root, endangered, host, now))
+	err = errors.Join(err, keepEdits(root, endangered, host, now, guard))
 	if err == nil {
 		err = clearRestoredWithheld(c, root, share, subpath, snapshot, onlyPath, ig, guard)
 	}
@@ -181,23 +178,6 @@ func Restore(c *transport.Client, root, share, subpath, base, snapshot, onlyPath
 			"Recommended: fix the cause and run the same restore again. Or let 'devbox start' pull it", err)
 	}
 	return res, nil
-}
-
-// pairStubs puts the stub file beside each link the restore brought to a mount
-// prepared for downgrade, so an older release does not see the link as deleted.
-func pairStubs(root string, restored map[string]manifest.Entry, rules linkRules) error {
-	for p := range restored {
-		q, ok := manifest.LinkPath(p)
-		if !ok || !manifest.IsLink(root, q) {
-			continue
-		}
-		if content, why := manifest.SyncedLink(root, q, rules.ig, rules.guard); why == "" {
-			if err := ensureStub(root, p, content); err != nil {
-				return fmt.Errorf("stub file %q: %w", p, err)
-			}
-		}
-	}
-	return nil
 }
 
 // beforeApply is swapped by tests to act between capture and apply.
@@ -256,11 +236,11 @@ func markWithheld(root, share, subpath string, paths map[string]bool) (func() er
 }
 
 // keepEdits writes every captured version, however many of them fail.
-func keepEdits(root string, edits map[string][]string, host string, now int64) error {
+func keepEdits(root string, edits map[string][]string, host string, now int64, guard *secret.Guard) error {
 	var errs []error
 	for p, versions := range edits {
 		for _, data := range versions {
-			if _, err := writeConflictCopy(root, p, []byte(data), host, now); err != nil {
+			if _, err := writeConflictCopy(root, p, []byte(data), host, now, guard); err != nil {
 				errs = append(errs, fmt.Errorf("keeping your edit of %q: %w", p, err))
 			}
 		}

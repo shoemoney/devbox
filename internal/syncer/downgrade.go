@@ -6,11 +6,14 @@ package syncer
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 
+	"github.com/shoemoney/devbox/internal/chunk"
 	"github.com/shoemoney/devbox/internal/ignore"
 	"github.com/shoemoney/devbox/internal/manifest"
 	"github.com/shoemoney/devbox/internal/secret"
@@ -25,6 +28,43 @@ const keepStubs = ".devbox/keep-stubs"
 func KeepsStubs(root string) bool {
 	_, err := os.Lstat(diskPath(root, keepStubs))
 	return err == nil
+}
+
+// The marker records each stub devbox wrote (path -> content hash), so that
+// --undo can remove it even after the link beside it was retargeted.
+func keptStubs(root string) map[string]string {
+	m := map[string]string{}
+	if b, err := os.ReadFile(diskPath(root, keepStubs)); err == nil {
+		_ = json.Unmarshal(b, &m)
+	}
+	return m
+}
+
+func saveKeptStubs(root string, m map[string]string) error {
+	b, err := json.Marshal(m)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(diskPath(root, ".devbox"), 0o700); err != nil {
+		return err
+	}
+	return atomicWrite(diskPath(root, keepStubs), b, 0o600)
+}
+
+func writeKeptStub(root, p string, content []byte) error {
+	if err := atomicWrite(diskPath(root, p), content, 0o644); err != nil {
+		return err
+	}
+	m := keptStubs(root)
+	m[p] = chunk.Hash(content)
+	return saveKeptStubs(root, m)
+}
+
+// keepNewStubs writes a stub only where nothing is yet.
+func keepNewStubs(root, p string, content []byte) {
+	if _, err := os.Lstat(diskPath(root, p)); os.IsNotExist(err) && !manifest.HasLinkParent(root, p) {
+		_ = writeKeptStub(root, p, content) // prepare-downgrade reports and repairs failures
+	}
 }
 
 // Downgrade reports one mount's preparation.
@@ -42,10 +82,8 @@ func PrepareDowngrade(c *transport.Client, root, share, subpath string, ig *igno
 	if err != nil {
 		return out, err
 	}
-	if err := os.MkdirAll(diskPath(root, ".devbox"), 0o700); err != nil {
-		return out, err
-	}
-	if err := atomicWrite(diskPath(root, keepStubs), []byte("stub files are kept beside links; devbox links prepare-downgrade --undo\n"), 0o600); err != nil {
+	kept := keptStubs(root)
+	if err := saveKeptStubs(root, kept); err != nil {
 		return out, err
 	}
 	want := map[string][]byte{}
@@ -59,14 +97,30 @@ func PrepareDowngrade(c *transport.Client, root, share, subpath string, ig *igno
 	}
 	var hubErr error
 	if c != nil {
-		hubErr = hubStubs(c, root, share, subpath, guard, want)
+		var links []string
+		for _, l := range list.Synced {
+			links = append(links, l.Path)
+		}
+		for _, l := range list.Skipped {
+			links = append(links, l.Path)
+		}
+		var over []string
+		over, hubErr = hubStubs(c, root, share, subpath, guard, want, links)
+		for _, q := range over {
+			out.Failed = append(out.Failed, q+": the hub holds files under this link, and the old release would write them into its target. "+
+				"next (recommended): rm "+q+" (the link only; keep any "+q+manifest.LinkSuffix+" beside it), then run this again")
+		}
 	}
 	for p, content := range want {
 		if err := ensureStub(root, p, content); err != nil {
 			out.Failed = append(out.Failed, p+": "+err.Error())
 		} else {
 			out.Ready = append(out.Ready, p)
+			kept[p] = chunk.Hash(content)
 		}
+	}
+	if err := saveKeptStubs(root, kept); err != nil {
+		return out, err
 	}
 	sort.Strings(out.Ready)
 	sort.Strings(out.Failed)
@@ -74,17 +128,33 @@ func PrepareDowngrade(c *transport.Client, root, share, subpath string, ig *igno
 }
 
 // hubStubs adds the head's link entries whose path here is a link without a
-// synced stub. A link the user removed has no link on disk and stays removed.
-func hubStubs(c *transport.Client, root, share, subpath string, guard *secret.Guard, want map[string][]byte) error {
+// synced stub (a link the user removed has no link on disk and stays removed),
+// and returns the local links that stand where the hub has files.
+func hubStubs(c *transport.Client, root, share, subpath string, guard *secret.Guard, want map[string][]byte, links []string) ([]string, error) {
 	head, err := c.Head(share)
 	if err != nil || head == "" {
-		return err
+		return nil, err
 	}
 	full, err := fetchManifest(c, head)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	for _, e := range filterStrip(full, subpath).Entries {
+	entries := filterStrip(full, subpath).Entries
+	var over []string
+	for _, q := range links {
+		for _, e := range entries {
+			if strings.HasPrefix(e.Path, q+"/") {
+				over = append(over, q)
+				break
+			}
+		}
+	}
+	return over, stubsFrom(c, root, entries, guard, want)
+}
+
+// stubsFrom adds the stubs of those entries whose link here has none.
+func stubsFrom(c *transport.Client, root string, entries []manifest.Entry, guard *secret.Guard, want map[string][]byte) error {
+	for _, e := range entries {
 		q, ok := manifest.LinkPath(e.Path)
 		if !ok || want[e.Path] != nil || e.Size > manifest.MaxStubSize || !filepath.IsLocal(filepath.FromSlash(e.Path)) {
 			continue
@@ -100,6 +170,9 @@ func hubStubs(c *transport.Client, root, share, subpath string, guard *secret.Gu
 			b, err := c.GetChunk(h)
 			if err != nil {
 				return err
+			}
+			if int64(len(content)+len(b)) > e.Size {
+				return fmt.Errorf("hub entry %s is larger than it claims", e.Path)
 			}
 			content = append(content, b...)
 		}
@@ -133,25 +206,55 @@ func ensureStub(root, p string, content []byte) error {
 	return nil
 }
 
-// UndoDowngrade removes the marker and the stub files identical to their link.
-func UndoDowngrade(root string, ig *ignore.Matcher, guard *secret.Guard) (removed []string, err error) {
+// UndoDowngrade removes the marker, the stub files identical to their link, and
+// those devbox recorded writing beside a link that has changed since. A recorded
+// stub whose own content changed is left, and named in kept. A stub with no link
+// beside it is the link's only copy and stays.
+func UndoDowngrade(root string, ig *ignore.Matcher, guard *secret.Guard) (removed, kept []string, err error) {
 	list, err := manifest.ListLinks(root, ig, guard)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	removed = []string{}
+	drop := map[string]bool{}
 	for _, l := range list.Synced {
 		content, why := manifest.SyncedLink(root, l.Path, ig, guard)
-		stub := diskPath(root, l.Path+manifest.LinkSuffix)
-		if got, rerr := os.ReadFile(stub); why == "" && rerr == nil && bytes.Equal(got, content) {
-			if err := os.Remove(stub); err != nil {
-				return removed, err
-			}
-			removed = append(removed, l.Path+manifest.LinkSuffix)
+		p := l.Path + manifest.LinkSuffix
+		if got, ok := readStub(root, p); why == "" && ok && bytes.Equal(got, content) {
+			drop[p] = true
 		}
 	}
-	if err := os.Remove(diskPath(root, keepStubs)); err != nil && !os.IsNotExist(err) {
-		return removed, err
+	for p, hash := range keptStubs(root) {
+		q, ok := manifest.LinkPath(p)
+		if !ok || !filepath.IsLocal(filepath.FromSlash(p)) || manifest.HasLinkParent(root, p) || !manifest.IsLink(root, q) {
+			continue
+		}
+		if got, ok := readStub(root, p); ok && chunk.Hash(got) == hash {
+			drop[p] = true
+		} else if _, err := os.Lstat(diskPath(root, p)); err == nil && !drop[p] {
+			kept = append(kept, p)
+		}
 	}
-	return removed, nil
+	removed = []string{}
+	for p := range drop {
+		if err := os.Remove(diskPath(root, p)); err != nil {
+			return removed, kept, err
+		}
+		removed = append(removed, p)
+	}
+	sort.Strings(removed)
+	sort.Strings(kept)
+	if err := os.Remove(diskPath(root, keepStubs)); err != nil && !os.IsNotExist(err) {
+		return removed, kept, err
+	}
+	return removed, kept, nil
+}
+
+// readStub reads a stub-sized regular file, never following a link.
+func readStub(root, p string) ([]byte, bool) {
+	info, err := os.Lstat(diskPath(root, p))
+	if err != nil || !info.Mode().IsRegular() || info.Size() > manifest.MaxStubSize {
+		return nil, false
+	}
+	b, err := os.ReadFile(diskPath(root, p))
+	return b, err == nil
 }

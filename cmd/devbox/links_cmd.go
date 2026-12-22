@@ -143,7 +143,11 @@ func prepareDowngradeCmd() *cobra.Command {
 				md := mountDowngrade{Share: m.Share, Local: m.Local}
 				ig, err := scan.ignore(m)
 				if err == nil && undo {
-					md.Removed, err = syncer.UndoDowngrade(m.Local, ig, scan.guard)
+					var kept []string
+					md.Removed, kept, err = syncer.UndoDowngrade(m.Local, ig, scan.guard)
+					for _, p := range kept {
+						md.Failed = append(md.Failed, p+": changed since it was written, so it was kept. next (recommended): compare it with the link, then delete the one you do not want")
+					}
 				} else if err == nil {
 					var c *transport.Client
 					if !m.Pinned {
@@ -177,6 +181,9 @@ func prepareDowngradeCmd() *cobra.Command {
 						fmt.Fprintf(out, "  ❌ %s\n", m.Error)
 					}
 				}
+			}
+			if failed && undo {
+				return fmt.Errorf("some stub files were kept; see above")
 			}
 			if failed {
 				return fmt.Errorf("not safe to downgrade yet\nnext (recommended): fix what is listed above (is the hub reachable?) and run this again\nor stay on this version")

@@ -8,6 +8,7 @@ import (
 
 	"github.com/shoemoney/devbox/internal/config"
 	"github.com/shoemoney/devbox/internal/manifest"
+	"github.com/shoemoney/devbox/internal/secret"
 )
 
 func TestSkippedLinksAreListed(t *testing.T) {
@@ -116,5 +117,19 @@ func TestLinksCommandListsAndPreparesStubs(t *testing.T) {
 	run("prepare-downgrade", "--undo")
 	if _, err := os.Lstat(stub); !os.IsNotExist(err) {
 		t.Fatal("--undo left the stub")
+	}
+}
+
+func TestPrintUnwrittenSaysWhy(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Symlink("x", filepath.Join(root, "d")); err != nil {
+		t.Skip(err)
+	}
+	guard, _ := secret.New(nil)
+	var out strings.Builder
+	printUnwritten(&out, root, guard, []string{".env", "d/f"})
+	got := out.String()
+	if !strings.Contains(got, "secret guard protects it): .env") || !strings.Contains(got, "symlink is there): d/f") {
+		t.Fatalf("output:\n%s", got)
 	}
 }

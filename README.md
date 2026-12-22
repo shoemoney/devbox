@@ -715,8 +715,9 @@ devbox links prepare-downgrade   # writes name.devboxlink beside every synced li
 
 Staying on this version after all? `devbox links prepare-downgrade --undo`.
 Until then the box keeps those files, and a link you retarget there does not
-sync. Old releases also write through symlinked directories, so move links that
-stand where the hub has a directory aside first.
+sync. Old releases also write through symlinked directories: the command fails
+and names any link that stands where the hub holds files, so you can remove it
+(keeping its `.devboxlink` file) and run the command again.
 
 A file of your own named `*.devboxlink` is left alone unless its whole content is
 exactly a stub (the line `devbox-symlink v1`, then one safe relative target and a

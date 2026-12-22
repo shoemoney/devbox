@@ -219,6 +219,12 @@ func TestInteropWithOldRelease(t *testing.T) {
 		t.Helper()
 		if prepare {
 			t.Log(box("new", newBin, "links", "prepare-downgrade"))
+			// A link from another box arrives after preparation.
+			if err := os.Symlink("d/f", filepath.Join(tmp, "late-box", "late")); err != nil {
+				t.Fatal(err)
+			}
+			box("late-box", newBin, "mount", "s", filepath.Join(tmp, "late-box"))
+			box("new", newBin, "mount", "s", a)
 		}
 		writeInterop(t, filepath.Join(a, "d", "f"), fmt.Sprint("edited after downgrade ", prepare))
 		for range 2 {
@@ -229,7 +235,7 @@ func TestInteropWithOldRelease(t *testing.T) {
 	entries := func() int {
 		box("check", newBin, "mount", "s", filepath.Join(tmp, "check"))
 		n := 0
-		for _, link := range []string{"tofile", "todir", "dangling"} {
+		for _, link := range []string{"tofile", "todir", "dangling", "late"} {
 			if _, err := os.Readlink(filepath.Join(tmp, "check", link)); err == nil {
 				n++
 			}
@@ -237,11 +243,13 @@ func TestInteropWithOldRelease(t *testing.T) {
 		return n
 	}
 	join("check", newBin)
+	join("late-box", newBin)
+	box("late-box", newBin, "mount", "s", filepath.Join(tmp, "late-box"))
 	downgrade(true)
 	wantInterop(t, filepath.Join(b, "d", "f"), "edited after downgrade true")
 	wantInterop(t, filepath.Join(b, "tofile.devboxlink"), "devbox-symlink v1\nd/f\n")
-	if n := entries(); n != 3 {
-		t.Fatalf("links after a prepared downgrade = %d, want 3", n)
+	if n := entries(); n != 4 {
+		t.Fatalf("links after a prepared downgrade = %d, want 4 (one arrived late)", n)
 	}
 	if _, err := os.Readlink(filepath.Join(a, "tofile")); err != nil {
 		t.Fatalf("the downgraded box lost its link: %v", err)

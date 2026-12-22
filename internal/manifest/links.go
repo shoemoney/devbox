@@ -187,15 +187,16 @@ func linkEntry(rel string, content []byte) (Entry, []chunk.Chunk, error) {
 
 // isStubFile reports a regular file that is exactly a stub.
 func isStubFile(p, rel string, size int64) bool {
-	if _, ok := LinkPath(rel); !ok || size > MaxStubSize {
+	q, ok := LinkPath(rel)
+	if !ok || size > MaxStubSize {
 		return false
 	}
 	b, err := os.ReadFile(p)
 	if err != nil {
 		return false
 	}
-	_, ok := DecodeLink(b)
-	return ok
+	target, ok := DecodeLink(b)
+	return ok && UnsafeLink(q, target) == ""
 }
 
 // SkippedLink is a symlink on disk that is not being synced.
@@ -261,11 +262,14 @@ func ListLinks(root string, ig *ignore.Matcher, guard *secret.Guard) (LinkList, 
 		if strings.HasPrefix(d.Name(), ".devbox-tmp-") || rel == ".devbox" {
 			return nil
 		}
-		if d.Type()&fs.ModeSymlink == 0 {
-			if stub, ok := describeStub(root, rel, ig, guard); ok && d.Type().IsRegular() {
+		if d.Type().IsRegular() {
+			if stub, ok := describeStub(root, rel, ig, guard); ok {
 				out.Stubs = append(out.Stubs, stub)
 			}
 			return nil
+		}
+		if d.Type()&fs.ModeSymlink == 0 {
+			return nil // never open a FIFO or device
 		}
 		if ig != nil && (ig.Match(rel, false) || ig.Match(rel+LinkSuffix, false)) {
 			return nil
@@ -278,6 +282,9 @@ func ListLinks(root string, ig *ignore.Matcher, guard *secret.Guard) (LinkList, 
 		}
 		return nil
 	})
+	if err == nil {
+		err = ig.Err()
+	}
 	return out, err
 }
 
@@ -288,7 +295,7 @@ func describeStub(root, rel string, ig *ignore.Matcher, guard *secret.Guard) (St
 	}
 	p := filepath.Join(root, filepath.FromSlash(rel))
 	info, err := os.Lstat(p)
-	if err != nil || info.Size() > MaxStubSize {
+	if err != nil || !info.Mode().IsRegular() || info.Size() > MaxStubSize {
 		return StubFile{}, false
 	}
 	content, err := os.ReadFile(p)

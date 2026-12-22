@@ -114,7 +114,7 @@ func (r linkRules) wanted(q string, content []byte) (string, bool) {
 	if !ok || !manifest.SymlinksEnabled() || manifest.UnsafeLink(q, target) != "" {
 		return "", false
 	}
-	if (r.guard != nil && r.guard.Blocked(q)) || manifest.GuardedTarget(r.guard, q, target) || (r.ig != nil && r.ig.Match(q, false)) {
+	if (r.guard != nil && (r.guard.Blocked(q) || r.guard.Blocked(q+manifest.LinkSuffix))) || manifest.GuardedTarget(r.guard, q, target) || (r.ig != nil && r.ig.Match(q, false)) {
 		return "", false
 	}
 	return target, true
@@ -146,7 +146,12 @@ func (r linkRules) placeLink(root, q, target string) bool {
 		if symlink(target, tmp) != nil {
 			return false
 		}
-		if err := os.Rename(tmp, dst); err != nil {
+		// Narrow the window: something may have been saved here meanwhile.
+		err := errLinkClash
+		if r.ownLink(root, q) {
+			err = os.Rename(tmp, dst)
+		}
+		if err != nil {
 			os.Remove(tmp)
 			return false
 		}
@@ -219,6 +224,15 @@ func writeLink(c *transport.Client, root string, e manifest.Entry, r linkRules) 
 	if int64(len(content)) != e.Size {
 		return true, false, fmt.Errorf("file size differs from manifest: %s", e.Path)
 	}
+	// A guarded stub path means this box takes no part in the link: nothing is
+	// written or removed, and the entry is carried on the hub.
+	if r.guard != nil && r.guard.Blocked(e.Path) {
+		return true, true, errGuarded
+	}
+	// A leftover that is not a stub is not ours to remove.
+	if info, serr := os.Lstat(diskPath(root, e.Path)); serr == nil && !stubFile(diskPath(root, e.Path), info) {
+		return false, false, nil
+	}
 	// A local link this box does not sync stays, and the entry stays pending
 	// (unless a stub file is already here to be updated beside it).
 	if _, serr := os.Lstat(diskPath(root, e.Path)); os.IsNotExist(serr) && manifest.IsLink(root, q) && !r.ownLink(root, q) {
@@ -237,20 +251,33 @@ func writeLink(c *transport.Client, root string, e manifest.Entry, r linkRules) 
 		return false, false, nil
 	}
 	// The link now represents the entry; a leftover plain stub would shadow it.
-	// On a mount prepared for downgrade the pair is kept in step instead.
+	// On a mount prepared for downgrade the pair is written and kept instead.
 	p := diskPath(root, e.Path)
-	if info, err := os.Lstat(p); err == nil && info.Mode().IsRegular() {
-		if KeepsStubs(root) {
-			if err := atomicWrite(p, content, 0o644); err != nil {
-				return true, true, err
-			}
-			return true, false, nil
+	if KeepsStubs(root) {
+		if err := writeKeptStub(root, e.Path, content); err != nil {
+			return true, true, err
 		}
+		return true, false, nil
+	}
+	if info, err := os.Lstat(p); err == nil && info.Mode().IsRegular() {
 		if err := os.Remove(p); err != nil {
 			return true, true, err
 		}
 	}
 	return true, false, nil
+}
+
+// stubFile reports a regular file whose whole content is a stub.
+func stubFile(p string, info os.FileInfo) bool {
+	if !info.Mode().IsRegular() || info.Size() > manifest.MaxStubSize {
+		return false
+	}
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return false
+	}
+	_, ok := manifest.DecodeLink(b)
+	return ok
 }
 
 // makeWay runs before a regular file is renamed onto rel. A link there would be
@@ -308,7 +335,9 @@ func (r linkRules) convertStubs(root string, entries []manifest.Entry) (waiting 
 			}
 		} else if _, err := os.Lstat(diskPath(root, q)); os.IsNotExist(err) || (err == nil && !manifest.IsLink(root, q)) {
 			if r.placeLink(root, q, target) {
-				_ = os.Remove(p)
+				if !KeepsStubs(root) {
+					_ = os.Remove(p)
+				}
 				continue
 			}
 			waiting = append(waiting, e)
@@ -368,9 +397,12 @@ func conflictBase(rel string) (name, suffix string) {
 
 // writeConflictLink restores a captured stub as a conflict link. It reports
 // false if the copy should be written as a plain file.
-func writeConflictLink(root, cp, suffix string, data []byte) bool {
+func writeConflictLink(root, cp, suffix string, data []byte, guard *secret.Guard) bool {
 	target, ok := manifest.DecodeLink(data)
 	if suffix == "" || !ok || !manifest.SymlinksEnabled() || manifest.UnsafeLink(cp, target) != "" {
+		return false
+	}
+	if guard != nil && (guard.Blocked(cp) || guard.Blocked(cp+suffix) || manifest.GuardedTarget(guard, cp, target)) {
 		return false
 	}
 	return symlink(filepath.FromSlash(target), diskPath(root, cp)) == nil

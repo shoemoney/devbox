@@ -862,7 +862,7 @@ func (r linkRules) preserveAsConflict(root, relPath, host string, ts int64) (str
 // a path.conflict-<host>-<ts> sibling. Restore uses this to drop an uncommitted
 // local edit beside the file AFTER the restore has overwritten/deleted the
 // original — so the never-lose-a-byte guarantee holds even for a deliberate revert.
-func writeConflictCopy(root, relPath string, data []byte, host string, ts int64) (string, error) {
+func writeConflictCopy(root, relPath string, data []byte, host string, ts int64, guard *secret.Guard) (string, error) {
 	name, suffix := conflictBase(relPath)
 	if flat := flatName(root, name); flat != name {
 		name = flat // a relative link would mean something else here: keep bytes
@@ -879,7 +879,7 @@ func writeConflictCopy(root, relPath string, data []byte, host string, ts int64)
 	if err := os.MkdirAll(filepath.Dir(diskPath(root, cp)), 0o755); err != nil {
 		return "", err
 	}
-	if writeConflictLink(root, cp, suffix, data) {
+	if writeConflictLink(root, cp, suffix, data, guard) {
 		return cp, nil
 	}
 	cp += suffix

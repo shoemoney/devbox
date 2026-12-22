@@ -549,7 +549,7 @@ func restoreCmd() *cobra.Command {
 			for _, p := range res.Kept {
 				fmt.Fprintf(out, "   %s: restored on the hub; your local file was left alone (ignored or secret on this box)\n", p)
 			}
-			printUnwritten(out, res.Skipped)
+			printUnwritten(out, m.Local, guard, res.Skipped)
 			return nil
 		},
 	}
@@ -782,7 +782,7 @@ func deployCmd() *cobra.Command {
 
 			out := cmd.OutOrStdout()
 			fmt.Fprintf(out, "🚀 deployed %s -> snapshot %s (%d files) at %s [pinned]\n", share, short(res.Snapshot), res.Written, m.Local)
-			printUnwritten(out, res.Skipped)
+			printUnwritten(out, m.Local, guard, res.Skipped)
 			if !m.ReadOnly {
 				fmt.Fprintln(out, "⚠️  this is a read-write mount; local edits here are now isolated until you re-mount")
 			}
