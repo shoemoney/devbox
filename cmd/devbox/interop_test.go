@@ -15,32 +15,56 @@ import (
 	"time"
 )
 
-// TestInteropWithOldRelease runs a real old devbox binary, built from its tag,
-// against this hub and client. Opt in with DEVBOX_INTEROP=1; it needs the tag
-// in the local clone, and nothing from the network beyond Go's module cache.
-func TestInteropWithOldRelease(t *testing.T) {
-	const tag = "v2.6.3"
+// The interop tests run real binaries built from an old release's tag. Opt in
+// with DEVBOX_INTEROP=1; they need the tag in the local clone.
+const oldTag = "v2.6.3"
+
+// interop is one hub with its boxes, each with its own config dir.
+type interop struct {
+	t                      *testing.T
+	tmp, addr, data        string
+	oldBin, newBin, hubBin string
+}
+
+func (i *interop) run(dir string, env []string, name string, args ...string) string {
+	i.t.Helper()
+	cmd := exec.Command(name, args...)
+	cmd.Dir, cmd.Env = dir, append(os.Environ(), env...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		i.t.Fatalf("%s %v: %v\n%s", filepath.Base(name), args, err, out)
+	}
+	return string(out)
+}
+
+func (i *interop) box(name, bin string, args ...string) string {
+	i.t.Helper()
+	return i.run(i.tmp, []string{"XDG_CONFIG_HOME=" + filepath.Join(i.tmp, "cfg-"+name)}, bin, args...)
+}
+
+func (i *interop) join(name, bin string) {
+	i.t.Helper()
+	token := strings.TrimSpace(i.run(i.tmp, nil, i.hubBin, "token", "--data", i.data))
+	i.box(name, bin, "join", "http://"+i.addr, token)
+}
+
+// newInterop builds both client releases and starts a hub of the current code,
+// or of the old release when oldHub is set.
+func newInterop(t *testing.T, oldHub bool) *interop {
+	t.Helper()
 	if os.Getenv("DEVBOX_INTEROP") != "1" {
-		t.Skip("set DEVBOX_INTEROP=1 to run against a real " + tag)
+		t.Skip("set DEVBOX_INTEROP=1 to run against a real " + oldTag)
 	}
 	if runtime.GOOS == "windows" {
 		t.Skip("needs symlinks")
 	}
 	tmp := t.TempDir()
-	run := func(dir string, env []string, name string, args ...string) string {
-		t.Helper()
-		cmd := exec.Command(name, args...)
-		cmd.Dir, cmd.Env = dir, append(os.Environ(), env...)
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("%s %v: %v\n%s", filepath.Base(name), args, err, out)
-		}
-		return string(out)
-	}
+	i := &interop{t: t, tmp: tmp, data: filepath.Join(tmp, "data"),
+		oldBin: filepath.Join(tmp, "devbox-old"), newBin: filepath.Join(tmp, "devbox-new"), hubBin: filepath.Join(tmp, "hub")}
 
-	archive, err := exec.Command("git", "-C", "../..", "archive", "--format=tar", tag).Output()
+	archive, err := exec.Command("git", "-C", "../..", "archive", "--format=tar", oldTag).Output()
 	if err != nil {
-		t.Fatalf("git archive %s (fetch tags first): %v", tag, err)
+		t.Fatalf("git archive %s (fetch tags first): %v", oldTag, err)
 	}
 	src := filepath.Join(tmp, "old-src")
 	for r := tar.NewReader(bytes.NewReader(archive)); ; {
@@ -60,42 +84,94 @@ func TestInteropWithOldRelease(t *testing.T) {
 		}
 		writeInterop(t, filepath.Join(src, filepath.FromSlash(h.Name)), string(b))
 	}
-	oldBin, newBin, hubBin := filepath.Join(tmp, "devbox-old"), filepath.Join(tmp, "devbox-new"), filepath.Join(tmp, "hub")
-	run(src, nil, "go", "build", "-o", oldBin, "./cmd/devbox")
-	run(".", nil, "go", "build", "-o", newBin, ".")
-	run(".", nil, "go", "build", "-o", hubBin, "../devbox-hub")
+	i.run(src, nil, "go", "build", "-o", i.oldBin, "./cmd/devbox")
+	i.run(".", nil, "go", "build", "-o", i.newBin, ".")
+	if oldHub {
+		i.run(src, nil, "go", "build", "-o", i.hubBin, "./cmd/devbox-hub")
+	} else {
+		i.run(".", nil, "go", "build", "-o", i.hubBin, "../devbox-hub")
+	}
 
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	addr := l.Addr().String()
+	i.addr = l.Addr().String()
 	l.Close()
-	data := filepath.Join(tmp, "data")
-	hub := exec.Command(hubBin, "serve", "--data", data, "--listen", addr)
+	hub := exec.Command(i.hubBin, "serve", "--data", i.data, "--listen", i.addr)
 	if err := hub.Start(); err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = hub.Process.Kill(); _ = hub.Wait() }()
-	for i := 0; ; i++ {
-		c, err := net.Dial("tcp", addr)
+	t.Cleanup(func() { _ = hub.Process.Kill(); _ = hub.Wait() })
+	for n := 0; ; n++ {
+		c, err := net.Dial("tcp", i.addr)
 		if err == nil {
 			c.Close()
-			break
+			return i
 		}
-		if i > 100 {
+		if n > 100 {
 			t.Fatal(err)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+}
 
-	box := func(name, bin string, args ...string) string {
-		return run(tmp, []string{"XDG_CONFIG_HOME=" + filepath.Join(tmp, "cfg-"+name)}, bin, args...)
+// A new client against a hub that predates symlink support.
+func TestInteropOldHubNewClient(t *testing.T) {
+	i := newInterop(t, true)
+	a, b, c := filepath.Join(i.tmp, "a"), filepath.Join(i.tmp, "b"), filepath.Join(i.tmp, "c")
+	writeInterop(t, filepath.Join(a, "d", "f"), "data")
+	for link, target := range map[string]string{"tofile": "d/f", "todir": "d", "dangling": "nothing"} {
+		if err := os.Symlink(target, filepath.Join(a, link)); err != nil {
+			t.Fatal(err)
+		}
 	}
-	join := func(name, bin string) {
-		token := strings.TrimSpace(run(tmp, nil, hubBin, "token", "--data", data))
-		box(name, bin, "join", "http://"+addr, token)
+	i.join("a", i.newBin)
+	i.join("b", i.newBin)
+	i.join("c", i.oldBin)
+	i.box("a", i.newBin, "publish", a, "s")
+	i.box("b", i.newBin, "mount", "s", b)
+	i.box("c", i.oldBin, "mount", "s", c)
+	before := i.box("a", i.newBin, "log", "s", "--json")
+	for range 3 {
+		i.box("a", i.newBin, "mount", "s", a)
+		i.box("b", i.newBin, "mount", "s", b)
+		i.box("c", i.oldBin, "mount", "s", c)
 	}
+	if after := i.box("a", i.newBin, "log", "s", "--json"); after != before {
+		t.Fatalf("ping-pong:\nbefore %s\nafter %s", before, after)
+	}
+	for link, target := range map[string]string{"tofile": "d/f", "todir": "d", "dangling": "nothing"} {
+		if got, err := os.Readlink(filepath.Join(b, link)); err != nil || got != target {
+			t.Fatalf("%s -> %q (%v)", link, got, err)
+		}
+	}
+	wantInterop(t, filepath.Join(c, "tofile.devboxlink"), "devbox-symlink v1\nd/f\n")
+	// Retarget and remove through the old hub.
+	if err := os.Remove(filepath.Join(b, "tofile")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("todir/f", filepath.Join(b, "tofile")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(b, "dangling")); err != nil {
+		t.Fatal(err)
+	}
+	i.box("b", i.newBin, "mount", "s", b)
+	i.box("a", i.newBin, "mount", "s", a)
+	if got, err := os.Readlink(filepath.Join(a, "tofile")); err != nil || got != "todir/f" {
+		t.Fatalf("retarget: %q %v", got, err)
+	}
+	if _, err := os.Lstat(filepath.Join(a, "dangling")); !os.IsNotExist(err) {
+		t.Fatal("removal did not propagate")
+	}
+}
+
+// Real old and new clients against this hub, including a downgrade.
+func TestInteropWithOldRelease(t *testing.T) {
+	i := newInterop(t, false)
+	tmp, oldBin, newBin := i.tmp, i.oldBin, i.newBin
+	box, join := i.box, i.join
 	a, b := filepath.Join(tmp, "a"), filepath.Join(tmp, "b")
 	writeInterop(t, filepath.Join(a, "d", "f"), "data")
 	for link, target := range map[string]string{"tofile": "d/f", "todir": "d", "dangling": "nothing"} {
@@ -189,7 +265,7 @@ func TestInteropWithOldRelease(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(b, "tofile.devboxlink")); !os.IsNotExist(err) {
 		t.Fatal("the other old box kept the stub")
 	}
-	t.Logf("%s and this build converged; %d bytes of snapshot log unchanged over rounds", tag, len(before))
+	t.Logf("%s and this build converged; %d bytes of snapshot log unchanged over rounds", oldTag, len(before))
 }
 
 func writeInterop(t *testing.T, p, content string) {
