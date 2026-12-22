@@ -69,7 +69,8 @@ func headPaths(t *testing.T, b *box) []string {
 
 func wantNoHostile(t *testing.T, root string) {
 	t.Helper()
-	for _, p := range []string{".devbox/hooks/post-pull", "a/.DevBox./x", ".DEVBOX", "a/.devbox ", "a/b", "c", ".devbox.devboxlink", ".devbox-tmp-1", "../escape"} {
+	// A whole file: on macOS .DEVBOX is the .devbox folder that is always there.
+	for _, p := range []string{".devbox/hooks/post-pull", "a/.DevBox./x", ".DEVBOX/hooks/post-push", "a/.devbox ", "a/b", "c", ".devbox.devboxlink", ".devbox-tmp-1", "../escape"} {
 		if _, err := os.Lstat(filepath.Join(root, filepath.FromSlash(p))); err == nil {
 			t.Errorf("hostile path %q was written", p)
 		}
