@@ -347,6 +347,10 @@ func (b *serveBackup) run(ctx context.Context, o backup.Options) bool {
 	start := time.Now()
 	res, err := backup.Run(ctx, o)
 	dur := time.Since(start)
+	if err != nil && ctx.Err() != nil {
+		log.Printf("backup: stopped by shutdown after %s; it resumes on the next run", dur.Round(time.Millisecond))
+		return false
+	}
 	b.mu.Lock()
 	b.lastDur, b.lastBytes, b.lastFailed = dur, res.Bytes, err != nil
 	if err != nil {

@@ -115,3 +115,25 @@ func TestBlockedRetentionIsVisible(t *testing.T) {
 		t.Errorf("ls: %v\n%s", err, out)
 	}
 }
+
+// A backup cut short by shutdown is not a failed backup.
+func TestShutdownIsNotAFailedBackup(t *testing.T) {
+	data, dest := t.TempDir(), t.TempDir()
+	h := newTestHub(t)
+	h.serve(data)
+	d, err := backup.Open(dest, backup.S3Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := addServeBackupFlags(&cobra.Command{})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	b.run(ctx, backupOptions(data, "", false, d, 1))
+	var m bytes.Buffer
+	b.writeMetrics(&m)
+	for _, want := range []string{"devbox_backup_last_failed 0", "devbox_backup_errors_total 0"} {
+		if !strings.Contains(m.String(), want) {
+			t.Errorf("want %q in:\n%s", want, m.String())
+		}
+	}
+}
