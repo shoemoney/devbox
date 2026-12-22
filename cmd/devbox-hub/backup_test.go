@@ -304,7 +304,7 @@ func TestScheduledBackup(t *testing.T) {
 	stop()
 
 	// A recent good backup postpones the first run after a restart.
-	d, err := backup.Open(context.Background(), dest, "")
+	d, err := backup.Open(dest, backup.S3Options{})
 	if err != nil {
 		t.Fatal(err)
 	}

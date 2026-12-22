@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"os"
 	"path/filepath"
 	"sync"
 	"time"
@@ -36,9 +37,15 @@ func backupOptions(data, tsDir string, includeTS bool, dest backup.Dest, keep in
 }
 
 func backupCmd() *cobra.Command {
-	var data, endpoint, tsDir string
+	var data, tsDir string
+	var s3 backup.S3Options
 	var keep int
-	var includeTS, asJSON bool
+	var includeTS, asJSON, adopt bool
+	// Warnings go to stderr, so --json output stays parseable.
+	open := func(cmd *cobra.Command, spec string) (backup.Dest, error) {
+		s3.Warn = func(msg string) { fmt.Fprintln(cmd.ErrOrStderr(), msg) }
+		return backup.Open(spec, s3)
+	}
 	cmd := &cobra.Command{
 		Use:   "backup <dir|s3://bucket/prefix>",
 		Short: "💾 incremental backup of the DB + blobs",
@@ -48,11 +55,13 @@ The backup is NOT encrypted: it holds the hub database and your file contents.
 S3 credentials come only from the standard AWS environment or shared config.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			dest, err := backup.Open(cmd.Context(), args[0], endpoint)
+			dest, err := open(cmd, args[0])
 			if err != nil {
 				return err
 			}
-			res, err := backup.Run(cmd.Context(), backupOptions(data, tsDir, includeTS, dest, keep))
+			o := backupOptions(data, tsDir, includeTS, dest, keep)
+			o.Adopt = adopt
+			res, err := backup.Run(cmd.Context(), o)
 			if err != nil {
 				return err
 			}
@@ -61,11 +70,14 @@ S3 credentials come only from the standard AWS environment or shared config.`,
 				return printJSON(out, res)
 			}
 			fmt.Fprintf(out, "✅ backup %s: db + %d new blobs (%d already there, %d bytes written) → %s\n", res.Snapshot, res.Copied, res.Blobs-res.Copied, res.Bytes, res.Destination)
+			if res.Repaired > 0 {
+				fmt.Fprintf(out, "🩹 replaced %d damaged blob(s) at the destination. Options: 1) run `devbox-hub backup verify %s` and check that disk (recommended); 2) move to a new destination\n", res.Repaired, args[0])
+			}
 			if res.PrunedSnapshots > 0 || res.PrunedBlobs > 0 {
 				fmt.Fprintf(out, "🧹 retention: removed %d old snapshot(s), %d blob(s)\n", res.PrunedSnapshots, res.PrunedBlobs)
 			}
 			if res.PruneSkipped != "" {
-				fmt.Fprintf(out, "⚠️  retention skipped: %s. Options: 1) run `devbox-hub backup verify %s` (recommended); 2) start a new destination\n", res.PruneSkipped, args[0])
+				fmt.Fprintf(out, "⚠️  retention skipped: %s. The new snapshot is complete. Options: 1) run `devbox-hub backup ls %s` to see what is there (recommended); 2) start a new destination\n", res.PruneSkipped, args[0])
 			}
 			if res.Tailscale {
 				fmt.Fprintln(out, "🔐 includes the Tailscale identity: keep this backup as secret as the hub itself")
@@ -80,7 +92,9 @@ S3 credentials come only from the standard AWS environment or shared config.`,
 	cmd.Flags().IntVar(&keep, "keep", 7, "snapshots to keep (0 = all)")
 	cmd.Flags().BoolVar(&includeTS, "include-tailscale", false, "also back up the secret Tailscale identity directory")
 	cmd.Flags().StringVar(&tsDir, "tailscale-state-dir", "", "Tailscale identity directory (default: <data>/tailscale)")
-	cmd.PersistentFlags().StringVar(&endpoint, "s3-endpoint", "", "S3-compatible endpoint URL (R2, MinIO); default AWS")
+	cmd.Flags().BoolVar(&adopt, "adopt", false, "take over the snapshots another hub left there (after a restore), so retention applies to them")
+	cmd.PersistentFlags().StringVar(&s3.Endpoint, "s3-endpoint", "", "S3-compatible endpoint URL (R2, MinIO); default AWS")
+	cmd.PersistentFlags().BoolVar(&s3.AllowHTTP, "s3-allow-http", false, "allow a plain-HTTP S3 endpoint beyond loopback (unencrypted)")
 	cmd.PersistentFlags().BoolVar(&asJSON, "json", false, "output as JSON")
 
 	ls := &cobra.Command{
@@ -88,7 +102,7 @@ S3 credentials come only from the standard AWS environment or shared config.`,
 		Short: "list snapshots",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			dest, err := backup.Open(cmd.Context(), args[0], endpoint)
+			dest, err := open(cmd, args[0])
 			if err != nil {
 				return err
 			}
@@ -108,6 +122,8 @@ S3 credentials come only from the standard AWS environment or shared config.`,
 			}
 			for _, s := range snaps {
 				switch {
+				case s.Problem != "":
+					fmt.Fprintf(out, "%-28s PROBLEM: %s\n", s.Name, s.Problem)
 				case s.Name == backup.Legacy:
 					fmt.Fprintf(out, "%-28s old-format database (no longer updated)\n", s.Name)
 				case !s.Complete:
@@ -120,17 +136,24 @@ S3 credentials come only from the standard AWS environment or shared config.`,
 		},
 	}
 
-	var at string
+	var at, repairData string
+	var repair bool
 	verify := &cobra.Command{
 		Use:   "verify <dest>",
 		Short: "hash-check snapshots and their blobs",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			dest, err := backup.Open(cmd.Context(), args[0], endpoint)
+			dest, err := open(cmd, args[0])
 			if err != nil {
 				return err
 			}
-			checks, err := backup.Verify(cmd.Context(), dest, at)
+			var source func(string) ([]byte, error)
+			if repair {
+				if source, err = backup.HubBlobs(repairData); err != nil {
+					return err
+				}
+			}
+			checks, err := backup.Verify(cmd.Context(), dest, at, source)
 			if err != nil {
 				return err
 			}
@@ -146,7 +169,13 @@ S3 credentials come only from the standard AWS environment or shared config.`,
 					return err
 				}
 			} else {
+				if len(checks) == 0 {
+					fmt.Fprintf(out, "nothing to verify: no finished snapshot at %s. Options: 1) run `devbox-hub backup %s --data <dir>` (recommended); 2) check the destination\n", args[0], args[0])
+				}
 				for _, c := range checks {
+					if c.Repaired > 0 {
+						fmt.Fprintf(out, "🩹 %s: replaced %d damaged blob(s) from the hub\n", c.Name, c.Repaired)
+					}
 					if c.OK {
 						fmt.Fprintf(out, "✅ %s: %d blobs OK\n", c.Name, c.Blobs)
 						continue
@@ -158,12 +187,14 @@ S3 credentials come only from the standard AWS environment or shared config.`,
 				}
 			}
 			if bad > 0 {
-				return fmt.Errorf("%d snapshot(s) damaged. Options: 1) delete each corrupt blob file named above and run backup again while the hub still has it (recommended); 2) restore an intact snapshot with --at; 3) start a new destination", bad)
+				return fmt.Errorf("%d snapshot(s) damaged. Options: 1) run verify with --repair --data <hub data> while the hub still has the blobs (recommended); 2) restore an intact snapshot with --at; 3) start a new destination", bad)
 			}
 			return nil
 		},
 	}
 	verify.Flags().StringVar(&at, "at", "", "verify only this snapshot")
+	verify.Flags().BoolVar(&repair, "repair", false, "copy damaged or missing blobs again from the hub given by --data")
+	verify.Flags().StringVar(&repairData, "data", "./devbox-hub-data", "hub data directory (with --repair)")
 	cmd.AddCommand(ls, verify)
 	return cmd
 }
@@ -171,10 +202,12 @@ S3 credentials come only from the standard AWS environment or shared config.`,
 // serveBackup is `serve`'s scheduled backup.
 type serveBackup struct {
 	every             time.Duration
-	to, endpoint      string
+	to                string
+	s3                backup.S3Options
 	keep              int
 	includeTS         bool
 	firstDelay        time.Duration // wait before an overdue first run
+	retry             time.Duration // wait after a failed run, if shorter than every
 	mu                sync.Mutex
 	lastOK            time.Time
 	lastDur           time.Duration
@@ -184,17 +217,19 @@ type serveBackup struct {
 }
 
 func addServeBackupFlags(cmd *cobra.Command) *serveBackup {
-	b := &serveBackup{firstDelay: 10 * time.Second}
+	b := &serveBackup{firstDelay: 10 * time.Second, retry: 5 * time.Minute}
 	cmd.Flags().DurationVar(&b.every, "backup-every", 0, "run a scheduled backup on this interval (0 = off; e.g. 24h)")
 	cmd.Flags().StringVar(&b.to, "backup-to", "", "backup destination: directory or s3://bucket/prefix (unencrypted)")
 	cmd.Flags().IntVar(&b.keep, "backup-keep", 7, "backup snapshots to keep (0 = all)")
-	cmd.Flags().StringVar(&b.endpoint, "backup-s3-endpoint", "", "S3-compatible endpoint URL for --backup-to")
+	cmd.Flags().StringVar(&b.s3.Endpoint, "backup-s3-endpoint", "", "S3-compatible endpoint URL for --backup-to")
+	cmd.Flags().BoolVar(&b.s3.AllowHTTP, "backup-s3-allow-http", false, "allow a plain-HTTP S3 endpoint beyond loopback (unencrypted)")
 	cmd.Flags().BoolVar(&b.includeTS, "backup-include-tailscale", false, "also back up the secret Tailscale identity directory")
 	return b
 }
 
-// start launches the schedule. The returned stop cancels a running backup and
-// waits for it.
+// start launches the schedule. Bad flags fail here; a destination or credential
+// that does not work is logged, counted and retried while the hub serves. The
+// returned stop cancels a running backup and waits for it.
 func (b *serveBackup) start(ctx context.Context, srv *hub.Server, data, tsDir string, out io.Writer) (func(), error) {
 	if b.every == 0 && b.to == "" {
 		return func() {}, nil
@@ -202,9 +237,19 @@ func (b *serveBackup) start(ctx context.Context, srv *hub.Server, data, tsDir st
 	if b.every <= 0 || b.to == "" || b.keep < 0 {
 		return nil, errors.New("scheduled backup needs a positive --backup-every, a --backup-to and --backup-keep >= 0. Options: 1) set --backup-every 24h --backup-to <dest> (recommended); 2) remove both flags")
 	}
-	dest, err := backup.Open(ctx, b.to, b.endpoint)
+	b.s3.Warn = func(msg string) { fmt.Fprintln(out, msg) }
+	dest, err := backup.Open(b.to, b.s3)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("--backup-to: %w", err)
+	}
+	o := backupOptions(data, tsDir, b.includeTS, dest, b.keep)
+	if err := backup.CheckDest(dest, data, o.TailscaleDir); err != nil {
+		return nil, fmt.Errorf("--backup-to: %w", err)
+	}
+	if b.includeTS {
+		if info, err := os.Stat(o.TailscaleDir); err != nil || !info.IsDir() {
+			return nil, fmt.Errorf("--backup-include-tailscale: no Tailscale identity at %s. Options: 1) add --tailscale, or point --tailscale-state-dir at the identity (recommended); 2) remove --backup-include-tailscale", o.TailscaleDir)
+		}
 	}
 	srv.AddMetrics(b.writeMetrics)
 	ctx, cancel := context.WithCancel(ctx)
@@ -214,14 +259,19 @@ func (b *serveBackup) start(ctx context.Context, srv *hub.Server, data, tsDir st
 		wait := b.firstWait(ctx, dest)
 		fmt.Fprintf(out, "💾 scheduled backup every %s to %s (next in %s)\n", b.every, dest, wait.Round(time.Second))
 		// One goroutine runs them in turn, so runs never overlap.
-		for timer := time.NewTimer(wait); ; timer.Reset(b.every) {
+		timer := time.NewTimer(wait)
+		defer timer.Stop()
+		for {
 			select {
 			case <-ctx.Done():
-				timer.Stop()
 				return
 			case <-timer.C:
 			}
-			b.run(ctx, backupOptions(data, tsDir, b.includeTS, dest, b.keep))
+			next := b.every
+			if !b.run(ctx, o) {
+				next = min(b.every, b.retry)
+			}
+			timer.Reset(next)
 		}
 	}()
 	return func() { cancel(); <-done }, nil
@@ -249,7 +299,8 @@ func (b *serveBackup) firstWait(ctx context.Context, dest backup.Dest) time.Dura
 	return b.firstDelay
 }
 
-func (b *serveBackup) run(ctx context.Context, o backup.Options) {
+// run makes one backup and reports whether it succeeded.
+func (b *serveBackup) run(ctx context.Context, o backup.Options) bool {
 	start := time.Now()
 	res, err := backup.Run(ctx, o)
 	dur := time.Since(start)
@@ -264,12 +315,13 @@ func (b *serveBackup) run(ctx context.Context, o backup.Options) {
 	b.mu.Unlock()
 	if err != nil {
 		log.Printf("backup: FAILED after %s (%d bytes written): %v", dur.Round(time.Millisecond), res.Bytes, err)
-		return
+		return false
 	}
-	log.Printf("backup: ok snapshot=%s duration=%s bytes=%d new_blobs=%d", res.Snapshot, dur.Round(time.Millisecond), res.Bytes, res.Copied)
+	log.Printf("backup: ok snapshot=%s duration=%s bytes=%d new_blobs=%d repaired=%d", res.Snapshot, dur.Round(time.Millisecond), res.Bytes, res.Copied, res.Repaired)
 	if res.PruneSkipped != "" {
 		log.Printf("backup: retention skipped: %s", res.PruneSkipped)
 	}
+	return true
 }
 
 func (b *serveBackup) writeMetrics(w io.Writer) {

@@ -743,6 +743,7 @@ devbox-hub backup s3://my-bucket/devbox --data ./hub-data \
 
 devbox-hub backup ls /mnt/backups/devbox
 devbox-hub backup verify /mnt/backups/devbox     # re-hashes everything
+devbox-hub backup verify /mnt/backups/devbox --repair --data ./hub-data   # re-copy bad blobs from the hub
 
 # Restore into a new or empty directory, then serve it.
 devbox-hub restore /mnt/backups/devbox --data ./hub-restored       # --at <snapshot> for an older one
@@ -763,9 +764,31 @@ waits for the blob copy to finish. Each run is logged, and `/metrics` has
 `..._last_bytes`, `..._last_failed`, `devbox_backup_success_total` and
 `devbox_backup_errors_total`. For S3, use `--backup-s3-endpoint`.
 
+- **What a normal run checks:** every blob is checked for presence and size, so
+  missing or truncated files are copied again. Damage that keeps the size is
+  only found by re-reading: a run to a local directory re-hashes a rotating
+  eighth of the blobs (at least 64) and replaces bad ones, so each is re-read
+  within about eight runs. **S3 runs never read blobs back.** Run
+  `backup verify` regularly, with `--repair` to fix what it finds while the hub
+  still has the data.
 - **Destination:** a directory outside the hub's data directory, or
-  `s3://bucket/prefix`. Use one hub per destination. S3 credentials come only from
-  the standard AWS environment variables or shared config, never from flags.
+  `s3://bucket/prefix`. S3 credentials come only from the standard AWS
+  environment variables or shared config, never from flags. A database upload is
+  a single request, which S3 limits to 5 GiB.
+- **Plain HTTP:** an `http://` endpoint is refused unless it is on loopback or you
+  pass `--s3-allow-http` (`--backup-s3-allow-http` on `serve`).
+- **One hub per destination.** Each snapshot records the writing hub's id (kept in
+  `<data>/.backup-hub-id`). If another hub's snapshots are present, backups still
+  run but retention deletes nothing. A restored hub gets a new id: point it at a
+  new destination, or, if it replaces the old hub, run
+  `devbox-hub backup <dest> --data <dir> --adopt` once. Copying a data directory
+  by hand copies the id, so do not run two such copies against one destination.
+- **Locking:** on a local directory, `verify` and `restore` hold off backups and
+  retention while they read. S3 has no lock: do not restore an old snapshot
+  while a backup to the same prefix may be pruning.
+- **A broken destination** or missing credentials does not stop `serve`: the run
+  is logged, counted in the metrics and retried after five minutes (or the
+  interval, if shorter). Invalid flags stop it at startup.
 - **Snapshots:** the manifest is written last, so an interrupted run never looks
   complete. `--keep N` (default 7, `0` = all) drops older snapshots and the blobs
   nothing kept refers to. Nothing is deleted if a kept snapshot cannot be read.

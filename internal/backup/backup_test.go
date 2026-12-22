@@ -90,7 +90,7 @@ func (f *fixture) run(d Dest, keep int) Result {
 
 func open(t *testing.T, spec, endpoint string) Dest {
 	t.Helper()
-	d, err := Open(bg, spec, endpoint)
+	d, err := Open(spec, S3Options{Endpoint: endpoint})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +113,7 @@ func blobs(t *testing.T, d Dest) []string {
 
 func allOK(t *testing.T, d Dest) []Check {
 	t.Helper()
-	checks, err := Verify(bg, d, "")
+	checks, err := Verify(bg, d, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,6 +128,13 @@ func allOK(t *testing.T, d Dest) []Check {
 type failPut struct {
 	Dest
 	match string
+}
+
+func (f failPut) PutFile(ctx context.Context, key, src string) error {
+	if strings.Contains(key, f.match) {
+		return errors.New("interrupted")
+	}
+	return f.Dest.PutFile(ctx, key, src)
 }
 
 func (f failPut) Put(ctx context.Context, key string, b []byte) error {
@@ -175,7 +182,7 @@ func TestCorruptBlobs(t *testing.T) {
 	if err := d.Put(bg, key, bad); err != nil {
 		t.Fatal(err)
 	}
-	checks, err := Verify(bg, d, "")
+	checks, err := Verify(bg, d, "", nil)
 	if err != nil || checks[0].OK {
 		t.Fatalf("verify missed corruption: %v %+v", err, checks)
 	}
@@ -299,7 +306,7 @@ func TestTailscaleIsOptIn(t *testing.T) {
 	if res := f.run(d, 7); res.Tailscale {
 		t.Fatal("included by default")
 	}
-	if keys, _ := d.List(bg, "snapshots/"); len(keys) != 2 {
+	if keys, _ := d.List(bg, "snapshots/"); len(keys) != 3 {
 		t.Fatalf("keys %v", keys)
 	}
 	res, err := Run(bg, Options{DataDir: f.data, Dest: d, TailscaleDir: ts})
@@ -437,7 +444,7 @@ func TestS3BackupRestore(t *testing.T) {
 	}
 	t.Setenv("AWS_ACCESS_KEY_ID", "")
 	t.Setenv("AWS_SECRET_ACCESS_KEY", "")
-	if _, err := Open(bg, "s3://bucket", srv.URL); err == nil {
+	if _, err := List(bg, open(t, "s3://bucket", srv.URL)); err == nil {
 		t.Error("opened without credentials")
 	}
 }

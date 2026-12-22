@@ -4,14 +4,26 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/shoemoney/devbox/internal/backup"
 )
 
+// liveHubDir reports whether dir is in use as a hub data directory. A -wal file
+// covers hubs too old to take the serve lock: copying the database alone would
+// drop their latest commits.
+func liveHubDir(dir string) bool {
+	_, err := os.Stat(filepath.Join(dir, "devbox-hub.db-wal"))
+	return err == nil || hubRunning(dir)
+}
+
 func restoreCmd() *cobra.Command {
-	var data, at, endpoint string
+	var data, at string
+	var s3 backup.S3Options
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "restore <dir|s3://bucket/prefix> --data <newdir>",
@@ -24,7 +36,11 @@ func restoreCmd() *cobra.Command {
 			if hubRunning(data) {
 				return fmt.Errorf("a hub is running on %s. Options: 1) restore into a new directory (recommended); 2) stop that hub and move its directory aside", data)
 			}
-			dest, err := backup.Open(cmd.Context(), args[0], endpoint)
+			if !strings.HasPrefix(args[0], "s3://") && liveHubDir(args[0]) {
+				return fmt.Errorf("%s is the data directory of a hub that is running or did not shut down cleanly, not a backup. Options: 1) run `devbox-hub backup <dest> --data %s` and restore from <dest> (recommended); 2) stop that hub cleanly first", args[0], args[0])
+			}
+			s3.Warn = func(msg string) { fmt.Fprintln(cmd.ErrOrStderr(), msg) }
+			dest, err := backup.Open(args[0], s3)
 			if err != nil {
 				return err
 			}
@@ -60,7 +76,8 @@ func restoreCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&data, "data", "", "new or empty hub data directory to restore into")
 	cmd.Flags().StringVar(&at, "at", "", "snapshot name from `backup ls` (default: newest)")
-	cmd.Flags().StringVar(&endpoint, "s3-endpoint", "", "S3-compatible endpoint URL (R2, MinIO); default AWS")
+	cmd.Flags().StringVar(&s3.Endpoint, "s3-endpoint", "", "S3-compatible endpoint URL (R2, MinIO); default AWS")
+	cmd.Flags().BoolVar(&s3.AllowHTTP, "s3-allow-http", false, "allow a plain-HTTP S3 endpoint beyond loopback (unencrypted)")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "output as JSON")
 	return cmd
 }

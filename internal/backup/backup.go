@@ -7,7 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
@@ -24,6 +24,9 @@ import (
 const (
 	dbName       = "devbox-hub.db"
 	manifestName = "manifest.json"
+	ownerName    = "hub"
+	cursorKey    = ".scrub-cursor"
+	tmpPattern   = ".backup-tmp-*"
 	// Legacy names the database an old-format backup keeps at the top level.
 	Legacy     = "legacy"
 	nameLayout = "20060102T150405.000000000Z"
@@ -31,8 +34,15 @@ const (
 	staleAfter = 24 * time.Hour
 )
 
-// ErrBusy means another backup holds the lock.
-var ErrBusy = errors.New("another backup is running; options: 1) wait for it to finish (recommended); 2) use a different destination and data directory")
+// A local run re-hashes 1/scrubShare of the blobs already there, and at least
+// scrubMin, so every blob is re-read within about scrubShare runs.
+var (
+	scrubShare = 8
+	scrubMin   = 64
+)
+
+// ErrBusy means another process holds a backup lock.
+var ErrBusy = errors.New("a backup, verify or restore is using this destination or data directory; options: 1) wait for it to finish (recommended); 2) use a different destination")
 
 type fileInfo struct {
 	Path   string `json:"path,omitempty"`
@@ -42,6 +52,7 @@ type fileInfo struct {
 
 type snapshotManifest struct {
 	Format    int        `json:"format"`
+	HubID     string     `json:"hub_id"`
 	CreatedAt time.Time  `json:"created_at"`
 	DB        fileInfo   `json:"db"`
 	Blobs     int        `json:"blobs"`
@@ -59,18 +70,23 @@ type Options struct {
 	TailscaleDir string
 	// Lock excludes gc while the database snapshot and its blobs are copied.
 	Lock func() (func(), error)
+	// Adopt treats snapshots other hubs left at Dest as this hub's from now on.
+	Adopt bool
 }
 
 // Result describes a finished backup.
 type Result struct {
-	Snapshot        string `json:"snapshot"`
-	Destination     string `json:"destination"`
-	Blobs           int    `json:"blobs"`
-	Copied          int    `json:"copied"`
-	Bytes           int64  `json:"bytes"`
-	PrunedSnapshots int    `json:"pruned_snapshots"`
-	PrunedBlobs     int    `json:"pruned_blobs"`
-	Tailscale       bool   `json:"tailscale"`
+	Snapshot    string `json:"snapshot"`
+	Destination string `json:"destination"`
+	Blobs       int    `json:"blobs"`
+	Copied      int    `json:"copied"`
+	// Checked blobs were re-hashed at the destination; Repaired ones were bad.
+	Checked         int   `json:"checked"`
+	Repaired        int   `json:"repaired"`
+	Bytes           int64 `json:"bytes"`
+	PrunedSnapshots int   `json:"pruned_snapshots"`
+	PrunedBlobs     int   `json:"pruned_blobs"`
+	Tailscale       bool  `json:"tailscale"`
 	// PruneSkipped explains why retention did nothing although it was due.
 	PruneSkipped string `json:"prune_skipped,omitempty"`
 }
@@ -78,6 +94,17 @@ type Result struct {
 func sha(b []byte) string {
 	s := sha256.Sum256(b)
 	return hex.EncodeToString(s[:])
+}
+
+func shaFile(p string) (string, int64, error) {
+	f, err := os.Open(p)
+	if err != nil {
+		return "", 0, err
+	}
+	defer f.Close()
+	h := sha256.New()
+	n, err := io.Copy(h, f)
+	return hex.EncodeToString(h.Sum(nil)), n, err
 }
 
 func validHash(h string) bool {
@@ -106,19 +133,47 @@ func getBlob(ctx context.Context, d Dest, h string) ([]byte, error) {
 	return b, nil
 }
 
+// HubBlobs returns a hash-verified reader of a hub data directory's blobs.
+func HubBlobs(dataDir string) (func(string) ([]byte, error), error) {
+	if _, err := os.Stat(filepath.Join(dataDir, dbName)); err != nil {
+		return nil, fmt.Errorf("no hub database in %s; options: 1) pass --data with the hub's data directory (recommended); 2) restore from another snapshot instead", dataDir)
+	}
+	src, err := blobstore.NewDisk(filepath.Join(dataDir, "blobs"))
+	if err != nil {
+		return nil, err
+	}
+	return func(h string) ([]byte, error) {
+		b, err := src.Get(h)
+		if err == nil && chunk.Hash(b) != h {
+			err = errors.New("corrupt (hash mismatch)")
+		}
+		if err != nil {
+			return nil, fmt.Errorf("hub blob %s: %w", h, err)
+		}
+		return b, nil
+	}, nil
+}
+
 // snapshotIDs lists the snapshot (manifest blob) ids a database file refers to.
 // It works on a private copy: opening a database may migrate it.
-func snapshotIDs(db []byte) ([]string, error) {
-	if !strings.HasPrefix(string(db), "SQLite format 3\x00") {
+func snapshotIDs(db, dir string) ([]string, error) {
+	f, err := os.Open(db)
+	if err != nil {
+		return nil, err
+	}
+	header := make([]byte, 16)
+	_, err = io.ReadFull(f, header)
+	f.Close()
+	if err != nil || string(header) != "SQLite format 3\x00" {
 		return nil, errors.New("not a SQLite database")
 	}
-	tmp, err := os.MkdirTemp("", "devbox-backup-*")
+	tmp, err := os.MkdirTemp(dir, "open-*")
 	if err != nil {
 		return nil, err
 	}
 	defer os.RemoveAll(tmp)
 	p := filepath.Join(tmp, dbName)
-	if err := os.WriteFile(p, db, 0o600); err != nil {
+	if err := copyFile(p, db); err != nil {
 		return nil, err
 	}
 	m, err := meta.Open(p)
@@ -178,6 +233,8 @@ func within(dir, p string) bool {
 	return err == nil && (rel == "." || filepath.IsLocal(rel))
 }
 
+func overlaps(a, b string) bool { return within(a, b) || within(b, a) }
+
 func resolve(p string) string {
 	p, err := filepath.Abs(p)
 	if err != nil {
@@ -197,6 +254,24 @@ func resolve(p string) string {
 	}
 }
 
+// CheckDest rejects a local destination that overlaps the hub it backs up:
+// retention deletes blobs under it.
+func CheckDest(d Dest, dataDir, tailscaleDir string) error {
+	l, ok := d.(localDest)
+	if !ok {
+		return nil
+	}
+	_, lockErr := os.Stat(filepath.Join(l.root, ".lock"))
+	_, serveErr := os.Stat(filepath.Join(l.root, ".serve.lock"))
+	if overlaps(dataDir, l.root) || lockErr == nil || serveErr == nil {
+		return fmt.Errorf("destination %s overlaps a hub data directory; options: 1) use a directory outside it, ideally on another disk (recommended); 2) use s3://bucket/prefix", l.root)
+	}
+	if tailscaleDir != "" && overlaps(tailscaleDir, l.root) {
+		return fmt.Errorf("destination %s overlaps the Tailscale identity directory %s; options: 1) use a directory outside it (recommended); 2) use s3://bucket/prefix", l.root, tailscaleDir)
+	}
+	return nil
+}
+
 // Run makes one incremental backup and then applies retention.
 func Run(ctx context.Context, o Options) (Result, error) {
 	res := Result{Destination: o.Dest.String()}
@@ -209,13 +284,10 @@ func Run(ctx context.Context, o Options) (Result, error) {
 	if _, err := os.Stat(dbPath); err != nil {
 		return res, fmt.Errorf("no hub database at %s; options: 1) pass --data with the hub's data directory (recommended); 2) start the hub once to create it", dbPath)
 	}
+	if err := CheckDest(o.Dest, o.DataDir, o.TailscaleDir); err != nil {
+		return res, err
+	}
 	if l, ok := o.Dest.(localDest); ok {
-		// Retention deletes blobs under the destination: it must never be the hub.
-		_, lockErr := os.Stat(filepath.Join(l.root, ".lock"))
-		_, serveErr := os.Stat(filepath.Join(l.root, ".serve.lock"))
-		if within(o.DataDir, l.root) || within(l.root, o.DataDir) || lockErr == nil || serveErr == nil {
-			return res, fmt.Errorf("destination %s overlaps a hub data directory; options: 1) use a directory outside it, ideally on another disk (recommended); 2) use s3://bucket/prefix", l.root)
-		}
 		release, err := lockDir(l.root, ".backup.lock")
 		if err != nil {
 			return res, err
@@ -229,10 +301,44 @@ func Run(ctx context.Context, o Options) (Result, error) {
 	}
 	defer releaseData()
 
+	owners, err := hubIDs(o.DataDir)
+	if err != nil {
+		return res, err
+	}
+	if o.Adopt {
+		snaps, err := List(ctx, o.Dest)
+		if err != nil {
+			return res, err
+		}
+		for _, s := range snaps {
+			if s.HubID != "" && !slices.Contains(owners, s.HubID) {
+				owners = append(owners, s.HubID)
+			}
+		}
+		if err := writeHubIDs(o.DataDir, owners); err != nil {
+			return res, err
+		}
+	}
+	// Temp files live beside the database, not in a possibly RAM-backed /tmp.
+	if stale, err := filepath.Glob(filepath.Join(o.DataDir, tmpPattern)); err == nil {
+		for _, p := range stale {
+			_ = os.RemoveAll(p) // left by a crash; we hold the only run lock
+		}
+	}
+	tmp, err := os.MkdirTemp(o.DataDir, tmpPattern)
+	if err != nil {
+		return res, err
+	}
+	defer os.RemoveAll(tmp)
+
 	now := time.Now().UTC()
 	res.Snapshot = now.Format(nameLayout)
-	sm := snapshotManifest{Format: 1, CreatedAt: now}
-	db, local, err := copyState(ctx, o, &res, &sm)
+	sm := snapshotManifest{Format: 1, HubID: owners[0], CreatedAt: now}
+	// First write: even an unfinished snapshot says whose it is.
+	if err := o.Dest.Put(ctx, snapKey(res.Snapshot, ownerName), []byte(owners[0])); err != nil {
+		return res, err
+	}
+	db, local, err := copyState(ctx, o, tmp, &res, &sm)
 	if err != nil {
 		return res, err
 	}
@@ -241,11 +347,15 @@ func Run(ctx context.Context, o Options) (Result, error) {
 			return res, err
 		}
 	}
-	if err := o.Dest.Put(ctx, snapKey(res.Snapshot, dbName), db); err != nil {
+	sum, size, err := shaFile(db)
+	if err != nil {
 		return res, err
 	}
-	res.Bytes += int64(len(db))
-	sm.DB = fileInfo{Size: int64(len(db)), SHA256: sha(db)}
+	if err := o.Dest.PutFile(ctx, snapKey(res.Snapshot, dbName), db); err != nil {
+		return res, err
+	}
+	res.Bytes += size
+	sm.DB = fileInfo{Size: size, SHA256: sum}
 	mb, err := json.MarshalIndent(sm, "", "  ")
 	if err != nil {
 		return res, err
@@ -255,7 +365,7 @@ func Run(ctx context.Context, o Options) (Result, error) {
 		return res, err
 	}
 	if o.Keep > 0 {
-		if err := prune(ctx, o.Dest, o.Keep, local, &res); err != nil {
+		if err := prune(ctx, o.Dest, o.Keep, owners, tmp, local, &res); err != nil {
 			// The backup itself is complete; say so instead of failing it.
 			res.PruneSkipped = err.Error()
 		}
@@ -263,62 +373,42 @@ func Run(ctx context.Context, o Options) (Result, error) {
 	return res, nil
 }
 
-// copyState snapshots the database and copies the blobs it references that the
-// destination lacks. The data lock keeps gc from removing any of them meanwhile;
-// pushes are not blocked.
-// It also returns a verified reader for the hub's own blobs, which retention uses
-// to avoid downloading manifests it already has.
-func copyState(ctx context.Context, o Options, res *Result, sm *snapshotManifest) ([]byte, func(string) ([]byte, error), error) {
+// copyState snapshots the database into tmp and copies the blobs it references
+// that the destination lacks. The data lock keeps gc from removing any of them
+// meanwhile; pushes are not blocked. It also returns a verified reader for the
+// hub's own blobs, which retention uses to avoid downloading manifests.
+func copyState(ctx context.Context, o Options, tmp string, res *Result, sm *snapshotManifest) (string, func(string) ([]byte, error), error) {
+	fail := func(err error) (string, func(string) ([]byte, error), error) { return "", nil, err }
 	if o.Lock != nil {
 		release, err := o.Lock()
 		if err != nil {
-			return nil, nil, err
+			return fail(err)
 		}
 		defer release()
 	}
-	tmp, err := os.MkdirTemp("", "devbox-backup-*")
-	if err != nil {
-		return nil, nil, err
-	}
-	defer os.RemoveAll(tmp)
 	// A separate handle: VACUUM INTO reads under WAL while the serving handle
 	// keeps committing pushes.
 	live, err := meta.Open(filepath.Join(o.DataDir, dbName))
 	if err != nil {
-		return nil, nil, err
+		return fail(err)
 	}
-	copyPath := filepath.Join(tmp, dbName)
-	err = live.BackupTo(copyPath)
+	db := filepath.Join(tmp, dbName)
+	err = live.BackupTo(db)
 	live.Close()
 	if err != nil {
-		return nil, nil, fmt.Errorf("snapshot database: %w", err)
+		return fail(fmt.Errorf("snapshot database: %w", err))
 	}
-	db, err := os.ReadFile(copyPath)
+	ids, err := snapshotIDs(db, tmp)
 	if err != nil {
-		return nil, nil, err
-	}
-	ids, err := snapshotIDs(db)
-	if err != nil {
-		return nil, nil, fmt.Errorf("read database snapshot: %w", err)
+		return fail(fmt.Errorf("read database snapshot: %w", err))
 	}
 	have, err := o.Dest.List(ctx, "blobs/")
 	if err != nil {
-		return nil, nil, err
+		return fail(err)
 	}
-	src, err := blobstore.NewDisk(filepath.Join(o.DataDir, "blobs"))
+	source, err := HubBlobs(o.DataDir)
 	if err != nil {
-		return nil, nil, err
-	}
-	// source reads a blob from the hub and verifies it before it is trusted.
-	source := func(h string) ([]byte, error) {
-		b, err := src.Get(h)
-		if err == nil && chunk.Hash(b) != h {
-			err = errors.New("corrupt (hash mismatch)")
-		}
-		if err != nil {
-			return nil, fmt.Errorf("hub blob %s: %w", h, err)
-		}
-		return b, nil
+		return fail(err)
 	}
 	refs, err := references(ids, func(h string) ([]byte, error) {
 		b, err := source(h)
@@ -330,38 +420,83 @@ func copyState(ctx context.Context, o Options, res *Result, sm *snapshotManifest
 		return b, err
 	})
 	if err != nil {
-		return nil, nil, sourceError(err)
+		return fail(sourceError(err))
 	}
+	// put copies one blob from the hub.
+	put := func(h string) (int64, error) {
+		b, err := source(h)
+		if err != nil {
+			return 0, sourceError(err)
+		}
+		if err := o.Dest.Put(ctx, blobKey(h), b); err != nil {
+			return 0, err
+		}
+		res.Bytes += int64(len(b))
+		return int64(len(b)), nil
+	}
+	var present []string // already there with the right size
 	for _, h := range refs {
 		if err := ctx.Err(); err != nil {
-			return nil, nil, err
+			return fail(err)
 		}
-		key := blobKey(h)
-		size, present := have[key]
+		size, ok := have[blobKey(h)]
 		info, statErr := os.Stat(filepath.Join(o.DataDir, "blobs", h[:2], h))
 		switch {
-		case statErr == nil && present && size == info.Size():
-		case statErr != nil && present:
+		case statErr == nil && ok && size == info.Size():
+			present = append(present, h)
+		case statErr != nil && ok:
 			// Gone from the hub: the destination copy stands in if it verifies.
 			if _, err := getBlob(ctx, o.Dest, h); err != nil {
-				return nil, nil, sourceError(err)
+				return fail(sourceError(err))
 			}
 		default:
-			b, err := source(h)
-			if err != nil {
-				return nil, nil, sourceError(err)
+			if size, err = put(h); err != nil {
+				return fail(err)
 			}
-			if err := o.Dest.Put(ctx, key, b); err != nil {
-				return nil, nil, err
-			}
-			size = int64(len(b))
 			res.Copied++
-			res.Bytes += size
 		}
 		sm.BlobBytes += size
 	}
 	res.Blobs, sm.Blobs = len(refs), len(refs)
+	if _, ok := o.Dest.(localDest); ok {
+		if err := scrub(ctx, o.Dest, present, put, res); err != nil {
+			return fail(err)
+		}
+	}
 	return db, source, nil
+}
+
+// scrub re-hashes the next share of the blobs the size check accepted, which is
+// the only way to notice same-size damage, and copies bad ones again. Remote
+// destinations skip it: reading blobs back would cost what incremental saves.
+func scrub(ctx context.Context, d Dest, present []string, put func(string) (int64, error), res *Result) error {
+	if len(present) == 0 {
+		return nil
+	}
+	last, err := d.Get(ctx, cursorKey)
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return err
+	}
+	start, found := slices.BinarySearch(present, string(last))
+	if found {
+		start++
+	}
+	n := min(len(present), max(scrubMin, (len(present)+scrubShare-1)/scrubShare))
+	var h string
+	for i := range n {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		h = present[(start+i)%len(present)]
+		res.Checked++
+		if _, err := getBlob(ctx, d, h); err != nil {
+			if _, err := put(h); err != nil {
+				return err
+			}
+			res.Repaired++
+		}
+	}
+	return d.Put(ctx, cursorKey, []byte(h))
 }
 
 func sourceError(err error) error {
@@ -369,22 +504,11 @@ func sourceError(err error) error {
 }
 
 func copyTailscale(ctx context.Context, o Options, res *Result, sm *snapshotManifest) error {
-	err := filepath.WalkDir(o.TailscaleDir, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if !d.Type().IsRegular() {
-			return nil
-		}
-		rel, err := filepath.Rel(o.TailscaleDir, p)
-		if err != nil {
-			return err
-		}
+	err := walkFiles(o.TailscaleDir, "", 0, func(rel, p string, _ int64) error {
 		b, err := os.ReadFile(p)
 		if err != nil {
 			return err
 		}
-		rel = filepath.ToSlash(rel)
 		if err := o.Dest.Put(ctx, snapKey(res.Snapshot, "tailscale/"+rel), b); err != nil {
 			return err
 		}
@@ -393,8 +517,11 @@ func copyTailscale(ctx context.Context, o Options, res *Result, sm *snapshotMani
 		res.Tailscale = true
 		return nil
 	})
+	if err == nil && !res.Tailscale {
+		err = fmt.Errorf("%s holds no identity files", o.TailscaleDir)
+	}
 	if err != nil {
-		return fmt.Errorf("copy Tailscale identity: %w; options: 1) run backup as the hub's user (recommended); 2) drop --include-tailscale and re-join after restore", err)
+		return fmt.Errorf("copy Tailscale identity: %w; options: 1) point --tailscale-state-dir at the hub's identity and run as the hub's user (recommended); 2) drop --include-tailscale and re-join after restore", err)
 	}
 	return nil
 }
@@ -402,13 +529,15 @@ func copyTailscale(ctx context.Context, o Options, res *Result, sm *snapshotMani
 // Snapshot describes one entry at a destination.
 type Snapshot struct {
 	Name      string    `json:"name"`
+	HubID     string    `json:"hub_id,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 	Complete  bool      `json:"complete"`
 	Blobs     int       `json:"blobs"`
 	BlobBytes int64     `json:"blob_bytes"`
 	Tailscale bool      `json:"tailscale"`
-	manifest  snapshotManifest
-	problem   error
+	// Problem is set when a manifest exists but cannot be used.
+	Problem  string `json:"problem,omitempty"`
+	manifest snapshotManifest
 }
 
 // List returns the destination's snapshots, oldest first; an old-format
@@ -442,51 +571,73 @@ func List(ctx context.Context, d Dest) ([]Snapshot, error) {
 		s := Snapshot{Name: name}
 		s.CreatedAt, _ = time.Parse(nameLayout, name)
 		if _, ok := objs[snapKey(name, manifestName)]; ok {
-			s.Complete = true
 			b, err := d.Get(ctx, snapKey(name, manifestName))
 			if err != nil {
 				return nil, err
 			}
-			if err := json.Unmarshal(b, &s.manifest); err != nil || s.manifest.Format != 1 {
-				s.problem = fmt.Errorf("unreadable manifest (%v, format %d)", err, s.manifest.Format)
+			var m snapshotManifest
+			switch err := json.Unmarshal(b, &m); {
+			case err != nil:
+				s.Problem = "unreadable manifest: " + err.Error()
+			case m.Format != 1:
+				s.Problem = fmt.Sprintf("unknown manifest format %d (written by a newer devbox?)", m.Format)
+			default:
+				s.Complete, s.manifest, s.HubID = true, m, m.HubID
+				s.Blobs, s.BlobBytes, s.Tailscale = m.Blobs, m.BlobBytes, len(m.Tailscale) > 0
 			}
-			s.Blobs, s.BlobBytes, s.Tailscale = s.manifest.Blobs, s.manifest.BlobBytes, len(s.manifest.Tailscale) > 0
+		} else if _, ok := objs[snapKey(name, ownerName)]; ok {
+			b, err := d.Get(ctx, snapKey(name, ownerName))
+			if err != nil {
+				return nil, err
+			}
+			s.HubID = strings.TrimSpace(string(b))
 		}
 		out = append(out, s)
 	}
 	return out, nil
 }
 
-// load reads a snapshot's database, checked against its manifest, and its blob
-// references.
-func load(ctx context.Context, d Dest, s Snapshot, read func(string) ([]byte, error)) (db []byte, refs []string, err error) {
-	if s.problem != nil {
-		return nil, nil, s.problem
+// load downloads a snapshot's database into dir, checks it against the
+// manifest, and returns its path and blob references.
+func load(ctx context.Context, d Dest, s Snapshot, dir string, read func(string) ([]byte, error)) (db string, refs []string, err error) {
+	db = filepath.Join(dir, "load-"+dbName)
+	if err := d.GetFile(ctx, snapKey(s.Name, dbName), db); err != nil {
+		return "", nil, fmt.Errorf("database: %w", err)
 	}
-	db, err = d.Get(ctx, snapKey(s.Name, dbName))
+	if s.Name != Legacy {
+		sum, _, err := shaFile(db)
+		if err != nil {
+			return "", nil, err
+		}
+		if sum != s.manifest.DB.SHA256 {
+			return "", nil, errors.New("database: corrupt (checksum mismatch)")
+		}
+	}
+	ids, err := snapshotIDs(db, dir)
 	if err != nil {
-		return nil, nil, fmt.Errorf("database: %w", err)
-	}
-	if s.Name != Legacy && sha(db) != s.manifest.DB.SHA256 {
-		return nil, nil, errors.New("database: corrupt (checksum mismatch)")
-	}
-	ids, err := snapshotIDs(db)
-	if err != nil {
-		return nil, nil, fmt.Errorf("database: %w", err)
+		return "", nil, fmt.Errorf("database: %w", err)
 	}
 	refs, err = references(ids, read)
 	return db, refs, err
 }
 
 // prune drops snapshots beyond keep, then blobs no remaining snapshot needs.
-// It deletes nothing unless every kept database could be read.
-func prune(ctx context.Context, d Dest, keep int, local func(string) ([]byte, error), res *Result) error {
+// It deletes nothing unless every kept database could be read and every snapshot
+// belongs to this hub.
+func prune(ctx context.Context, d Dest, keep int, owners []string, tmp string, local func(string) ([]byte, error), res *Result) error {
 	all, err := List(ctx, d)
 	if err != nil {
 		return err
 	}
 	var complete, drop, kept []Snapshot
 	for _, s := range all {
+		if s.Problem != "" {
+			return fmt.Errorf("nothing pruned: snapshot %s has an %s", s.Name, s.Problem)
+		}
+		// An unfinished snapshot with no id wrote nothing but that file's temp.
+		if s.Name != Legacy && (s.Complete || s.HubID != "") && !slices.Contains(owners, s.HubID) {
+			return fmt.Errorf("nothing pruned: snapshot %s was written by a different hub, and retention would delete its backups. If this hub replaced that one (restored from it), run `devbox-hub backup %s --data <dir> --adopt` once; otherwise give each hub its own destination", s.Name, d)
+		}
 		switch {
 		case s.Name == Legacy:
 			kept = append(kept, s) // never deleted automatically
@@ -504,26 +655,24 @@ func prune(ctx context.Context, d Dest, keep int, local func(string) ([]byte, er
 		return nil
 	}
 	kept = append(kept, complete...)
+	cache := map[string][]byte{}
 	// Blobs are content-addressed, so a verified hub copy equals the stored one.
 	read := func(h string) ([]byte, error) {
-		if b, err := local(h); err == nil {
+		if b, ok := cache[h]; ok {
 			return b, nil
 		}
-		return getBlob(ctx, d, h)
+		b, err := local(h)
+		if err != nil {
+			b, err = getBlob(ctx, d, h)
+		}
+		if err == nil {
+			cache[h] = b
+		}
+		return b, err
 	}
-	cache := map[string][]byte{}
 	live := map[string]bool{}
 	for _, s := range kept {
-		_, refs, err := load(ctx, d, s, func(h string) ([]byte, error) {
-			if b, ok := cache[h]; ok {
-				return b, nil
-			}
-			b, err := read(h)
-			if err == nil {
-				cache[h] = b
-			}
-			return b, err
-		})
+		_, refs, err := load(ctx, d, s, tmp, read)
 		if err != nil {
 			return fmt.Errorf("nothing pruned: kept snapshot %s is unreadable: %w", s.Name, err)
 		}
@@ -536,15 +685,24 @@ func prune(ctx context.Context, d Dest, keep int, local func(string) ([]byte, er
 		if err != nil {
 			return err
 		}
-		// The manifest goes first so a half-pruned snapshot never looks complete.
-		m := snapKey(s.Name, manifestName)
-		if _, ok := files[m]; ok {
-			if err := d.Delete(ctx, m); err != nil {
-				return err
+		// The manifest goes first so a half-pruned snapshot never looks complete;
+		// the owner file goes last so it never looks ownerless.
+		m, o := snapKey(s.Name, manifestName), snapKey(s.Name, ownerName)
+		rank := func(k string) int {
+			switch k {
+			case m:
+				return 0
+			case o:
+				return 2
 			}
-			delete(files, m)
+			return 1
 		}
-		for key := range files {
+		keys := make([]string, 0, len(files))
+		for k := range files {
+			keys = append(keys, k)
+		}
+		slices.SortFunc(keys, func(a, b string) int { return rank(a) - rank(b) })
+		for _, key := range keys {
 			if err := d.Delete(ctx, key); err != nil {
 				return err
 			}
