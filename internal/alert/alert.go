@@ -103,6 +103,7 @@ type Config struct {
 	Webhooks      int
 	IgnoreDevices []string // id, id prefix (8+ characters) or name
 	IgnoreKinds   []string
+	HideFileNames bool // replace a mount's error text, which can name files, with its general reason
 
 	Now       func() time.Time
 	Devices   func() ([]Device, error)
@@ -251,7 +252,7 @@ func (a *Alerter) apply(device string, b *box, r proto.HealthReport, now time.Ti
 			m.fails, m.oks, m.counted = m.fails+1, 0, now
 			if m.fails >= failReports {
 				a.raise(Incident{ID: id, Kind: KindMount, Device: device, Share: mh.Share, Subpath: mh.Subpath,
-					Message: fmt.Sprintf("cannot sync %s: %s", label(mh.Share, mh.Subpath), Clean(mh.Error, proto.MaxHealthError))})
+					Message: fmt.Sprintf("cannot sync %s: %s", label(mh.Share, mh.Subpath), a.detail(mh.Error))})
 			}
 		case mh.LastSync > 0:
 			m.fails, m.oks, m.counted = 0, m.oks+1, now
@@ -260,6 +261,38 @@ func (a *Alerter) apply(device string, b *box, r proto.HealthReport, now time.Ti
 			}
 		}
 	}
+}
+
+// reasons are the only error text shown when file names are hidden. Picking
+// from a fixed list cannot leak a name, unlike trying to cut names out.
+var reasons = []struct{ find, show string }{
+	{"permission denied", "permission denied"},
+	{"access is denied", "permission denied"},
+	{"no space left", "no space left on device"},
+	{"not enough space", "no space left on device"},
+	{"read-only file system", "read-only file system"},
+	{"name too long", "a name is too long"},
+	{"too many open files", "too many open files"},
+	{"no such file", "a file or folder is missing"},
+	{"cannot find the", "a file or folder is missing"},
+	{"connection refused", "the hub refused the connection"},
+	{"timeout", "the hub did not answer in time"},
+	{"deadline exceeded", "the hub did not answer in time"},
+	{"(status 401)", "the hub rejected the box's login"},
+	{"(status 403)", "the hub refused access"},
+}
+
+func (a *Alerter) detail(msg string) string {
+	if !a.cfg.HideFileNames {
+		return Clean(msg, proto.MaxHealthError)
+	}
+	lower := strings.ToLower(msg)
+	for _, r := range reasons {
+		if strings.Contains(lower, r.find) {
+			return r.show + " (file names hidden)"
+		}
+	}
+	return "sync error (file names hidden)"
 }
 
 // applyDisk raises at once and recovers, like a mount, after two good reports.

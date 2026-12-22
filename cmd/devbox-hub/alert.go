@@ -69,11 +69,11 @@ func (o *alertOptions) parse() error {
 
 // start wires the alerter into the hub and runs it until ctx ends. It runs
 // without webhooks too, for /api/alerts and /metrics.
-func (o *alertOptions) start(ctx context.Context, srv *hub.Server, d *dashboard.Dashboard, db *meta.DB, data string, logw io.Writer) {
+func (o *alertOptions) start(ctx context.Context, srv *hub.Server, d *dashboard.Dashboard, db *meta.DB, data string, logw io.Writer, hideFileNames bool) {
 	logf := func(f string, a ...any) { fmt.Fprintf(logw, f+"\n", a...) }
 	cfg := alert.Config{
 		OfflineAfter: o.offlineAfter, DiskMin: o.diskMB << 20, Webhooks: len(o.hooks),
-		IgnoreDevices: o.ignoreDevices, IgnoreKinds: o.ignoreKinds,
+		IgnoreDevices: o.ignoreDevices, IgnoreKinds: o.ignoreKinds, HideFileNames: hideFileNames,
 		Connected: srv.StreamingDevices,
 		HubFree:   func() (uint64, bool) { return alert.FreeBytes(data) },
 		Devices: func() ([]alert.Device, error) {

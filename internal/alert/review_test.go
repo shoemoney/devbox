@@ -1,8 +1,10 @@
 package alert
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -139,5 +141,28 @@ func TestFlappingDiskDoesNotEvictHistory(t *testing.T) {
 	s := r.a.Snapshot()
 	if len(s.Recent) != 1 || s.Recent[0].Kind != KindHubDisk {
 		t.Fatalf("recent holds %d entries", len(s.Recent))
+	}
+}
+
+func TestHiddenFileNames(t *testing.T) {
+	for in, want := range map[string]string{
+		"open <mount>/secret-plan.txt: permission denied":    "permission denied",
+		"read secret-plan/notes.md: no space left on device": "no space left on device",
+		"secret-plan.txt vanished":                           "sync error",
+	} {
+		r := newRig(t, func(c *Config) { c.HideFileNames = true })
+		r.run(5 * time.Minute)
+		r.reports(5, a, proto.HealthReport{Mounts: []proto.MountHealth{{Share: "work", Error: in}}})
+		r.expect(EventAlert)
+		title, body := Text(r.sent[0])
+		api, _ := json.Marshal(r.a.Snapshot())
+		for _, out := range []string{title, body, string(api)} {
+			if strings.Contains(out, "secret-plan") {
+				t.Fatalf("file name shown: %s", out)
+			}
+		}
+		if got := r.sent[0].Incidents[0].Message; got != "cannot sync work: "+want+" (file names hidden)" {
+			t.Fatalf("%q -> %q", in, got)
+		}
 	}
 }

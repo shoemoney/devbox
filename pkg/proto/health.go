@@ -11,7 +11,8 @@ const (
 	MaxHealthError  = 300
 )
 
-// HealthReport is a daemon's periodic self-report. It never carries local paths.
+// HealthReport is a daemon's periodic self-report. It never carries
+// absolute local paths; an error may name a file relative to its share.
 type HealthReport struct {
 	Paused    bool          `json:"paused"`
 	FreeBytes *uint64       `json:"free_bytes,omitempty"` // lowest free space among the mounts' disks

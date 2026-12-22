@@ -202,7 +202,7 @@ func serveCmd() *cobra.Command {
 				}
 			}
 
-			alerts.start(ctx, srv, d, db, data, cmd.ErrOrStderr())
+			alerts.start(ctx, srv, d, db, data, cmd.ErrOrStderr(), !dashFiles)
 
 			// Optional in-process periodic GC: the same mark-and-sweep as the
 			// `gc` subcommand, run on a timer so the hub self-maintains — and, when
