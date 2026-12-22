@@ -237,8 +237,15 @@ func writeLink(c *transport.Client, root string, e manifest.Entry, r linkRules) 
 		return false, false, nil
 	}
 	// The link now represents the entry; a leftover plain stub would shadow it.
+	// On a mount prepared for downgrade the pair is kept in step instead.
 	p := diskPath(root, e.Path)
 	if info, err := os.Lstat(p); err == nil && info.Mode().IsRegular() {
+		if KeepsStubs(root) {
+			if err := atomicWrite(p, content, 0o644); err != nil {
+				return true, true, err
+			}
+			return true, false, nil
+		}
 		if err := os.Remove(p); err != nil {
 			return true, true, err
 		}
@@ -296,7 +303,9 @@ func (r linkRules) convertStubs(root string, entries []manifest.Entry) (waiting 
 			continue
 		}
 		if have, why := manifest.ReadLink(root, q); why == "" && bytes.Equal(have, content) {
-			_ = os.Remove(p)
+			if !KeepsStubs(root) {
+				_ = os.Remove(p)
+			}
 		} else if _, err := os.Lstat(diskPath(root, q)); os.IsNotExist(err) || (err == nil && !manifest.IsLink(root, q)) {
 			if r.placeLink(root, q, target) {
 				_ = os.Remove(p)

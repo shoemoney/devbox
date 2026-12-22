@@ -20,5 +20,8 @@ jobs:
       - run: go vet ./...
       - run: go build ./...
       - run: go test ./... -race
+      # Real v2.6.3 binaries (client and hub) against this code.
+      - run: git fetch --no-tags --depth=1 origin +refs/tags/v2.6.3:refs/tags/v2.6.3
+      - run: DEVBOX_INTEROP=1 go test ./cmd/devbox -run Interop -count=1 -v
       - run: python3 scripts/test-install.py
       - run: python3 scripts/test-release.py

@@ -435,6 +435,8 @@ probes the host-network API, so it must be replaced for tailnet-only mode.
 | `devbox start` / `stop` | Run or stop the sync daemon |
 | `devbox pause` / `resume` | Pause or resume daemon sync |
 | `devbox status --json` | Inspect device and mount status |
+| `devbox links` | List synced and skipped symlinks and stub files |
+| `devbox links prepare-downgrade` | Keep synced links safe before installing an older release |
 | `devbox doctor --json` | Diagnose config, connection, and filesystem issues |
 | `devbox log <share>` | List snapshots |
 | `devbox restore <share> <snapshot> [path]` | Restore a file or share |
@@ -679,24 +681,48 @@ create the link.
 
 Not synced: absolute targets, targets outside the mount or into `.devbox`, a
 `..` after a name (`a/../b`), and links the secret guard blocks. `devbox status`
-counts them and `devbox doctor` lists each one with the reason.
+counts them, `devbox doctor` lists each one with the reason, and `devbox links`
+lists every synced link, skipped link and stub file (`--json` too).
 
 On the hub, and on clients older than this feature or with `symlinks = false`, a
 link is a small `name.devboxlink` text file, so those boxes keep it intact. The
-same file appears where a link cannot be created: Windows without Developer
-Mode, or a path already taken by a file or a non-empty directory (both are
-kept). The `.devboxlink` suffix is reserved for this. **Existing links start
-syncing when you upgrade**; set `symlinks = false` first if you do not want that.
+`.devboxlink` suffix is reserved for this. **Existing links start syncing when
+you upgrade**; set `symlinks = false` first if you do not want that.
+
+What happens when a link cannot take its place:
+
+| At the link's path | Result |
+|---|---|
+| a file, or a directory with files in it | both kept: the link arrives as `name.devboxlink` beside it |
+| an empty directory (or empty subfolders) | kept; the link stays pending until you remove it |
+| a directory the same sync just emptied | replaced by the link |
+| a local link devbox does not sync | kept; the hub's entry stays pending |
+| Windows without Developer Mode | the link arrives as `name.devboxlink` |
+
+#### ⚠️ Before downgrading to v2.6.3 or older
+
+Releases without symlink sync see only files, so a synced link looks deleted to
+them and their next sync **deletes it on every box**. On each box you downgrade:
+
+```bash
+devbox stop
+devbox links prepare-downgrade   # writes name.devboxlink beside every synced link
+# now install the old release, without starting this version again
+```
+
+Staying on this version after all? `devbox links prepare-downgrade --undo`.
+Until then the box keeps those files, and a link you retarget there does not
+sync. Old releases also write through symlinked directories, so move links that
+stand where the hub has a directory aside first.
 
 A file of your own named `*.devboxlink` is left alone unless its whole content is
 exactly a stub (the line `devbox-symlink v1`, then one safe relative target and a
 newline). Such a file is treated as a stub and **becomes a symlink**, including
 one that existed before you upgraded.
 
-A link is also not synced when the secret guard blocks its target, when
+A link is also not synced when the secret guard blocks it or its target, when
 `.devignore` matches the link or its `.devboxlink` name, or while a different
-file of that name sits beside it. An incoming link never replaces a directory:
-remove the empty directory and the link appears on the next sync.
+file of that name sits beside it.
 
 On macOS, grant the `devbox` binary Full Disk Access when syncing protected
 folders such as Desktop, Documents, Downloads, or iCloud. `devbox doctor` checks

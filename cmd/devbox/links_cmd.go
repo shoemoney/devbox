@@ -1,0 +1,196 @@
+package main
+
+import (
+	"fmt"
+	"io"
+
+	"github.com/spf13/cobra"
+
+	"github.com/shoemoney/devbox/internal/config"
+	"github.com/shoemoney/devbox/internal/manifest"
+	"github.com/shoemoney/devbox/internal/syncer"
+	"github.com/shoemoney/devbox/internal/transport"
+)
+
+type mountLinks struct {
+	Share    string `json:"share"`
+	Subpath  string `json:"subpath,omitempty"`
+	Local    string `json:"local"`
+	Prepared bool   `json:"prepared_for_downgrade"`
+	manifest.LinkList
+	Error string `json:"error,omitempty"`
+}
+
+func linksCmd() *cobra.Command {
+	var asJSON bool
+	cmd := &cobra.Command{
+		Use:   "links",
+		Short: "🔗 list synced and skipped symlinks",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			dir, err := config.Dir()
+			if err != nil {
+				return err
+			}
+			d, err := config.LoadDaemon(dir)
+			if err != nil {
+				return err
+			}
+			scan, err := newLinkScan(dir)
+			if err != nil {
+				return err
+			}
+			all := []mountLinks{}
+			failed := 0
+			for _, m := range d.Mounts {
+				ml := mountLinks{Share: m.Share, Subpath: m.Subpath, Local: m.Local, Prepared: syncer.KeepsStubs(m.Local)}
+				ml.LinkList, err = scan.list(m)
+				if err != nil {
+					ml.Error = err.Error()
+					failed++
+				}
+				all = append(all, ml)
+			}
+			out := cmd.OutOrStdout()
+			if asJSON {
+				if err := writeJSON(out, all); err != nil {
+					return err
+				}
+			} else {
+				printLinks(out, all)
+			}
+			if failed > 0 {
+				return fmt.Errorf("could not scan %d mount(s); recommended: run devbox doctor", failed)
+			}
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&asJSON, "json", false, "emit machine-readable JSON")
+	cmd.AddCommand(prepareDowngradeCmd())
+	return cmd
+}
+
+func printLinks(out io.Writer, all []mountLinks) {
+	if len(all) == 0 {
+		fmt.Fprintln(out, "no mounts — recommended: devbox mount <share> <dir>")
+		return
+	}
+	for _, m := range all {
+		fmt.Fprintf(out, "%s -> %s\n", m.Share, m.Local)
+		if m.Error != "" {
+			fmt.Fprintf(out, "  ❌ could not scan: %s\n", m.Error)
+			continue
+		}
+		for _, l := range m.Synced {
+			fmt.Fprintf(out, "  ✅ synced      %s -> %s\n", l.Path, l.Target)
+		}
+		for _, l := range m.Skipped {
+			fmt.Fprintf(out, "  ⚠️  not synced  %s -> %s (%s)\n", l.Path, l.Target, l.Reason)
+		}
+		for _, s := range m.Stubs {
+			if s.BecomesLink {
+				fmt.Fprintf(out, "  🔁 %s will be treated as a link -> %s\n", s.Path, s.Target)
+			} else {
+				fmt.Fprintf(out, "  📄 %s is a link kept as a file (%s)\n", s.Path, s.Reason)
+			}
+		}
+		if len(m.Synced)+len(m.Skipped)+len(m.Stubs) == 0 {
+			fmt.Fprintln(out, "  no symlinks")
+		}
+		if m.Prepared {
+			fmt.Fprintln(out, "  📦 prepared for downgrade. next (recommended): install the old release now\n"+
+				"     or, staying on this version: devbox links prepare-downgrade --undo")
+		}
+	}
+}
+
+type mountDowngrade struct {
+	Share string `json:"share"`
+	Local string `json:"local"`
+	syncer.Downgrade
+	Removed []string `json:"removed,omitempty"`
+	Error   string   `json:"error,omitempty"`
+}
+
+func prepareDowngradeCmd() *cobra.Command {
+	var asJSON, undo bool
+	cmd := &cobra.Command{
+		Use:   "prepare-downgrade",
+		Short: "📦 keep synced links safe before installing a release without symlink sync",
+		Long: "Writes the identical .devboxlink file beside every synced link. Releases up to v2.6.3\n" +
+			"see only files: without this step their next sync deletes your links on every box.\n" +
+			"Run it with the daemon stopped, on every box you downgrade.",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			dir, err := config.Dir()
+			if err != nil {
+				return err
+			}
+			if pid, running := runningPid(dir); running {
+				return fmt.Errorf("the daemon is running (pid %d); nothing was changed\nnext (recommended): devbox stop, then run this again\nor leave this version installed", pid)
+			}
+			d, err := config.LoadDaemon(dir)
+			if err != nil {
+				return err
+			}
+			scan, err := newLinkScan(dir)
+			if err != nil {
+				return err
+			}
+			all := []mountDowngrade{}
+			failed := false
+			for _, m := range d.Mounts {
+				md := mountDowngrade{Share: m.Share, Local: m.Local}
+				ig, err := scan.ignore(m)
+				if err == nil && undo {
+					md.Removed, err = syncer.UndoDowngrade(m.Local, ig, scan.guard)
+				} else if err == nil {
+					var c *transport.Client
+					if !m.Pinned {
+						c = transport.New(m.Hub)
+						c.SetBearer(d.Bearer)
+					}
+					md.Downgrade, err = syncer.PrepareDowngrade(c, m.Local, m.Share, m.Subpath, ig, scan.guard)
+				}
+				if err != nil {
+					md.Error = err.Error()
+				}
+				failed = failed || md.Error != "" || len(md.Failed) > 0
+				all = append(all, md)
+			}
+			out := cmd.OutOrStdout()
+			if asJSON {
+				if err := writeJSON(out, all); err != nil {
+					return err
+				}
+			} else {
+				for _, m := range all {
+					if undo {
+						fmt.Fprintf(out, "%s -> %s: %d stub file(s) removed\n", m.Share, m.Local, len(m.Removed))
+					} else {
+						fmt.Fprintf(out, "%s -> %s: %d link(s) ready\n", m.Share, m.Local, len(m.Ready))
+					}
+					for _, f := range m.Failed {
+						fmt.Fprintf(out, "  ❌ %s\n", f)
+					}
+					if m.Error != "" {
+						fmt.Fprintf(out, "  ❌ %s\n", m.Error)
+					}
+				}
+			}
+			if failed {
+				return fmt.Errorf("not safe to downgrade yet\nnext (recommended): fix what is listed above (is the hub reachable?) and run this again\nor stay on this version")
+			}
+			if !asJSON && !undo {
+				fmt.Fprintln(out, "\n✅ verified. Do this on every box before installing the old release there.\n"+
+					"next (recommended): install the old release now, without starting this version again\n"+
+					"or, staying on this version: devbox links prepare-downgrade --undo\n"+
+					"note: releases without symlink sync also write through symlinked directories")
+			}
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&asJSON, "json", false, "emit machine-readable JSON")
+	cmd.Flags().BoolVar(&undo, "undo", false, "remove the stub files again (staying on this version)")
+	return cmd
+}
