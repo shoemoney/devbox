@@ -23,6 +23,7 @@ All notable changes to devbox. Newest first. Dates are release dates.
 - Dashboard JSON API for history and admin-only restore. A restore is a new head, never a history rewrite, and is recorded in the activity log.
 - `devbox-hub token --hub <url>` prints the same one-line install, join and background-service command the dashboard shows. Without `--hub` it still prints the bare token.
 - Resource budget harness (`scripts/perf-budget.sh`, method in `docs/resource-budget-method.md`) with blob and watcher benchmarks.
+- Dashboard screens for history and alerts: a snapshot timeline per share (current one marked, changed files, search by path, admin-only restore with a Cancel-first confirmation and an undo), and sync alerts on the front page with a sheet of current and recently ended ones. Box cards show version, platform and a copyable `devbox upgrade` when the hub reports them. Older hubs get an explanation instead of errors, and `?demo=1` shows all of it.
 ### Fixed
 - `devbox restore` on a box that is behind no longer undoes other boxes' work. It used to push the box's whole tree on top of the current head, which reverted or deleted their newer changes. A single-path restore now changes only that path; a whole-share restore is built from the current head. Your other unsynced edits are no longer pushed by the restore; the next sync sends them.
 - A restore that raced another push used to be silently dropped. It is now recomputed on the new head.

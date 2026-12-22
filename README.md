@@ -499,8 +499,14 @@ sub-path. The client commands read the newest 100 snapshots and say when older
 history may exist. Garbage collection (`devbox-hub gc`) removes old versions for
 good.
 
-The dashboard has a JSON API for the same questions (a UI for it is not built
-yet):
+The dashboard shows the same history: open **History** on a share. It is a
+timeline of snapshots with the current one marked, the files each one changed,
+and a search by path. Restoring a file or a whole share needs admin access,
+says what changes on every box before you confirm, and offers an undo.
+
+<p align="center"><img src="docs/images/dashboard-history-390.png" alt="History of a share on a phone: a search by path and a timeline of snapshots with the current one glowing" width="300"> <img src="docs/images/dashboard-restore-390.png" alt="Restore confirmation naming the target, what changes on every box and how many newer snapshots are superseded" width="300"></p>
+
+Behind it is a JSON API:
 
 | Request | Result |
 |---|---|
@@ -546,6 +552,14 @@ use type-ahead in Log to filter by a box, then by file name, down to the matchin
 Open **Live**, **Boxes**, **Shares** or **Log** from the navigation. Tap
 **Show me how** for guided walkthroughs. LAN sync between boxes is opt-in
 (`[lan] enabled = true`).
+
+Sync problems show on the Live page and open a list of current and recently
+ended ones (see Alerts below). Box cards show each box's version and platform,
+with the `devbox upgrade` command when it is behind, on hubs that report them;
+on other hubs those rows are left out. `?demo=1` shows these screens with
+invented data.
+
+<p align="center"><img src="docs/images/dashboard-alerts-390.png" alt="Sync alerts on a phone: an offline box, a folder that cannot sync and a muted disk warning" width="300"> <img src="docs/images/dashboard-versions-390.png" alt="A box card with its version, platform and an Update available note with the upgrade command" width="300"></p>
 
 ```bash
 devbox-hub serve --data ./hub-data --tailscale --dashboard --dashboard-tailscale
