@@ -105,7 +105,7 @@ To also allow restore, deployment, and unmounting, use
 
 | Additional tool | Purpose |
 |---|---|
-| `devbox_restore` | Restore a snapshot or selected path |
+| `devbox_restore` | Restore a snapshot or selected path; `local_dir` names the mount when a share is mounted more than once |
 | `devbox_deploy` | Apply a snapshot and pin the local mount |
 | `devbox_unmount` | Remove a mount from configuration |
 

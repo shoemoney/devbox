@@ -361,7 +361,7 @@ func mcpTestHub(t *testing.T, binary string) {
 	// up the latest head, then opt that MCP process into destructive operations.
 	cs2destructive := mcpTestClient(t, binary, cfg2, "--allow-writes", "--allow-destructive")
 	mcpCall(t, cs2, "mount", map[string]any{"share": "fixture", "local_dir": dst}, false)
-	mcpCall(t, cs2destructive, "restore", map[string]any{"share": "fixture", "snapshot": initial[0].ID, "path": "hello.txt"}, false)
+	mcpCall(t, cs2destructive, "restore", map[string]any{"share": "fixture", "snapshot": initial[0].ID, "path": "hello.txt", "local_dir": dst}, false)
 	got, err = os.ReadFile(filepath.Join(dst, "hello.txt"))
 	if err != nil || string(got) != content {
 		t.Fatal("restore did not restore original file")

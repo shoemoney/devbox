@@ -86,7 +86,7 @@ func newMCPServer(executable string, writes, destructive bool, timeout time.Dura
 		{name: "resume", description: "Resume the running sync daemon and catch up configured mounts.", write: true, idempotent: true, openWorld: true},
 		{name: "publish", description: "Create a hub share and upload a local directory with the existing secret guard. Does not configure a mount.", fields: []string{"share", "local_dir"}, required: []string{"share", "local_dir"}, write: true, openWorld: true},
 		{name: "mount", description: "Clone and sync a share or share/subpath into a local directory; may merge local files and push changes unless read_only=true. Replaces that mount's configuration and clears its pin. Review conflicts after mounting.", fields: []string{"share", "local_dir", "read_only", "exclude"}, required: []string{"share", "local_dir"}, write: true, destructive: true, openWorld: true},
-		{name: "restore", description: "Restore a mounted share or relative path from a snapshot, modifying local files and publishing a new head.", fields: []string{"share", "snapshot", "path"}, required: []string{"share", "snapshot"}, write: true, destructive: true, openWorld: true},
+		{name: "restore", description: "Restore a mounted share or relative path from a snapshot, modifying local files and publishing a new head. local_dir names the mount when a share is mounted more than once.", fields: []string{"share", "snapshot", "path", "local_dir"}, required: []string{"share", "snapshot"}, write: true, destructive: true, openWorld: true},
 		{name: "deploy", description: "Rewrite a mount to a snapshot without pushing, then pin it against live advancement.", fields: []string{"share", "snapshot"}, required: []string{"share", "snapshot"}, write: true, destructive: true, idempotent: true, openWorld: true},
 		{name: "unmount", description: "Remove a share's mount configuration and sync state. Files remain on disk.", fields: []string{"share"}, required: []string{"share"}, write: true, destructive: true},
 	}
@@ -248,6 +248,10 @@ func mcpCommandArgs(spec mcpToolSpec, raw json.RawMessage) ([]string, error) {
 	case "pause":
 		if a.Duration != "" {
 			args = append(args, "--for="+a.Duration)
+		}
+	case "restore":
+		if a.LocalDir != "" {
+			args = append(args, "--mount="+a.LocalDir)
 		}
 	case "mount":
 		if a.ReadOnly {

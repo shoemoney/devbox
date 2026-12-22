@@ -1,7 +1,9 @@
 package main
 
 import (
+	"encoding/json"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -46,5 +48,19 @@ func TestFindRestoreMount(t *testing.T) {
 				t.Errorf("%s: err = %v, want it to mention %q", c.name, err, s)
 			}
 		}
+	}
+}
+
+// MCP runs the CLI outside any mount, so it has to be able to name one.
+func TestMCPRestoreCanNameTheMount(t *testing.T) {
+	spec := mcpToolSpec{name: "restore", fields: []string{"share", "snapshot", "path", "local_dir"}, required: []string{"share", "snapshot"}, write: true}
+	dir := t.TempDir()
+	raw, _ := json.Marshal(map[string]any{"share": "s", "snapshot": strings.Repeat("a", 64), "local_dir": dir})
+	args, err := mcpCommandArgs(spec, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if i := slices.Index(args, "--mount="+dir); i < 0 || i > slices.Index(args, "--") {
+		t.Fatalf("args = %q", args)
 	}
 }

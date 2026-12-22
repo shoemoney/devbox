@@ -139,7 +139,7 @@ func Restore(c *transport.Client, root, share, subpath, base, snapshot, onlyPath
 		return Result{}, errors.Join(fmt.Errorf("restore not applied, nothing was changed: %w", err), unmark())
 	}
 	if res.Vetoed {
-		return res, unmark()
+		return res, errors.Join(errors.New("a pre-push hook vetoed the restore, nothing was changed. Recommended: check .devbox/hooks/pre-push and retry"), unmark())
 	}
 	res.Kept = kept
 

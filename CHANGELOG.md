@@ -18,6 +18,7 @@ All notable changes to devbox. Newest first. Dates are release dates.
 - A whole-share restore removes links the snapshot lacks instead of leaving them on the hub.
 - On a mount prepared with `devbox links prepare-downgrade`, restore keeps a stub file beside each link.
 - `devbox deploy` keeps bytes that exist nowhere in history as conflict copies, and a deploy that fails partway no longer deletes files first: only what stands in the way of a write is removed early.
+- MCP `devbox_restore` takes an optional `local_dir` to name the mount. A restore vetoed by a pre-push hook is an error, not a success.
 - A read-only mount refuses restore. With several mounts of one share, restore uses the one containing the current directory or asks for `--mount <dir>`, and always prints the folder it restored.
 - A directory replaced by a symlink no longer stalls its mount (every push was refused as a mass delete), and hub files are no longer written through it to wherever it points. Files behind a link stay on the hub and return when the link is removed; to delete them everywhere, delete the directory, let it sync, then create the link.
 - A pull, restore or deploy no longer overwrites a local file the secret guard protects when another box holds a file of that name. It is left alone, the hub keeps its version, and no conflict copy of a guarded path is made or uploaded.

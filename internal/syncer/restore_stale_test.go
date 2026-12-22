@@ -338,11 +338,13 @@ func TestRestoreWhileTheMountIsSyncing(t *testing.T) {
 		if err := <-done; err != nil {
 			t.Fatal(err)
 		}
+		// A whole-share restore may move it to a conflict copy; a single-path
+		// restore must leave it where it is.
 		if only == "" && !holds(t, bob.root, "unsynced\n") {
 			t.Fatalf("round %d: the unsynced edit is gone right after the restore", round)
 		}
-		if only != "" && !holds(t, bob.root, "unsynced\n") {
-			t.Fatalf("round %d: an edit outside the restored path is gone", round)
+		if only != "" && readFile(t, bob.root, "draft") != "unsynced\n" {
+			t.Fatalf("round %d: an edit outside the restored path moved or changed", round)
 		}
 		if got := readFile(t, bob.root, "f00"); got != "v1\n" {
 			t.Fatalf("round %d: local f00 = %q right after the restore", round, got)
@@ -358,7 +360,7 @@ func TestRestoreWhileTheMountIsSyncing(t *testing.T) {
 			t.Fatalf("round %d: other paths changed: %q", round, got)
 		}
 		if only == "" && got["f18"] != "v1\n" {
-			t.Fatalf("round %d: f19 = %q", round, got["f19"])
+			t.Fatalf("round %d: f18 = %q", round, got["f18"])
 		}
 		wantTree(t, tree(t, bob.root), got)
 	}
