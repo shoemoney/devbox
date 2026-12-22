@@ -10,6 +10,8 @@ import (
 )
 
 func TestHubRecordsClientBuild(t *testing.T) {
+	ttl := clientCacheTTL
+	t.Cleanup(func() { clientCacheTTL = ttl })
 	base, db := testHub(t)
 	if err := db.AddDevice("d1", "box", []byte("pub"), time.Now().Unix()); err != nil {
 		t.Fatal(err)
@@ -53,6 +55,7 @@ func TestHubRecordsClientBuild(t *testing.T) {
 	if got := call("v2.7.0 linux/amd64"); got != "marker x y" {
 		t.Fatal(got)
 	}
+	clientCacheTTL = 0 // the next window
 	if got := call("v2.8.0 linux/amd64"); got != "v2.8.0 linux amd64" {
 		t.Fatal(got)
 	}

@@ -55,7 +55,7 @@ type Server struct {
 	version          string               // build version, surfaced at /healthz (set via SetVersion)
 
 	chunks       chunkIndex
-	clients      sync.Map // device id -> last recorded client build
+	clients      sync.Map // device id -> when its client build was last recorded
 	streamMu     sync.Mutex
 	streams      map[string]map[chan struct{}]struct{}
 	metricsToken string // optional; "" = open (default, matches existing behaviour)
