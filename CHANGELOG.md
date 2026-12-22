@@ -8,6 +8,9 @@ All notable changes to devbox. Newest first. Dates are release dates.
 - **Before downgrading to v2.6.3 or older, run `devbox stop && devbox links prepare-downgrade` on that box**: older releases delete synced links from every box otherwise. `devbox links` lists synced and skipped links and stub files.
 - `publish`, `mount`, `restore` and `deploy` now stop on an unreadable `config.toml`, as the daemon does, instead of running without your settings.
 - `devbox status` counts the links that are not synced (`skipped_links` in `--json`) and `devbox doctor` lists each one with the reason and what to do.
+- See inside history: `devbox diff` (files changed, or `--content` for a text diff), `devbox show` (list or print a snapshot's files), and `devbox log --path` / `--files` (find when a file changed or was deleted, with the exact restore command). `restore` accepts a unique snapshot id prefix.
+- MCP inspection tools `devbox_diff` and `devbox_path_history`.
+- Dashboard JSON API for history and admin-only restore. A restore is a new head, never a history rewrite, and is recorded in the activity log.
 - `devbox-hub device rm <id> --data DIR` deletes a revoked box's record for good. It accepts the short ID `device ls` prints, refuses active or unknown boxes, keeps a private share private even when the removed box was its last assignee, and leaves snapshot and activity history with the bare id.
 - `devbox-hub token --hub <url>` prints the same one-line install, join and background-service command the dashboard shows. Without `--hub` it still prints the bare token.
 - Resource budget harness (`scripts/perf-budget.sh`, method in `docs/resource-budget-method.md`) with blob and watcher benchmarks.
