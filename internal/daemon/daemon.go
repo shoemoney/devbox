@@ -152,6 +152,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 		d.logf("control socket unavailable (introspection/pause disabled): %v", err)
 	}
 
+	defer d.startHealth(ctx)()
 	d.runManaged(ctx)
 	return nil
 }
