@@ -20,6 +20,7 @@ const (
 	healthPoll        = time.Second
 	healthMinGap      = 5 * time.Second // bounds posts while a mount flaps
 	healthUnsupported = time.Hour
+	healthOddNotFound = 5 * time.Minute // a 404 that is not the hub router's own
 )
 
 // scrubError removes local paths and secrets from a sync error and caps its
@@ -95,12 +96,31 @@ func (d *Daemon) startHealth(ctx context.Context) (wait func()) {
 	return func() { <-done }
 }
 
+// healthBackoff says how long to stop posting after err, and why; zero keeps
+// the normal pace.
+func healthBackoff(err error) (time.Duration, string) {
+	var status *transport.StatusError
+	if !errors.As(err, &status) {
+		return 0, ""
+	}
+	switch status.Code {
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return healthUnsupported, "the hub rejected this box's login; if it was removed, join it again"
+	case http.StatusNotFound:
+		if strings.Contains(status.Error(), "404 page not found") {
+			return healthUnsupported, "hub does not support health reports"
+		}
+		return healthOddNotFound, "health reports answered 404"
+	}
+	return 0, ""
+}
+
 // runHealth posts every `every`, and soon after the state changes.
 func (d *Daemon) runHealth(ctx context.Context, poll, every time.Duration) {
 	t := time.NewTicker(poll)
 	defer t.Stop()
 	var sent, blockedUntil time.Time
-	last := ""
+	last, blocked := "", ""
 	for {
 		select {
 		case <-ctx.Done():
@@ -120,14 +140,22 @@ func (d *Daemon) runHealth(ctx context.Context, poll, every time.Duration) {
 		err := d.management.ReportHealth(rctx, r)
 		cancel()
 		sent, last = now, sig
-		var status *transport.StatusError
-		switch {
-		case err == nil || ctx.Err() != nil:
-		case errors.As(err, &status) && status.Code == http.StatusNotFound:
-			blockedUntil = now.Add(healthUnsupported)
-			d.logf("hub does not support health reports; trying again in %s", healthUnsupported)
-		default:
+		if err == nil {
+			blocked = ""
+			continue
+		}
+		if ctx.Err() != nil {
+			continue
+		}
+		wait, why := healthBackoff(err)
+		if wait == 0 {
 			d.logf("health report: %v", err)
+			continue
+		}
+		blockedUntil = now.Add(wait)
+		if why != blocked { // once, not at every retry
+			blocked = why
+			d.logf("%s; trying again in %s", why, wait)
 		}
 	}
 }

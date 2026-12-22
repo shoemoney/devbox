@@ -43,6 +43,9 @@ func TestHealthEndpoint(t *testing.T) {
 	if err := db.IssueBearer("dev1", hashBearer("tok")); err != nil {
 		t.Fatal(err)
 	}
+	if err := db.CreateShare("s", "dev1", 1); err != nil {
+		t.Fatal(err)
+	}
 	post := func(bearer, body string) int {
 		status, _ := do(t, "POST", srv.URL+proto.PathHealth, bearer, []byte(body))
 		return status
@@ -108,6 +111,9 @@ func TestHealthBodyIsBoundedAndScrubbed(t *testing.T) {
 	if err := db.AddDevice("dev1", "laptop", []byte("k"), 0); err != nil {
 		t.Fatal(err)
 	}
+	if err := db.CreateShare("s", "dev1", 1); err != nil {
+		t.Fatal(err)
+	}
 	trailing := &endless{}
 	body := `{"mounts":[{"share":"s","error":"Get \"https://sam:hunter2@h/x?k=hunter2\": open /home/sam/f: no"}]}`
 	s.handleHealth(httptest.NewRecorder(), httptest.NewRequest("POST", proto.PathHealth, io.MultiReader(strings.NewReader(body), trailing)), "dev1")
@@ -117,5 +123,44 @@ func TestHealthBodyIsBoundedAndScrubbed(t *testing.T) {
 	s.handleHealth(httptest.NewRecorder(), httptest.NewRequest("POST", proto.PathHealth, strings.NewReader(body)), "dev1")
 	if e := got.report.Mounts[0].Error; strings.Contains(e, "hunter2") || strings.Contains(e, "/home/") {
 		t.Fatalf("hub kept %q", e)
+	}
+}
+
+func TestHealthDropsSharesTheDeviceMayNotRead(t *testing.T) {
+	db, err := meta.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	add := func(id string) {
+		t.Helper()
+		if err := db.AddDevice(id, id, []byte("k"), 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("dev2")
+	for _, share := range []string{"legacy", "theirs", "mine", "empty-legacy"} {
+		if err := db.CreateShare(share, "dev2", 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.AssignShare("dev2", "theirs", "", "rw", ""); err != nil {
+		t.Fatal(err)
+	}
+	add("dev1") // enrolled after "theirs" was assigned, so never adopted into it
+	if err := db.AssignShare("dev1", "mine", "", "rw", ""); err != nil {
+		t.Fatal(err)
+	}
+	got := &sink{}
+	s := NewServer(db, nil).SetHealthSink(got)
+	body := `{"mounts":[{"share":"legacy"},{"share":"theirs"},{"share":"nosuch"},{"share":"mine"},{"share":"empty-legacy"}]}`
+	w := httptest.NewRecorder()
+	s.handleHealth(w, httptest.NewRequest("POST", proto.PathHealth, strings.NewReader(body)), "dev1")
+	var names []string
+	for _, m := range got.report.Mounts {
+		names = append(names, m.Share)
+	}
+	if w.Code != http.StatusNoContent || strings.Join(names, ",") != "legacy,mine,empty-legacy" {
+		t.Fatal(w.Code, names)
 	}
 }

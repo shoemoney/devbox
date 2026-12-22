@@ -15,6 +15,7 @@ import (
 	"github.com/shoemoney/devbox/internal/hub"
 	"github.com/shoemoney/devbox/internal/hub/blobstore"
 	"github.com/shoemoney/devbox/internal/hub/meta"
+	"github.com/shoemoney/devbox/internal/transport"
 	"github.com/shoemoney/devbox/pkg/proto"
 )
 
@@ -71,6 +72,9 @@ func TestHealthReportsStateChanges(t *testing.T) {
 	srv := httptest.NewServer(hub.NewServer(db, store).SetHealthSink(got).Handler())
 	defer srv.Close()
 	bearer := join(t, db, srv.URL, "alice")
+	if err := db.CreateShare("s", "alice", 1); err != nil {
+		t.Fatal(err)
+	}
 	d, err := New(t.TempDir(), config.Daemon{Hub: srv.URL, Bearer: bearer}, "alice", t.Logf)
 	if err != nil {
 		t.Fatal(err)
@@ -150,6 +154,53 @@ func TestHealthReportsSortedBeforeCap(t *testing.T) {
 		r := d.healthReport()
 		if len(r.Mounts) != proto.MaxHealthMounts || r.Mounts[0].Share != "s000" || r.Mounts[len(r.Mounts)-1].Share != fmt.Sprintf("s%03d", proto.MaxHealthMounts-1) {
 			t.Fatalf("got %d mounts, %s..", len(r.Mounts), r.Mounts[0].Share)
+		}
+	}
+}
+
+func TestHealthRejectedLoginBacksOffQuietly(t *testing.T) {
+	for _, code := range []int{http.StatusUnauthorized, http.StatusForbidden} {
+		var hits, lines atomic.Int64
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			hits.Add(1)
+			w.WriteHeader(code)
+		}))
+		d, err := New(t.TempDir(), config.Daemon{Hub: srv.URL, Bearer: "b"}, "h", func(string, ...any) { lines.Add(1) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+		d.runHealth(ctx, 5*time.Millisecond, 10*time.Millisecond)
+		cancel()
+		srv.Close()
+		if hits.Load() != 1 || lines.Load() != 1 {
+			t.Fatalf("%d: %d posts, %d log lines", code, hits.Load(), lines.Load())
+		}
+	}
+}
+
+func TestHealthBackoff(t *testing.T) {
+	status := func(code int, body string) error {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(code)
+			_, _ = w.Write([]byte(body))
+		}))
+		defer srv.Close()
+		return transport.New(srv.URL).ReportHealth(context.Background(), proto.HealthReport{})
+	}
+	for _, c := range []struct {
+		code int
+		body string
+		want time.Duration
+	}{
+		{404, "404 page not found\n", time.Hour},
+		{404, `{"error":"no route"}`, 5 * time.Minute},
+		{401, "", time.Hour},
+		{403, "", time.Hour},
+		{500, "", 0},
+	} {
+		if got, _ := healthBackoff(status(c.code, c.body)); got != c.want {
+			t.Errorf("%d %q: %s, want %s", c.code, c.body, got, c.want)
 		}
 	}
 }

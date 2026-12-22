@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 
 	"github.com/shoemoney/devbox/internal/alert"
 	"github.com/shoemoney/devbox/pkg/proto"
@@ -65,11 +66,43 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request, deviceID s
 		m.Share, m.Subpath = alert.Clean(m.Share, 128), alert.Clean(m.Subpath, 256)
 		m.Error = alert.Clean(alert.Scrub(m.Error), proto.MaxHealthError)
 	}
+	if err := s.dropUnreadableMounts(deviceID, &rep); err != nil {
+		writeErr(w, http.StatusInternalServerError, "could not check access")
+		return
+	}
 	if s.health != nil && !s.health.Report(deviceID, rep) {
 		w.WriteHeader(http.StatusAccepted)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// dropUnreadableMounts keeps a box from raising alerts about a share that does
+// not exist, was deleted or is not its to read: the same rules as reading one.
+func (s *Server) dropUnreadableMounts(deviceID string, rep *proto.HealthReport) error {
+	names, err := s.db.ShareNames()
+	if err != nil {
+		return err
+	}
+	kept := rep.Mounts[:0]
+	for _, m := range rep.Mounts {
+		if !slices.Contains(names, m.Share) {
+			continue
+		}
+		deleted, err := s.db.ShareDeleted(m.Share)
+		if err != nil {
+			return err
+		}
+		ok, err := s.db.DeviceMayRead(deviceID, m.Share)
+		if err != nil {
+			return err
+		}
+		if ok && !deleted {
+			kept = append(kept, m)
+		}
+	}
+	rep.Mounts = kept
+	return nil
 }
 
 func (s *Server) writeAlertMetrics(w io.Writer) {
