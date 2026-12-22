@@ -805,6 +805,11 @@ devbox links prepare-downgrade   # writes name.devboxlink beside every synced li
 # now install the old release, without starting this version again
 ```
 
+Between preparing and the old release's first start, **do not add files under a
+folder that is a link on a prepared box** (from any box): the old release writes
+them through the link into its target. `devbox upgrade` checks the hub's current
+head again before it installs an old release, but not after that.
+
 A sync on a prepared box restores a missing stub file; until then `devbox links`
 and `devbox doctor` say it is not fully prepared.
 
@@ -959,7 +964,9 @@ which is also how a box that is on v2.6.3 today gets its first `upgrade`.
 Going below v2.7.0 (`--version` or `--rollback`) is refused, even with `--yes`,
 until every mount is prepared: `devbox stop`, then
 `devbox links prepare-downgrade`. `--discard-links-everywhere` installs anyway,
-and the old release then deletes your synced links from every box.
+and the old release then deletes your synced links from every box. Every
+configuration the binary serves (each installed service, whatever its
+`XDG_CONFIG_HOME`) has to be prepared.
 
 Hub databases only migrate forward. Before each swap `devbox-hub upgrade` stops
 the service it manages and saves `devbox-hub.db.pre-upgrade-*` beside the

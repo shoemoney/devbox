@@ -601,6 +601,11 @@ func (m *model) disturbed(b *modelBox, command func()) {
 		m.fault.arm(b.bearer, after, nil)
 		command()
 		m.fault.disarm()
+	case k < 7:
+		m.log = append(m.log, "  the answer to its push is lost")
+		m.fault.loseAnswer(b.bearer)
+		command()
+		m.fault.loseAnswer("")
 	default:
 		m.beside(b, command)
 	}

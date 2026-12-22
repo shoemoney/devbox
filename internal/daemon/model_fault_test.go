@@ -11,6 +11,7 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"github.com/shoemoney/devbox/internal/manifest"
+	"github.com/shoemoney/devbox/pkg/proto"
 )
 
 type fault struct {
@@ -26,11 +28,18 @@ type fault struct {
 	left    int    // requests still served
 	tripped bool
 	onTrip  func()
+	drop    string // bearer whose next push is committed and never answered
 }
 
 func (f *fault) wrap(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
+		if f.drop != "" && r.URL.Path == proto.PathPush && r.Header.Get("Authorization") == "Bearer "+f.drop {
+			f.drop = ""
+			f.mu.Unlock()
+			next.ServeHTTP(httptest.NewRecorder(), r)
+			panic(http.ErrAbortHandler)
+		}
 		if f.bearer != "" && r.Header.Get("Authorization") == "Bearer "+f.bearer {
 			if f.left <= 0 {
 				if !f.tripped && f.onTrip != nil {
@@ -52,6 +61,13 @@ func (f *fault) arm(bearer string, left int, onTrip func()) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.bearer, f.left, f.tripped, f.onTrip = bearer, left, false, onTrip
+}
+
+// loseAnswer drops the answer to bearer's next push; "" stops waiting for one.
+func (f *fault) loseAnswer(bearer string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.drop = bearer
 }
 
 func (f *fault) disarm() bool {
@@ -153,13 +169,17 @@ func fingerprint(dir string) string {
 
 // faultySync syncs b under one fault, then maybe reverts the hub under it.
 func (m *model) faultySync(b *modelBox) {
-	kind := m.rnd.Intn(3)
+	kind := m.rnd.Intn(4)
 	after := m.rnd.Intn(10)
 	before := b.base
 	frozen := m.t.TempDir()
-	m.log = append(m.log, b.name+" syncs with fault: "+[]string{"network lost after request ", "killed at request ", "base never saved "}[kind]+string(rune('0'+after)))
+	m.log = append(m.log, b.name+" syncs with fault: "+[]string{"network lost after request ", "killed at request ", "base never saved ", "answer to the push lost "}[kind]+string(rune('0'+after)))
 	m.check(b, false, func() {
 		var frozeErr error
+		if kind == 3 {
+			m.fault.loseAnswer(b.bearer)
+			defer m.fault.loseAnswer("")
+		}
 		if kind < 2 {
 			var freeze func()
 			if kind == 1 {

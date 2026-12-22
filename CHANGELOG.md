@@ -26,6 +26,14 @@ All notable changes to devbox. Newest first. Dates are release dates.
 - Resource budget harness (`scripts/perf-budget.sh`, method in `docs/resource-budget-method.md`) with blob and watcher benchmarks.
 - Dashboard screens for history and alerts: a snapshot timeline per share (current one marked, changed files, search by path, admin-only restore with a Cancel-first confirmation and an undo), and sync alerts on the front page with a sheet of current and recently ended ones. Box cards show version, platform and a copyable `devbox upgrade` when the hub reports them. Older hubs get an explanation instead of errors, and `?demo=1` shows all of it.
 ### Fixed
+- A restore whose push answer is lost no longer reports "nothing was changed": devbox asks the hub and finishes the restore, or says it does not know.
+- A deploy whose rollback fails stays pinned, so nothing half applied is synced. A clean rollback also removes folders the deploy made, and works across filesystems.
+- An unreadable or unremovable deploy mark is an error instead of being ignored, and `publish` of a deployed folder fails instead of printing success.
+- `restore` checks that it can write here before the hub changes. The `pre-push` hook runs again if the head moves before the restore is pushed.
+- A download from a hub that stops sending is abandoned after a minute of silence instead of holding the mount lock for ever.
+- A mount path containing `[ ] * ?` no longer makes recovery look at another folder.
+- `links prepare-downgrade` also checks links this box ignores, and prints commands with every name quoted.
+- Going below v2.7.0 re-checks the hub's current head and every configuration the binary serves; a failed upgrade whose mounts cannot be prepared keeps the new binary.
 - With `[sync] ignore_defaults = true`, `restore` and `deploy` no longer delete `.git`, `node_modules` and the other default exclusions: every command and the daemon now use the same rules. This bug is in 2.6.3. `mount` honours the setting too.
 - A file and a folder of one name already on the hub are no longer turned into a deletion by the next push.
 - `devbox conflicts` (and `--rm`) lists only names devbox generates, not every file with `.conflict-` in its name; `deploy` leaves in place only its own unsynced copies.
@@ -65,8 +73,8 @@ All notable changes to devbox. Newest first. Dates are release dates.
 - A file the hub added that a pull could not write (for example, a disk error mid-pull) is no longer treated as deleted on the next push. The box keeps it pending and retries it on the next pull.
 - The client now stops reading an uncompressed blob download at the per-blob size cap, like compressed downloads already did, and reads at most 64 KiB of an error response and 16 MiB of any other control response. An oversized or endless response from a hub or proxy can no longer fill memory, and an oversized blob is no longer downloaded again on retry.
 ### Security
-- Paths from the hub can no longer reach `.devbox` (which holds hooks that run on your machine). One check now covers every command: empty, absolute and `..` paths, `.devbox` in any letter case or with trailing dots or spaces at any depth, and devbox's temporary names. This hole is in 2.6.3. Such an entry is skipped, reported and left on the hub; everything else syncs.
-- The hub refuses new pushes that add such a path, list a path twice, make one name both a file and a folder, or carry set-id or sticky mode bits. Entries a share already holds unchanged are accepted. Clients write permission bits only. **A 2.6.3 box whose share contains a nested `.devbox` folder gets an error when a file in it changes: remove that folder from the mount, or upgrade the box.**
+- Paths from the hub can no longer reach `.devbox` (which holds hooks that run on your machine). One check now covers every command: empty, absolute and `..` paths, `.devbox` in any letter case or with trailing dots or spaces at any depth, and Windows spellings (`DEVBOX~1`, backslash separators), devbox's temporary names. This hole is in 2.6.3. Such an entry is skipped, reported and left on the hub; everything else syncs.
+- The hub refuses new pushes that add such a path, list a path twice, make one name both a file and a folder, carry set-id or sticky mode bits, or have a path over 4096 bytes or 255 folders. Entries a share already holds unchanged are accepted. Clients write permission bits only. **A 2.6.3 box whose share contains a nested `.devbox` folder gets an error when a file in it changes: remove that folder from the mount, or upgrade the box.**
 - A new hub data directory and its blob directories are created with mode 0700, so other local users can no longer read `devbox-hub.db`. Existing directories keep their mode; on an upgraded hub, run `chmod 700` on the data directory, which closes off everything inside it.
 ### Changed
 - CI checks `gofmt`; three files were reformatted and an unused test helper removed.
