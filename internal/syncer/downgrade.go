@@ -121,6 +121,9 @@ type Downgrade struct {
 
 // linksOnDisk names every symlink in the mount, without following any.
 func linksOnDisk(root string) (links []string, err error) {
+	if root, err = manifest.RealRoot(root); err != nil {
+		return nil, err
+	}
 	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err

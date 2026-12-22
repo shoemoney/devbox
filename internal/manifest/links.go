@@ -238,7 +238,7 @@ func SkippedLinks(root string, ig *ignore.Matcher, guard *secret.Guard) ([]Skipp
 // stub are read.
 func ListLinks(root string, ig *ignore.Matcher, guard *secret.Guard) (LinkList, error) {
 	out := LinkList{Synced: []SyncedPath{}, Skipped: []SkippedLink{}, Stubs: []StubFile{}}
-	root, err := filepath.Abs(root)
+	root, err := RealRoot(root)
 	if err != nil {
 		return out, err
 	}

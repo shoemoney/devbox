@@ -78,9 +78,21 @@ var caches = struct {
 	roots map[string]*treeCache
 }{roots: map[string]*treeCache{}}
 
+// RealRoot is the folder a mount stands for: absolute, and followed when the
+// mount folder itself is a symlink. A walk does not enter a symlink, so without
+// this such a mount looks empty and its files look deleted. A missing folder or
+// a dangling link is an error, never an empty mount.
+func RealRoot(root string) (string, error) {
+	root, err := filepath.Abs(root)
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(root)
+}
+
 // Forget releases a mount's hash metadata when its daemon worker stops.
 func Forget(root string) {
-	root, err := filepath.Abs(root)
+	root, err := RealRoot(root)
 	if err != nil {
 		return
 	}
@@ -92,7 +104,7 @@ func Forget(root string) {
 // BuildWithSources reuses hashes only for stable stat identities. Caches contain
 // metadata, never file bytes; the root count is capped at sixteen.
 func BuildWithSources(root string, ig *ignore.Matcher, guard *secret.Guard) (Manifest, []string, map[string]Source, error) {
-	root, err := filepath.Abs(root)
+	root, err := RealRoot(root)
 	if err != nil {
 		return Manifest{}, nil, nil, err
 	}
