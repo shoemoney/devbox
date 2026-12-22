@@ -96,7 +96,7 @@ func (g *Guard) Scan(c *transport.Client, m config.Mount, parent string, ig *ign
 			p = strings.TrimPrefix(p, m.Subpath+"/")
 		}
 		total++
-		if have[p] || ig.Match(p, false) {
+		if have[p] || syncer.Ignored(ig, p) || (g.Secret != nil && g.Secret.Blocked(p)) || syncer.HiddenByLink(m.Local, p, have) {
 			continue
 		}
 		missing = append(missing, p)
@@ -141,8 +141,9 @@ func (g *Guard) Sync(c *transport.Client, m config.Mount, base string, now int64
 		return base, syncer.PullResult{}, err
 	}
 	fresh := base == ""
+	saved := base // Pull needs the base actually saved, also on a retry
 	for attempt := 0; attempt < syncer.MaxConflictRetries; attempt++ {
-		pr, err := syncer.Pull(c, m.Local, m.Share, m.Subpath, base, g.Host, now, ig, g.Secret, hk)
+		pr, err := syncer.Pull(c, m.Local, m.Share, m.Subpath, saved, g.Host, now, ig, g.Secret, hk)
 		if err != nil {
 			return base, pr, err
 		}

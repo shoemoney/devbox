@@ -5,6 +5,7 @@ package manifest
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -19,12 +20,27 @@ import (
 	"github.com/shoemoney/devbox/internal/secret"
 )
 
-// Entry is one regular file in a manifest. Path is forward-slash, relative to root.
+// ErrChanged reports a file that was edited while a manifest was being built.
+var ErrChanged = errors.New("file changed while hashing")
+
+// Entry is one regular file in a manifest (or a symlink stub, see links.go). Path is forward-slash, relative to root.
 type Entry struct {
 	Path   string
 	Mode   uint32
 	Size   int64
 	Chunks []string
+	// Stub marks a locally read entry whose content is exactly a link stub. It
+	// is never serialized: the manifest shape is shared with older releases.
+	Stub bool `json:"-"`
+}
+
+// FileMode is the permissions to give a file written from this entry: the
+// ordinary bits only, never set-id or sticky, whatever the hub says.
+func (e Entry) FileMode() os.FileMode {
+	if m := os.FileMode(e.Mode & 0o777); m != 0 {
+		return m
+	}
+	return 0o644
 }
 
 // Manifest is the sorted set of files comprising a tree's synced state.
@@ -45,6 +61,7 @@ func Build(root string, ig *ignore.Matcher, guard *secret.Guard) (Manifest, []st
 type Source struct {
 	Path         string
 	Offset, Size int64
+	Data         []byte // in-memory content (symlink stubs); Path is then informational
 }
 type cachedFile struct {
 	info    os.FileInfo
@@ -127,8 +144,9 @@ func BuildWithSources(root string, ig *ignore.Matcher, guard *secret.Guard) (Man
 			}
 			return nil
 		}
-		if !d.Type().IsRegular() {
-			return nil // ponytail: symlinks/specials unsupported in v1
+		isLink := d.Type()&fs.ModeSymlink != 0
+		if !d.Type().IsRegular() && !isLink {
+			return nil // specials are unsupported
 		}
 		if strings.HasPrefix(d.Name(), ".devbox-tmp-") {
 			return nil // transient atomic-write temp file; never sync
@@ -138,6 +156,27 @@ func BuildWithSources(root string, ig *ignore.Matcher, guard *secret.Guard) (Man
 		}
 		if guard != nil && guard.Blocked(rel) {
 			blocked = append(blocked, rel)
+			return nil
+		}
+		if isLink {
+			content, why := SyncedLink(root, rel, ig, guard)
+			virtual := rel + LinkSuffix
+			if why != "" {
+				return nil // listed by SkippedLinks
+			}
+			if _, err := os.Lstat(p + LinkSuffix); err == nil {
+				return nil // the identical stub file is the entry
+			}
+			e, cs, err := linkEntry(virtual, content)
+			if err != nil {
+				return err
+			}
+			for _, c := range cs {
+				if _, exists := sources[c.Hash]; !exists {
+					sources[c.Hash] = Source{Path: p, Size: c.Size, Data: content[c.Offset : c.Offset+c.Size]}
+				}
+			}
+			entries = append(entries, e)
 			return nil
 		}
 		info, err := d.Info()
@@ -163,7 +202,7 @@ func BuildWithSources(root string, ig *ignore.Matcher, guard *secret.Guard) (Man
 				return serr
 			}
 			if !sameIdentity(info, after) {
-				return fmt.Errorf("file changed while hashing: %s", rel)
+				return fmt.Errorf("%w: %s", ErrChanged, rel)
 			}
 		}
 		next[rel] = cachedFile{info: info, chunks: cs, scanned: started}
@@ -181,6 +220,7 @@ func BuildWithSources(root string, ig *ignore.Matcher, guard *secret.Guard) (Man
 			Mode:   uint32(info.Mode().Perm()),
 			Size:   info.Size(),
 			Chunks: hashes,
+			Stub:   isStubFile(p, rel, info.Size()),
 		})
 		return nil
 	})
@@ -203,9 +243,21 @@ func BuildWithSources(root string, ig *ignore.Matcher, guard *secret.Guard) (Man
 // or replaced by a directory — since callers that hold a snapshot from an
 // earlier Build have no lock on the tree in between; that's not an error, just
 // "nothing here to compare".
-func BuildFile(root, relPath string) (Entry, bool, error) {
+// A link entry is synthesised only for a link this device syncs (SyncedLink).
+func BuildFile(root, relPath string, ig *ignore.Matcher, guard *secret.Guard) (Entry, bool, error) {
+	if HasLinkParent(root, relPath) {
+		return Entry{}, false, nil
+	}
 	p := filepath.Join(root, filepath.FromSlash(relPath))
-	info, err := os.Stat(p)
+	info, err := os.Lstat(p)
+	if os.IsNotExist(err) {
+		if q, ok := LinkPath(relPath); ok && IsLink(root, q) {
+			if content, why := SyncedLink(root, q, ig, guard); why == "" {
+				e, _, err := linkEntry(relPath, content)
+				return e, err == nil, err
+			}
+		}
+	}
 	if err != nil || !info.Mode().IsRegular() {
 		return Entry{}, false, nil
 	}
@@ -222,7 +274,7 @@ func BuildFile(root, relPath string) (Entry, bool, error) {
 	for _, c := range cs {
 		hashes = append(hashes, c.Hash)
 	}
-	return Entry{Path: relPath, Mode: uint32(info.Mode().Perm()), Size: info.Size(), Chunks: hashes}, true, nil
+	return Entry{Path: relPath, Mode: uint32(info.Mode().Perm()), Size: info.Size(), Chunks: hashes, Stub: isStubFile(p, relPath, info.Size())}, true, nil
 }
 
 // Marshal returns the manifest's canonical JSON bytes. Build sorts Entries, so
@@ -293,8 +345,12 @@ func index(m Manifest) map[string]Entry {
 
 // SameContent reports whether two entries have identical size, mode, and chunk
 // list (i.e. the same file content + permissions).
+// A symlink has no mode, and boxes holding its stub as a plain file report
+// whatever their filesystem gives, so mode is not compared when either side is
+// known to be a stub (equal chunks then make the other one too). Two entries
+// read from the hub compare mode as usual: rewriting a link for that is harmless.
 func SameContent(a, b Entry) bool {
-	if a.Size != b.Size || a.Mode != b.Mode || len(a.Chunks) != len(b.Chunks) {
+	if a.Size != b.Size || (!a.Stub && !b.Stub && a.Mode != b.Mode) || len(a.Chunks) != len(b.Chunks) {
 		return false
 	}
 	for i := range a.Chunks {

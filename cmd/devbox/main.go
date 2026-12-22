@@ -26,6 +26,7 @@ import (
 	"github.com/shoemoney/devbox/internal/hooks"
 	"github.com/shoemoney/devbox/internal/identity"
 	"github.com/shoemoney/devbox/internal/ignore"
+	"github.com/shoemoney/devbox/internal/manifest"
 	"github.com/shoemoney/devbox/internal/secret"
 	"github.com/shoemoney/devbox/internal/syncer"
 	"github.com/shoemoney/devbox/internal/transport"
@@ -56,6 +57,7 @@ func main() {
 		hookCmd(),
 		ignoreCmd(),
 		conflictsCmd(),
+		linksCmd(),
 		membersCmd(),
 		inviteCmd(),
 		startCmd(),
@@ -170,23 +172,22 @@ func publishCmd() *cobra.Command {
 				return fmt.Errorf("not joined — run: devbox join <hub> <token>")
 			}
 
-			c := transport.New(d.Hub)
-			c.SetBearer(d.Bearer)
-			var extraIgnore []string
-			if s, err := config.LoadSettings(dir); err == nil {
-				c.SetCompress(s.Transfer.Compress) // big initial upload — honor compress over WAN
-				if s.Sync.IgnoreDefaults {
-					extraIgnore = ignore.Defaults // don't upload node_modules/.git/… on publish
-				}
-			}
-			if err := c.Publish(share); err != nil {
-				return err
-			}
-			ig, err := syncer.LoadIgnoreWith(root, extraIgnore)
+			// Unreadable settings stop here, before anything is created.
+			guard, err := loadGuard(dir)
 			if err != nil {
 				return err
 			}
-			guard, err := loadGuard(dir)
+			s, err := config.LoadSettings(dir)
+			if err != nil {
+				return err
+			}
+			c := transport.New(d.Hub)
+			c.SetBearer(d.Bearer)
+			c.SetCompress(s.Transfer.Compress) // big initial upload — honor compress over WAN
+			if err := c.Publish(share); err != nil {
+				return err
+			}
+			ig, err := syncer.LoadIgnoreWith(root, ignore.WithDefaults(nil, s.Sync.IgnoreDefaults))
 			if err != nil {
 				return err
 			}
@@ -203,6 +204,10 @@ func publishCmd() *cobra.Command {
 			res, err := syncer.Push(c, root, share, "", ig, guard, head, nil)
 			if err != nil {
 				return err
+			}
+			if res.Vetoed {
+				return fmt.Errorf("%s was not published: it is a deployed mount, or a pre-push hook refused\n"+
+					"Options: [1 recommended] devbox mount the deployed folder again to unpin it, then publish; [2] publish another folder; [3] leave it", root)
 			}
 			if res.Conflict {
 				return fmt.Errorf("share %q already has content on the hub (head %s) — mount it for two-way sync: devbox mount %s <dir>", share, short(res.Head), share)
@@ -244,6 +249,10 @@ func mountCmd() *cobra.Command {
 			if d.Hub == "" || d.Bearer == "" {
 				return fmt.Errorf("not joined — run: devbox join <hub> <token>")
 			}
+			guard, err := loadGuard(dir) // before the directory or mount entry exists
+			if err != nil {
+				return err
+			}
 			if err := os.MkdirAll(local, 0o755); err != nil {
 				return err
 			}
@@ -255,11 +264,11 @@ func mountCmd() *cobra.Command {
 
 			c := transport.New(d.Hub)
 			c.SetBearer(d.Bearer)
-			ig, err := syncer.LoadIgnoreWith(local, exclude)
+			excludes, err := mountExcludes(dir, exclude)
 			if err != nil {
 				return err
 			}
-			guard, err := loadGuard(dir)
+			ig, err := syncer.LoadIgnoreWith(local, excludes)
 			if err != nil {
 				return err
 			}
@@ -269,6 +278,12 @@ func mountCmd() *cobra.Command {
 				return err
 			}
 			key := share + "\x00" + subpath + "\x00" + local
+			// Re-mounting a deployed folder resumes from the deployed snapshot.
+			if snapshot, ok, err := syncer.Unpin(local, share, subpath); err != nil {
+				return err
+			} else if ok {
+				st[key] = snapshot
+			}
 
 			var pr syncer.PullResult
 			var newBase string
@@ -277,7 +292,7 @@ func mountCmd() *cobra.Command {
 				newBase = pr.Base
 			} else {
 				g := &daemon.Guard{Dir: dir, Host: host, Secret: guard, Logf: func(f string, a ...any) { fmt.Fprintf(cmd.ErrOrStderr(), f+"\n", a...) }}
-				newBase, pr, err = g.Sync(c, config.Mount{Share: share, Subpath: subpath, Local: local, Hub: d.Hub}, st[key], time.Now().UnixNano(), exclude, nil)
+				newBase, pr, err = g.Sync(c, config.Mount{Share: share, Subpath: subpath, Local: local, Hub: d.Hub}, st[key], time.Now().UnixNano(), excludes, nil)
 			}
 			if err != nil {
 				return err
@@ -304,9 +319,23 @@ func mountCmd() *cobra.Command {
 }
 
 // loadGuard builds the secret guard with the user's extra_patterns from config.toml,
-// so CLI upload paths block the same secrets the daemon does. Missing settings → defaults only.
+// so CLI upload paths block the same secrets the daemon does. Missing settings → defaults;
+// unreadable settings fail, as in the daemon, so no opt-out is silently lost.
+// mountExcludes is what this box ignores in a mount beyond .devignore.
+func mountExcludes(dir string, exclude []string) ([]string, error) {
+	s, err := config.LoadSettings(dir)
+	if err != nil {
+		return nil, fmt.Errorf("reading %s: %w\nnext (recommended): fix config.toml and retry", filepath.Join(dir, "config.toml"), err)
+	}
+	return ignore.WithDefaults(exclude, s.Sync.IgnoreDefaults), nil
+}
+
 func loadGuard(dir string) (*secret.Guard, error) {
-	s, _ := config.LoadSettings(dir) // absent/parse-error → zero Settings → default patterns
+	s, err := config.LoadSettings(dir)
+	if err != nil {
+		return nil, fmt.Errorf("reading %s: %w\nnext (recommended): fix config.toml and retry\nor move it aside to run with defaults: that turns symlink sync on and DROPS your own [secrets] extra_patterns, so files they protect can upload", filepath.Join(dir, "config.toml"), err)
+	}
+	manifest.SetSymlinks(s.Sync.SymlinksOn())
 	return secret.New(s.Secrets.ExtraPatterns)
 }
 
@@ -483,7 +512,8 @@ func membersCmd() *cobra.Command {
 }
 
 func restoreCmd() *cobra.Command {
-	return &cobra.Command{
+	var mountDir string
+	cmd := &cobra.Command{
 		Use:   "restore <share> <snapshot> [path]",
 		Short: "↩️  restore a share (or one path) to an older snapshot",
 		Args:  cobra.RangeArgs(2, 3),
@@ -504,14 +534,22 @@ func restoreCmd() *cobra.Command {
 			if d.Hub == "" || d.Bearer == "" {
 				return fmt.Errorf("not joined — run: devbox join <hub> <token>")
 			}
-			m, ok := findMount(d.Mounts, share)
-			if !ok {
-				return fmt.Errorf("no mount for share %q — mount it first", share)
+			cwd, err := os.Getwd()
+			if err != nil {
+				return err
+			}
+			m, err := findRestoreMount(d.Mounts, share, mountDir, cwd)
+			if err != nil {
+				return err
 			}
 
 			c := transport.New(d.Hub)
 			c.SetBearer(d.Bearer)
-			ig, err := syncer.LoadIgnoreWith(m.Local, m.Exclude)
+			excludes, err := mountExcludes(dir, m.Exclude)
+			if err != nil {
+				return err
+			}
+			ig, err := syncer.LoadIgnoreWith(m.Local, excludes)
 			if err != nil {
 				return err
 			}
@@ -520,17 +558,14 @@ func restoreCmd() *cobra.Command {
 				return err
 			}
 			host, _ := os.Hostname()
-			res, err := syncer.Restore(c, m.Local, share, m.Subpath, snapshot, onlyPath, host, time.Now().UnixNano(), ig, guard, nil)
-			if err != nil {
-				return err
-			}
-
 			st, err := config.LoadState(dir)
 			if err != nil {
 				return err
 			}
-			st[share+"\x00"+m.Subpath+"\x00"+m.Local] = res.Snapshot
-			if err := config.SaveState(dir, st); err != nil {
+			// The state file is left alone: the next sync merges from this base.
+			base := st[share+"\x00"+m.Subpath+"\x00"+m.Local]
+			res, err := syncer.Restore(c, m.Local, share, m.Subpath, base, snapshot, onlyPath, host, time.Now().UnixNano(), ig, guard, hooks.New(m.Local, share, host, d.Hub))
+			if err != nil {
 				return err
 			}
 
@@ -539,10 +574,16 @@ func restoreCmd() *cobra.Command {
 			if onlyPath != "" {
 				what = share + "/" + onlyPath
 			}
-			fmt.Fprintf(out, "↩️  restored %s -> snapshot %s\n", what, short(res.Snapshot))
+			fmt.Fprintf(out, "↩️  restored %s -> snapshot %s in %s\n", what, short(res.Snapshot), m.Local)
+			for _, p := range res.Kept {
+				fmt.Fprintf(out, "   %s: restored on the hub; your local file was left alone (ignored or secret on this box)\n", p)
+			}
+			printUnwritten(out, m.Local, guard, res.Skipped)
 			return nil
 		},
 	}
+	cmd.Flags().StringVar(&mountDir, "mount", "", "mounted folder to restore into (needed when a share is mounted more than once)")
+	return cmd
 }
 
 func unmountCmd() *cobra.Command {
@@ -568,6 +609,17 @@ func unmountCmd() *cobra.Command {
 			}
 			if len(removed) == 0 {
 				return fmt.Errorf("no mount for share %q", share)
+			}
+			// Every mark is read before any is removed: a failure leaves them all.
+			for _, m := range removed {
+				if err := syncer.CheckPin(m.Local, m.Share, m.Subpath); err != nil {
+					return fmt.Errorf("%s was not unmounted, nothing was changed: %w\nRecommended: fix its permissions and run this again", m.Local, err)
+				}
+			}
+			for _, m := range removed {
+				if _, _, err := syncer.Unpin(m.Local, m.Share, m.Subpath); err != nil {
+					return fmt.Errorf("%s was not unmounted: %w\nRecommended: fix its permissions and run this again", m.Local, err)
+				}
 			}
 			if _, err := config.UpdateDaemon(dir, func(cur *config.Daemon) {
 				var fresh []config.Mount
@@ -663,7 +715,7 @@ func conflictsCmd() *cobra.Command {
 					if err != nil || e.IsDir() {
 						return nil
 					}
-					if strings.Contains(e.Name(), ".conflict-") {
+					if syncer.IsConflictName(e.Name(), "") {
 						rel, _ := filepath.Rel(m.Local, p)
 						found = append(found, conflict{Share: m.Share, Path: filepath.ToSlash(rel), abs: p})
 					}
@@ -741,7 +793,11 @@ func deployCmd() *cobra.Command {
 
 			c := transport.New(d.Hub)
 			c.SetBearer(d.Bearer)
-			ig, err := syncer.LoadIgnoreWith(m.Local, m.Exclude)
+			excludes, err := mountExcludes(dir, m.Exclude)
+			if err != nil {
+				return err
+			}
+			ig, err := syncer.LoadIgnoreWith(m.Local, excludes)
 			if err != nil {
 				return err
 			}
@@ -749,7 +805,13 @@ func deployCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			res, err := syncer.Deploy(c, m.Local, m.Subpath, snapshot, ig, guard)
+			st, err := config.LoadState(dir)
+			if err != nil {
+				return err
+			}
+			key := share + "\x00" + m.Subpath + "\x00" + m.Local
+			host, _ := os.Hostname()
+			res, err := syncer.Deploy(c, m.Local, share, m.Subpath, st[key], snapshot, host, time.Now().UnixNano(), ig, guard)
 			if err != nil {
 				return err
 			}
@@ -759,17 +821,14 @@ func deployCmd() *cobra.Command {
 			if _, err := config.UpdateDaemon(dir, func(cur *config.Daemon) { cur.Mounts = upsertMount(cur.Mounts, m) }); err != nil {
 				return err
 			}
-			st, err := config.LoadState(dir)
-			if err != nil {
-				return err
-			}
-			st[share+"\x00"+m.Subpath+"\x00"+m.Local] = res.Snapshot
+			st[key] = res.Snapshot
 			if err := config.SaveState(dir, st); err != nil {
 				return err
 			}
 
 			out := cmd.OutOrStdout()
-			fmt.Fprintf(out, "🚀 deployed %s -> snapshot %s (%d files) at %s [pinned]\n", share, short(res.Snapshot), res.Written, m.Local)
+			fmt.Fprintf(out, "🚀 deployed %s -> snapshot %s (%d files written, %d already up to date) at %s [pinned]\n", share, short(res.Snapshot), res.Written, res.Unchanged, m.Local)
+			printUnwritten(out, m.Local, guard, res.Skipped)
 			if !m.ReadOnly {
 				fmt.Fprintln(out, "⚠️  this is a read-write mount; local edits here are now isolated until you re-mount")
 			}
@@ -830,14 +889,16 @@ func startCmd() *cobra.Command {
 }
 
 type statusMount struct {
-	Share        string `json:"share"`
-	Subpath      string `json:"subpath,omitempty"`
-	Local        string `json:"local"`
-	ReadOnly     bool   `json:"readonly"`
-	Pinned       bool   `json:"pinned"`
-	BaseSnapshot string `json:"base_snapshot,omitempty"`
-	LastSyncUnix int64  `json:"last_sync_unix,omitempty"`
-	LastErr      string `json:"last_err,omitempty"`
+	Share             string `json:"share"`
+	Subpath           string `json:"subpath,omitempty"`
+	Local             string `json:"local"`
+	ReadOnly          bool   `json:"readonly"`
+	Pinned            bool   `json:"pinned"`
+	BaseSnapshot      string `json:"base_snapshot,omitempty"`
+	LastSyncUnix      int64  `json:"last_sync_unix,omitempty"`
+	LastErr           string `json:"last_err,omitempty"`
+	SkippedLinks      int    `json:"skipped_links"` // symlinks left out of sync; -1 if unknown
+	SkippedLinksError string `json:"skipped_links_error,omitempty"`
 }
 
 type statusJSON struct {
@@ -892,6 +953,7 @@ func statusCmd() *cobra.Command {
 						})
 					}
 				}
+				countSkippedLinks(dir, s.Mounts, d.Mounts)
 				return writeJSON(out, s)
 			}
 
@@ -902,6 +964,7 @@ func statusCmd() *cobra.Command {
 			// TTY + live: enriched output (paused state, applied snapshot, sync age).
 			// Piped/non-TTY callers skip this block — enrichment gated behind isTTY
 			// so script-parseable fields stay stable.
+			defer printSkippedLinks(out, dir, d.Mounts)
 			if isTTY(cmd) && dialErr == nil {
 				fmt.Fprintf(out, "device:  %s\n", id.Fingerprint())
 				fmt.Fprintf(out, "hub:     %s\n", orNone(d.Hub))
@@ -1165,6 +1228,8 @@ func doctorCmd() *cobra.Command {
 					check(false, false, label, "local dir missing or not writable")
 				}
 			}
+
+			checkSkippedLinks(check, dir, d.Mounts)
 
 			// Disk space: warn (not fail) when a mount dir or the config dir has < 1 GiB free.
 			diskPaths := []string{dir}

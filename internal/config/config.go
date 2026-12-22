@@ -113,14 +113,21 @@ type Settings struct {
 	Secrets struct {
 		ExtraPatterns []string `toml:"extra_patterns"`
 	} `toml:"secrets"`
-	Sync struct {
-		RescanSeconds  int  `toml:"rescan_seconds"`  // periodic rescan cadence; 0 = default (60s)
-		IgnoreDefaults bool `toml:"ignore_defaults"` // also ignore common regenerable junk (node_modules, .git, …)
-	} `toml:"sync"`
+	Sync   SyncSettings `toml:"sync"`
 	Update struct {
 		DisableCheck bool `toml:"disable_check"` // skip doctor's update-available check
 	} `toml:"update"`
 }
+
+// SyncSettings is the [sync] table of config.toml.
+type SyncSettings struct {
+	RescanSeconds  int   `toml:"rescan_seconds"`  // periodic rescan cadence; 0 = default (60s)
+	IgnoreDefaults bool  `toml:"ignore_defaults"` // also ignore common regenerable junk (node_modules, .git, …)
+	Symlinks       *bool `toml:"symlinks"`        // sync safe symlinks; unset = on
+}
+
+// SymlinksOn reports the [sync] symlinks setting.
+func (s SyncSettings) SymlinksOn() bool { return s.Symlinks == nil || *s.Symlinks }
 
 // LoadSettings reads config.toml from dir (zero Settings if absent).
 func LoadSettings(dir string) (Settings, error) {

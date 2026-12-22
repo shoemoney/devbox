@@ -669,6 +669,23 @@ func (s *Server) handlePush(w http.ResponseWriter, r *http.Request, deviceID str
 		writeErr(w, http.StatusBadRequest, "invalid manifest: "+err.Error())
 		return
 	}
+	if req.ManifestHash != head {
+		var parent manifest.Manifest
+		if req.Parent != "" {
+			b, err := s.store.Get(req.Parent)
+			if err == nil {
+				parent, err = manifest.Unmarshal(b)
+			}
+			if err != nil {
+				writeErr(w, http.StatusInternalServerError, "could not read the parent snapshot: "+err.Error())
+				return
+			}
+		}
+		if err := checkManifest(mf, parent); err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error()+". Recommended: rename or remove that path on this box, then sync again")
+			return
+		}
+	}
 	// Size hint from req.Chunks (used for metrics/dashboard only).
 	// Membership is manifest-authoritative; if a hash isn't in req.Chunks the
 	// size lands as 0, which is harmless (size is set once on first INSERT;

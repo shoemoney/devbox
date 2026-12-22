@@ -4,6 +4,11 @@ All notable changes to devbox. Newest first. Dates are release dates.
 
 ## [Unreleased]
 ### Added
+- Symlink sync. Relative links that stay inside the mount now sync (to files, to directories, dangling ones too). On the hub and on older clients a link is a small `name.devboxlink` file, so v2.6.3 boxes keep working and keep it byte-exact. **Links you already have start syncing after upgrade**, and an existing `*.devboxlink` file whose content is exactly a stub becomes a link; `symlinks = false` under `[sync]` in `config.toml` turns it off.
+- **Before downgrading to v2.6.3 or older, run `devbox stop && devbox links prepare-downgrade` on that box**: older releases delete synced links from every box otherwise. `devbox links` lists synced and skipped links and stub files.
+- `devbox upgrade --version`/`--rollback` to a release below v2.7.0 is refused, also with `--yes` and `--json`, until every mount is prepared with `devbox links prepare-downgrade`; `--discard-links-everywhere` overrides it and deletes synced links from every box. If a newer daemon ran and the upgrade is undone to an older one, it is stopped and prepared first, or left stopped with instructions.
+- `publish`, `mount`, `restore` and `deploy` now stop on an unreadable `config.toml`, as the daemon does, instead of running without your settings.
+- `devbox status` counts the links that are not synced (`skipped_links` in `--json`) and `devbox doctor` lists them with the reason and what to do (the first 20 per mount; `devbox links` lists all).
 - `devbox upgrade` and `devbox-hub upgrade` replace the running binary with a release asset after checking its SHA-256 (a release without `SHA256SUMS` is refused), keep the old one as `.previous`, restart the installed background service and roll back by themselves if it does not come back. Nothing downloaded runs before you confirm, and the hub saves its database before each swap so a failed upgrade restores both. `--check`, `--version vX.Y.Z`, `--release-url`, `--rollback`, `--yes` and `--json`. Nothing upgrades on its own.
 - The hub shows what each box runs: `devbox-hub device ls` (and `--json`) and `GET /api/clients` carry `client_version`, `client_os`, `client_arch` and `update_available`. Boxes on 2.6.3 or older show as unknown. The hub database moves to schema version 10.
 - `devbox doctor` warns when a newer release exists; turn it off with `[update] disable_check = true` in `config.toml`.
@@ -21,6 +26,46 @@ All notable changes to devbox. Newest first. Dates are release dates.
 - Resource budget harness (`scripts/perf-budget.sh`, method in `docs/resource-budget-method.md`) with blob and watcher benchmarks.
 - Dashboard screens for history and alerts: a snapshot timeline per share (current one marked, changed files, search by path, admin-only restore with a Cancel-first confirmation and an undo), and sync alerts on the front page with a sheet of current and recently ended ones. Box cards show version, platform and a copyable `devbox upgrade` when the hub reports them. Older hubs get an explanation instead of errors, and `?demo=1` shows all of it.
 ### Fixed
+- After a restore of content this box already held, a later change on the hub is followed instead of the box republishing its old copy.
+- The downgrade check before an upgrade only reads; it refuses when the installed services cannot be listed. `unmount` reads every deploy mark before removing any.
+- A restore whose push answer is lost no longer reports "nothing was changed": devbox asks the hub and finishes the restore, or says it does not know.
+- A deploy whose rollback fails stays pinned, so nothing half applied is synced. A clean rollback also removes folders the deploy made, and works across filesystems.
+- An unreadable or unremovable deploy mark is an error instead of being ignored, and `publish` of a deployed folder fails instead of printing success.
+- `restore` checks that it can write here before the hub changes. The `pre-push` hook runs again if the head moves before the restore is pushed.
+- A download from a hub that stops sending is abandoned after a minute of silence instead of holding the mount lock for ever.
+- A mount path containing `[ ] * ?` no longer makes recovery look at another folder.
+- `links prepare-downgrade` also checks links this box ignores, and prints commands with every name quoted.
+- Going below v2.7.0 re-checks the hub's current head and every configuration the binary serves; a failed upgrade whose mounts cannot be prepared keeps the new binary.
+- With `[sync] ignore_defaults = true`, `restore` and `deploy` no longer delete `.git`, `node_modules` and the other default exclusions: every command and the daemon now use the same rules. This bug is in 2.6.3. `mount` honours the setting too.
+- A file and a folder of one name already on the hub are no longer turned into a deletion by the next push.
+- `devbox conflicts` (and `--rm`) lists only names devbox generates, not every file with `.conflict-` in its name; `deploy` leaves in place only its own unsynced copies.
+- `devbox deploy` reports unchanged files apart from written ones.
+- `links prepare-downgrade` checks the hub for pinned mounts too, and fails when it cannot be reached instead of printing "verified".
+- A deploy or restore that fails partway restores a replaced folder too, never writes through a link while doing so, leaves no conflict copies after a clean rollback, and if the rollback itself fails keeps the old files in `.devbox/unrestored-*`.
+- After a restore, an edit that returns a file to its earlier content is kept as a conflict copy instead of being overwritten.
+- `devbox restore` on a box that is behind no longer undoes other boxes' work. It used to push the box's whole tree on top of the current head, which reverted or deleted their newer changes. A single-path restore now changes only that path; a whole-share restore is built from the current head. Your other unsynced edits are no longer pushed by the restore; the next sync sends them.
+- A restore that raced another push used to be silently dropped. It is now recomputed on the new head.
+- A restore no longer overwrites or deletes this box's ignored or secret files, including when the snapshot brings back an older `.devignore`. A restore that cannot be applied here (a file where a folder is needed, unreadable ignore rules) is refused before the hub changes.
+- A whole-share restore removes links the snapshot lacks instead of leaving them on the hub. Links this box ignores, does not sync, or cannot see (behind a symlinked folder) are carried forward.
+- The CLI and the daemon now take turns on a mount (an OS lock on `.devbox/lock`), so one cannot overwrite the other's pending-file list or publish a half-restored tree. A waiting command says so and gives up after 5 minutes with next steps.
+- Restore and deploy fetch everything before removing anything, and leave unchanged files alone. If one still cannot finish, the tree is put back as it was.
+- A restore or deploy that is killed midway no longer loses staged uncommitted bytes or publishes the half-applied tree as your edits; the next sync cleans up after it.
+- A file that a restore removed and another box then brought back is no longer deleted again by the next sync.
+- A running daemon can no longer push a `deploy` to the hub before the pin takes effect. Re-mounting resumes from the deployed snapshot.
+- `devbox restore` runs the mount's `pre-push` and `post-push` hooks; a veto stops it.
+- A restore that would put a link over an empty folder or over a link this box does not sync, or whose snapshot holds one path as both file and folder, is refused before the hub changes.
+- On a mount prepared with `devbox links prepare-downgrade`, restore keeps a stub file beside each link.
+- `devbox deploy` keeps bytes that exist nowhere in history as conflict copies, and a deploy that fails partway no longer deletes files first: only what stands in the way of a write is removed early.
+- MCP `devbox_restore` takes an optional `local_dir` to name the mount. A restore vetoed by a pre-push hook is an error, not a success.
+- A read-only mount refuses restore. With several mounts of one share, restore uses the one containing the current directory or asks for `--mount <dir>`, and always prints the folder it restored.
+- A directory replaced by a symlink no longer stalls its mount (every push was refused as a mass delete), and hub files are no longer written through it to wherever it points. Files behind a link stay on the hub and return when the link is removed; to delete them everywhere, delete the directory, let it sync, then create the link.
+- A pull, restore or deploy no longer overwrites a local file the secret guard protects when another box holds a file of that name. It is left alone, the hub keeps its version, and no conflict copy of a guarded path is made or uploaded.
+- A box no longer downloads a file its secret guard blocks. It used to write it and then, on its next push, delete it from the hub and so from every other box.
+- A pull that stops partway (network error, disk error, kill, or a lost saved state) no longer leaves deletions or files that a later sync publishes as your own edits. A pull now records in `.devbox` what it is about to apply before it changes anything.
+- A pull that could not record what it skipped (for example under a read-only mount folder) no longer applies deletions first, which a later sync could push as your own.
+- A box whose own symlink is not synced no longer deletes the hub's file at that path when the hub also holds a link there.
+- A symlink pointing at a looping or unreadable directory no longer aborts the sync.
+- `devbox restore` keeps your uncommitted edits as conflict copies even when the restore itself fails partway.
 - Several boxes adding different files to one share at the same moment no longer fail with "sync: too many conflict retries": a push conflict now retries up to 20 times with a jittered backoff (at most about 10 s), outside any lock.
 - The installers check each downloaded binary against the release's `SHA256SUMS` and refuse a mismatch or a missing entry; a release without the file only warns.
 - `install.sh --service` with a `--bin-dir` containing spaces now writes a working systemd service.
@@ -30,6 +75,8 @@ All notable changes to devbox. Newest first. Dates are release dates.
 - A file the hub added that a pull could not write (for example, a disk error mid-pull) is no longer treated as deleted on the next push. The box keeps it pending and retries it on the next pull.
 - The client now stops reading an uncompressed blob download at the per-blob size cap, like compressed downloads already did, and reads at most 64 KiB of an error response and 16 MiB of any other control response. An oversized or endless response from a hub or proxy can no longer fill memory, and an oversized blob is no longer downloaded again on retry.
 ### Security
+- Paths from the hub can no longer reach `.devbox` (which holds hooks that run on your machine). One check now covers every command: empty, absolute and `..` paths, `.devbox` in any letter case or with trailing dots or spaces at any depth, and Windows spellings (`DEVBOX~1`, backslash separators), devbox's temporary names. This hole is in 2.6.3. Such an entry is skipped, reported and left on the hub; everything else syncs.
+- The hub refuses new pushes that add such a path, list a path twice, make one name both a file and a folder, carry set-id or sticky mode bits, or have a path over 4096 bytes or 255 folders. Entries a share already holds unchanged are accepted. Clients write permission bits only. **A 2.6.3 box whose share contains a nested `.devbox` folder gets an error when a file in it changes: remove that folder from the mount, or upgrade the box.**
 - A new hub data directory and its blob directories are created with mode 0700, so other local users can no longer read `devbox-hub.db`. Existing directories keep their mode; on an upgraded hub, run `chmod 700` on the data directory, which closes off everything inside it.
 ### Changed
 - CI checks `gofmt`; three files were reformatted and an unused test helper removed.

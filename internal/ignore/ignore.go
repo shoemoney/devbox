@@ -36,6 +36,17 @@ var Defaults = []string{
 	".DS_Store",
 }
 
+// WithDefaults is a mount's device-local excludes under `[sync] ignore_defaults`.
+// Every command and the daemon build their rules through it, or one of them
+// would delete what the others leave alone.
+func WithDefaults(exclude []string, ignoreDefaults bool) []string {
+	out := append([]string{}, exclude...)
+	if ignoreDefaults {
+		out = append(out, Defaults...)
+	}
+	return out
+}
+
 // Compile parses the lines of a .devignore file into a Matcher (case-sensitive,
 // matching gitignore semantics).
 func Compile(patterns []string) (*Matcher, error) { return compile(patterns, false) }
@@ -238,8 +249,8 @@ func (m *Matcher) Match(path string, isDir bool) bool {
 		return m.tree.match(path, isDir)
 	}
 
-	// .devbox is always ignored, including everything under it.
-	if path == ".devbox" || strings.HasPrefix(path, ".devbox/") {
+	// .devbox and other unsafe paths are always ignored.
+	if path != "" && path != "." && CheckPath(path) != nil {
 		return true
 	}
 

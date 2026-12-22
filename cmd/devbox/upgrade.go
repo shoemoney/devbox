@@ -28,14 +28,14 @@ func init() {
 func upgradeCmd() *cobra.Command { return upgrade.Command(clientApp(hostService)) }
 
 func clientApp(host func() (clientService, error)) upgrade.App {
-	return upgrade.App{Program: "devbox", Current: version, Caution: linksCaution,
-		Begin: func(_ context.Context, target string, _ upgrade.Previous) (upgrade.Change, error) {
+	return upgrade.App{Program: "devbox", Current: version, Caution: linksCaution, Gate: linksGate(host),
+		Begin: func(_ context.Context, target string, old upgrade.Previous) (upgrade.Change, error) {
 			s, err := host()
 			if err != nil {
 				return &clientChange{reason: "Installed. Restart the daemon yourself: devbox stop, then devbox start (" + err.Error() + ")"}, nil
 			}
 			// Find the service now: after a failed start it no longer looks alive.
-			c := &clientChange{s: s, target: target}
+			c := &clientChange{s: s, target: target, old: old.Version}
 			switch {
 			case s.sudo != nil:
 				c.reason = s.underSudo()
@@ -46,9 +46,67 @@ func clientApp(host func() (clientService, error)) upgrade.App {
 		}}
 }
 
-// linksCaution guards a downgrade below the first release that syncs symlinks.
+// predatesLinks reports a release without symlink sync. Its daemon reads a
+// synced link as a deleted file.
+func predatesLinks(v string) bool {
+	c, ok := upgrade.Compare(v, "v2.7.0")
+	return ok && c < 0
+}
+
+const discardLinks = "discard-links-everywhere"
+
+// linksGate refuses such a release until every mount this binary serves is
+// prepared, checked against the hub as it is now.
+func linksGate(host func() (clientService, error)) *upgrade.Gate {
+	return &upgrade.Gate{Flag: discardLinks,
+		Usage: "install a release without symlink sync on unprepared mounts: synced links are DELETED from every box",
+		Refuse: func(ctx context.Context, target, to string) error {
+			if !predatesLinks(to) {
+				return nil
+			}
+			own, err := config.Dir()
+			if err != nil {
+				return err
+			}
+			dirs := []string{own}
+			var left []string
+			var others, unreadable []string
+			s, err := host()
+			if err == nil {
+				others, unreadable, err = s.otherConfigs(target, own)
+			}
+			if err != nil {
+				left = append(left, "other configurations of this binary cannot be ruled out: "+err.Error())
+			}
+			dirs = append(dirs, others...)
+			for _, name := range unreadable {
+				left = append(left, "service "+name+" runs this binary and its configuration cannot be read")
+			}
+			for _, dir := range dirs {
+				bad, err := unpreparedMounts(ctx, dir)
+				if err != nil {
+					bad = []string{"could not check " + dir + ": " + err.Error()}
+				}
+				if dir != own {
+					for i := range bad {
+						bad[i] += " (prepare with XDG_CONFIG_HOME=" + shellArg(filepath.Dir(dir)) + ")"
+					}
+				}
+				left = append(left, bad...)
+			}
+			if len(left) == 0 {
+				return nil
+			}
+			return fmt.Errorf("%s predates symlink sync: its next sync would delete synced links from every box; nothing was changed\n"+
+				"Not prepared:\n  %s\n"+
+				"Options: [1 recommended] devbox stop, then devbox links prepare-downgrade, then run this again; [2] keep the current version; [3] add --%s (the links are deleted from every box)",
+				to, strings.Join(left, "\n  "), discardLinks)
+		}}
+}
+
+// linksCaution warns about a downgrade below the first release that syncs symlinks.
 func linksCaution(to string) string {
-	if c, ok := upgrade.Compare(to, "v2.7.0"); !ok || c >= 0 {
+	if !predatesLinks(to) {
 		return ""
 	}
 	return "⚠️  " + to + " predates symlink sync. Run `devbox links prepare-downgrade` first, or links may be damaged."
@@ -59,6 +117,8 @@ type clientChange struct {
 	target string
 	svc    installedService
 	reason string
+	old    string // the version being replaced
+	ran    bool   // a daemon with symlink sync was started
 }
 
 func (c *clientChange) Start(ctx context.Context, want string) (string, error) {
@@ -68,11 +128,90 @@ func (c *clientChange) Start(ctx context.Context, want string) (string, error) {
 		}
 		return c.reason, nil
 	}
+	if !predatesLinks(want) {
+		c.ran = true
+	}
 	return c.s.restartService(ctx, c.svc, c.target, want)
 }
-func (*clientChange) Revert(context.Context) (string, error) { return "", nil }
-func (*clientChange) Abort(context.Context)                  {}
-func (*clientChange) Close()                                 {}
+
+// Revert runs after the new daemon failed, before the old binary goes back. If
+// that one predates symlink sync and a newer daemon ran, stop the service and
+// prepare the mounts, so the old daemon finds stubs and not links. When that
+// cannot be done, the error keeps the new binary installed: the service may
+// start on its own, and the old release must not be what it finds.
+func (c *clientChange) Revert(ctx context.Context) (string, error) {
+	if !c.ran || !predatesLinks(c.old) || c.svc.name == "" {
+		return "", nil
+	}
+	err := c.s.stopService(&c.svc)
+	if err == nil {
+		err = c.s.prepareForOldDaemon(ctx, c.target)
+	}
+	if err != nil {
+		return "", fmt.Errorf("the new release stays installed, because %s would delete your links from every box: %w\n"+
+			"Run, in this order: devbox stop, devbox links prepare-downgrade, devbox upgrade --rollback. Or start this release again: devbox start", c.old, err)
+	}
+	return "The new daemon was stopped and every mount prepared for the old release.", nil
+}
+
+// stopService stops svc and waits for its daemon to exit.
+func (s clientService) stopService(svc *installedService) error {
+	var stop []string
+	switch s.goos {
+	case "linux":
+		stop = []string{"systemctl", "--user", "stop", svc.name + ".service"}
+	case "darwin":
+		label := "ai.shoemoney." + svc.name
+		stop = []string{"launchctl", "bootout", "gui/" + s.uid + "/" + label}
+		// Unloaded now, so starting it again loads it first.
+		svc.restart = append([][]string{{"launchctl", "bootstrap", "gui/" + s.uid, filepath.Join(s.home, "Library", "LaunchAgents", label+".plist")}}, svc.restart...)
+	default:
+		stop = []string{"powershell.exe", "-NoProfile", "-NonInteractive", "-Command", `Stop-ScheduledTask -TaskName ` + servicePS(svc.name)}
+	}
+	if out, err := s.run(stop[0], stop[1:]...); err != nil {
+		return fmt.Errorf("could not stop %s: %w: %s", svc.name, err, strings.TrimSpace(string(out)))
+	}
+	for deadline := time.Now().Add(s.wait); s.goos != "windows" && s.daemonPid() > 0; time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			return errors.New("the daemon did not exit after stopping " + svc.name)
+		}
+	}
+	return nil
+}
+
+// prepareForOldDaemon prepares this configuration's mounts and requires those
+// of every other configuration the binary serves to be prepared already.
+func (s clientService) prepareForOldDaemon(ctx context.Context, exe string) error {
+	dir, err := config.Dir()
+	if err != nil {
+		return err
+	}
+	others, unreadable, err := s.otherConfigs(exe, dir)
+	if err != nil {
+		return err
+	}
+	if len(unreadable) > 0 {
+		return fmt.Errorf("cannot read the configuration of %s", strings.Join(unreadable, ", "))
+	}
+	for _, other := range others {
+		if left, err := unpreparedMounts(ctx, other); err != nil || len(left) > 0 {
+			return fmt.Errorf("another configuration this binary serves is not prepared: XDG_CONFIG_HOME=%s (%s) %v",
+				shellArg(filepath.Dir(other)), strings.Join(left, ", "), err)
+		}
+	}
+	all, err := prepareMounts(ctx, dir, false)
+	if err != nil {
+		return err
+	}
+	for _, m := range all {
+		if why := m.problem(); why != "" {
+			return fmt.Errorf("%s: %s", m.Local, why)
+		}
+	}
+	return nil
+}
+func (*clientChange) Abort(context.Context) {}
+func (*clientChange) Close()                {}
 
 // clientService is what restarting the background daemon needs from the host.
 type clientService struct {

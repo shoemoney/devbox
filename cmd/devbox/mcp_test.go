@@ -386,7 +386,7 @@ func mcpTestHub(t *testing.T, binary string) {
 	// up the latest head, then opt that MCP process into destructive operations.
 	cs2destructive := mcpTestClient(t, binary, cfg2, "--allow-writes", "--allow-destructive")
 	mcpCall(t, cs2, "mount", map[string]any{"share": "fixture", "local_dir": dst}, false)
-	mcpCall(t, cs2destructive, "restore", map[string]any{"share": "fixture", "snapshot": initial[0].ID, "path": "hello.txt"}, false)
+	mcpCall(t, cs2destructive, "restore", map[string]any{"share": "fixture", "snapshot": initial[0].ID, "path": "hello.txt", "local_dir": dst}, false)
 	got, err = os.ReadFile(filepath.Join(dst, "hello.txt"))
 	if err != nil || string(got) != content {
 		t.Fatal("restore did not restore original file")
@@ -395,13 +395,15 @@ func mcpTestHub(t *testing.T, binary string) {
 	if err != nil || head == latest {
 		t.Fatal("restore did not publish new head")
 	}
-	if err := os.WriteFile(filepath.Join(src, "hello.conflict-fixture-1.txt"), []byte("conflict"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(src, "hello.conflict-fixture-1797917807024611831.txt"), []byte("conflict"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	conflicts := mcpCall(t, inspection, "conflicts", nil, false)
 	var copies []struct{ Share, Path string }
 	mcpData(t, conflicts, &copies)
-	if len(copies) != 1 || copies[0].Share != "fixture" {
+	// The copy written above, and the one the read-only mount made, which deploy
+	// keeps because it was never synced.
+	if len(copies) != 2 || copies[0].Share != "fixture" || copies[1].Share != "fixture" {
 		t.Fatal("conflict missing")
 	}
 	// A real control server and daemon instance prove pause/resume IPC without

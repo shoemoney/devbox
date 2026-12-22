@@ -438,6 +438,8 @@ probes the host-network API, so it must be replaced for tailnet-only mode.
 | `devbox start` / `stop` | Run or stop the sync daemon |
 | `devbox pause` / `resume` | Pause or resume daemon sync |
 | `devbox status --json` | Inspect device and mount status |
+| `devbox links` | List synced and skipped symlinks and stub files |
+| `devbox links prepare-downgrade` | Keep synced links safe before installing an older release |
 | `devbox doctor --json` | Diagnose config, connection, and filesystem issues |
 | `devbox upgrade [--check] [--version vX.Y.Z] [--rollback]` | Install a checksum-verified release, or go back ([details](#upgrading)) |
 | `devbox log <share>` | List snapshots |
@@ -454,6 +456,31 @@ probes the host-network API, so it must be replaced for tailnet-only mode.
 | `devbox invite <share> <principal> <role>` | Invite a member with a per-share role |
 | `devbox invite revoke <token>` | Revoke a pending invite before it is redeemed |
 | `devbox members <share>` | List memberships |
+
+`devbox restore` puts the old snapshot's files on top of the current one as a new
+snapshot, so it can be undone and is safe on a box that is behind. With a path,
+only that path changes. Without one, the mounted tree matches the snapshot,
+except for what this box cannot see: paths it ignores, holds as secrets, has not
+applied yet, or that sit behind a link it does not sync are carried forward on
+the hub and left alone on disk. The restore never overwrites or deletes
+ignored or secret files. If it brings back an older `.devignore` that no longer
+ignores one of them, the next sync treats that file like any other: it uploads,
+and where the hub has the same path yours is kept as a `.conflict-*` copy.
+Bytes that exist nowhere in history are kept as `.conflict-*`
+copies. Read-only mounts cannot restore: use `devbox deploy`. If a share is
+mounted more than once, run the command inside the folder you mean or pass
+`--mount <dir>`. The mount's `pre-push` hook runs first and can veto. The CLI and
+the daemon take turns on a mount, so a restore may wait for a sync to finish.
+A restore or deploy that fails puts the folder back as it was; one that is killed
+is cleaned up by the next sync, which does not publish the half-applied files as
+your edits.
+
+`devbox deploy` also keeps local bytes that exist nowhere in history as
+`.conflict-*` copies; an unsynced conflict copy is left where it is.
+
+The hub may not send a box anywhere it must not write. A path that is absolute,
+contains `..`, or names `.devbox` in any letter case is skipped and reported, the
+rest of the share syncs, and the hub refuses new pushes that add one.
 
 Hub administration includes `token`, `readonly`, `revoke`, `member`, `principal`,
 `share ls`, `device ls`, `backup`, `restore`, `fsck`, and `gc`. Run `<command> --help` for
@@ -692,6 +719,7 @@ compress = true
 [sync]
 rescan_seconds = 60
 ignore_defaults = true
+symlinks = true   # default; false keeps links local
 
 [secrets]
 extra_patterns = ["*.secret", "vault-*"]
@@ -725,13 +753,80 @@ used. Symlinked ignore files are not followed, matching Git.
 Device-local `--exclude` patterns apply relative to the mount root, after all
 shared rules; optional `settings.sync.ignore_defaults` patterns apply last,
 just as for root-only shares. Neither can reopen an excluded parent directory.
-Secret filtering stays independent and case-insensitive. Newly ignored local
+Secret filtering stays independent and case-insensitive. A guarded file that
+already exists here is never overwritten, moved aside or uploaded, even if the
+hub holds another version of it. A guarded file that only the hub holds is not
+downloaded, and stays on the hub for the boxes that sync it. Newly ignored local
 files are left untouched, including during pull; existing ignored entries in
 the hub head are retained (exclusion is not deletion). Files never uploaded
 remain absent from the hub. Unchanged rule files reuse cached compiled patterns;
 nested loading uses the existing scan, without a second tree walk.
 Hooks support pre/post push and pull plus conflict events; a pre-hook can veto
 an operation. The hook runner requires bash (or PowerShell for `.ps1` hooks).
+
+### Symlinks
+
+Relative symlinks that stay inside the mount sync as links: to files, to
+directories, or dangling. devbox never follows one, and never reads, writes or
+deletes through a symlinked directory. If you replace a directory with a link,
+the files the hub holds under it are not deleted: they come back when the link is
+removed. To delete them for every box, delete the directory, let it sync, then
+create the link.
+
+Not synced: absolute targets, targets outside the mount or into `.devbox`, a
+`..` after a name (`a/../b`), and links the secret guard blocks. `devbox status`
+counts them, `devbox doctor` lists them with the reason (the first 20 per mount),
+and `devbox links` lists every synced link, skipped link and stub file (`--json`
+too).
+
+On the hub, and on clients older than this feature or with `symlinks = false`, a
+link is a small `name.devboxlink` text file, so those boxes keep it intact. The
+`.devboxlink` suffix is reserved for this. **Existing links start syncing when
+you upgrade**; set `symlinks = false` first if you do not want that.
+
+What happens when a link cannot take its place:
+
+| At the link's path | Result |
+|---|---|
+| a file, or a directory with files in it | both kept: the link arrives as `name.devboxlink` beside it |
+| an empty directory (or empty subfolders) | kept; the link stays pending until you remove it |
+| a directory the same sync just emptied | replaced by the link |
+| a local link devbox does not sync | kept; the hub's entry stays pending |
+| Windows without Developer Mode | the link arrives as `name.devboxlink` |
+
+#### ⚠️ Before downgrading to v2.6.3 or older
+
+Releases without symlink sync see only files, so a synced link looks deleted to
+them and their next sync **deletes it on every box**. On each box you downgrade:
+
+```bash
+devbox stop
+devbox links prepare-downgrade   # writes name.devboxlink beside every synced link
+# now install the old release, without starting this version again
+```
+
+Between preparing and the old release's first start, **do not add files under a
+folder that is a link on a prepared box** (from any box): the old release writes
+them through the link into its target. `devbox upgrade` checks the hub's current
+head again before it installs an old release, but not after that.
+
+A sync on a prepared box restores a missing stub file; until then `devbox links`
+and `devbox doctor` say it is not fully prepared.
+
+Staying on this version after all? `devbox links prepare-downgrade --undo`.
+Until then the box keeps those files, and a link you retarget there does not
+sync. Old releases also write through symlinked directories: the command fails
+and names any link that stands where the hub holds files, so you can remove it
+(keeping its `.devboxlink` file) and run the command again.
+
+A file of your own named `*.devboxlink` is left alone unless its whole content is
+exactly a stub (the line `devbox-symlink v1`, then one safe relative target and a
+newline). Such a file is treated as a stub and **becomes a symlink**, including
+one that existed before you upgraded.
+
+A link is also not synced when the secret guard blocks it or its target, when
+`.devignore` matches the link or its `.devboxlink` name, or while a different
+file of that name sits beside it.
 
 On macOS, grant the `devbox` binary Full Disk Access when syncing protected
 folders such as Desktop, Documents, Downloads, or iCloud. `devbox doctor` checks
@@ -866,8 +961,12 @@ On Windows a `.previous` file cannot be run directly: copy it over
 `devbox.exe` as above. Or rerun the installer (`install.sh`, `install.ps1`),
 which is also how a box that is on v2.6.3 today gets its first `upgrade`.
 
-Going below v2.7.0 (`--version` or `--rollback`) asks you to run
-`devbox links prepare-downgrade` first, and to confirm.
+Going below v2.7.0 (`--version` or `--rollback`) is refused, even with `--yes`,
+until every mount is prepared: `devbox stop`, then
+`devbox links prepare-downgrade`. `--discard-links-everywhere` installs anyway,
+and the old release then deletes your synced links from every box. Every
+configuration the binary serves (each installed service, whatever its
+`XDG_CONFIG_HOME`) has to be prepared.
 
 Hub databases only migrate forward. Before each swap `devbox-hub upgrade` stops
 the service it manages and saves `devbox-hub.db.pre-upgrade-*` beside the

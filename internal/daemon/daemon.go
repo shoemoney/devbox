@@ -71,6 +71,7 @@ func New(dir string, cfg config.Daemon, host string, logf func(string, ...any)) 
 	if err != nil {
 		return nil, err
 	}
+	manifest.SetSymlinks(settings.Sync.SymlinksOn())
 	guard, err := secret.New(settings.Secrets.ExtraPatterns)
 	if err != nil {
 		return nil, err
@@ -211,10 +212,7 @@ func (d *Daemon) runMount(ctx context.Context, m config.Mount) {
 
 	// Local filesystem changes -> sync. If the watcher can't start (e.g. inotify
 	// limit), we don't bail: the periodic rescan below keeps the mount syncing.
-	watchExcludes := m.Exclude
-	if d.ignoreDefaults {
-		watchExcludes = append(append([]string{}, m.Exclude...), ignore.Defaults...)
-	}
+	watchExcludes := ignore.WithDefaults(m.Exclude, d.ignoreDefaults)
 	if w, err := watch.NewWithIgnore(m.Local, 300*time.Millisecond, watchExcludes); err != nil {
 		d.logf("watch %s: %v — falling back to %s rescans (run: devbox doctor)", m.Local, err, d.rescanInterval)
 	} else {
@@ -397,10 +395,7 @@ func (d *Daemon) StateSnapshot() control.State {
 }
 
 func (d *Daemon) syncMount(c *transport.Client, m config.Mount) {
-	excludes := m.Exclude
-	if d.ignoreDefaults {
-		excludes = append(append([]string{}, m.Exclude...), ignore.Defaults...)
-	}
+	excludes := ignore.WithDefaults(m.Exclude, d.ignoreDefaults)
 	ig, err := syncer.LoadIgnoreWith(m.Local, excludes)
 	if err != nil {
 		d.logf("ignore %s: %v", m.Local, err)

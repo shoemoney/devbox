@@ -43,10 +43,26 @@ type App struct {
 	// Caution returns a warning about moving to version, or "". One makes the
 	// confirmation default to No.
 	Caution func(version string) string
+	// Gate refuses versions outright, whatever else was answered.
+	Gate *Gate
 
 	// Test seams; zero values mean the real executable and terminal.
 	Target string
 	TTY    func() bool
+}
+
+// Gate refuses a move to a release that would destroy data, until the machine is
+// ready for it or the user passes the flag that names the consequence.
+type Gate struct {
+	Flag, Usage string
+	Refuse      func(ctx context.Context, target, version string) error
+}
+
+func (a App) gate(ctx context.Context, f flags, target, version string) error {
+	if a.Gate == nil || f.override || version == "" {
+		return nil
+	}
+	return a.Gate.Refuse(ctx, target, version)
 }
 
 // Change is one binary replacement in progress.
@@ -91,6 +107,7 @@ type result struct {
 
 type flags struct {
 	check, rollback, yes, asJSON bool
+	override                     bool // passes the Gate
 	version, releaseURL          string
 }
 
@@ -123,6 +140,9 @@ func Command(a App) *cobra.Command {
 	cmd.Flags().BoolVar(&f.rollback, "rollback", false, "restore the binary replaced by the last upgrade")
 	cmd.Flags().BoolVarP(&f.yes, "yes", "y", false, "do not ask for confirmation")
 	cmd.Flags().BoolVar(&f.asJSON, "json", false, "emit machine-readable JSON")
+	if a.Gate != nil {
+		cmd.Flags().BoolVar(&f.override, a.Gate.Flag, false, a.Gate.Usage)
+	}
 	return cmd
 }
 
@@ -255,6 +275,9 @@ func (a App) run(cmd *cobra.Command, f flags) (result, error) {
 	if expected == "" && known {
 		expected = latest
 	}
+	if err := a.gate(ctx, f, target, expected); err != nil {
+		return r, err
+	}
 	warned := a.caution(expected)
 	if ok, err := a.confirm(cmd, f, out, target, warned, fmt.Sprintf("replace %s %s with %s (this runs the downloaded binary to check it)", a.Program, a.Current, to)); err != nil {
 		return r, err
@@ -281,6 +304,9 @@ func (a App) run(cmd *cobra.Command, f flags) (result, error) {
 	}
 	if c, ok := Compare(st.Version, latest); known && st.Version != latest && (!ok || c != 0) {
 		return r, fmt.Errorf("the release says it is %s but the binary reports %s, refusing to install", latest, st.Version)
+	}
+	if err := a.gate(ctx, f, target, st.Version); err != nil {
+		return r, err
 	}
 	if warned == "" {
 		if w := a.caution(st.Version); w != "" {
@@ -385,6 +411,9 @@ func (a App) rollback(ctx context.Context, cmd *cobra.Command, f flags, target s
 	if to == "" {
 		to = "the previous binary"
 	}
+	if err := a.gate(ctx, f, target, p.Version); err != nil {
+		return r, err
+	}
 	warned := a.caution(p.Version)
 	if ok, err := a.confirm(cmd, f, out, target, warned, fmt.Sprintf("roll %s back from %s to %s (this runs the kept binary to check it)", a.Program, a.Current, to)); err != nil {
 		return r, err
@@ -397,6 +426,9 @@ func (a App) rollback(ctx context.Context, cmd *cobra.Command, f flags, target s
 		return r, err
 	}
 	r.Latest = st.Version
+	if err := a.gate(ctx, f, target, st.Version); err != nil {
+		return r, err
+	}
 	if warned == "" {
 		if w := a.caution(st.Version); w != "" {
 			if ok, err := a.confirm(cmd, f, out, target, w, "roll back to "+st.Version); err != nil {

@@ -146,7 +146,7 @@ func TestRestoreWithoutAuditDoesNotMoveHead(t *testing.T) {
 	h := newHistHub(t)
 	v1 := h.push(map[string]any{"a.txt": "old\n"})
 	v2 := h.push(map[string]any{"a.txt": "new\n"})
-	raw, err := sql.Open("sqlite", h.dbPath)
+	raw, err := sql.Open("sqlite", h.dbPath+"?_pragma=busy_timeout(10000)") // the hub may be writing
 	if err != nil {
 		t.Fatal(err)
 	}
