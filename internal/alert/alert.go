@@ -82,7 +82,7 @@ type Message struct {
 	Event     string
 	Incidents []Incident
 	Active    []Incident
-	// Done is set on alerts. The receiver calls it once: true as soon as any
+	// Done is set on alerts and recoveries. The receiver calls it once: true as soon as any
 	// webhook accepts the message, false when all have given up.
 	Done func(delivered bool)
 }
@@ -141,8 +141,7 @@ type mount struct {
 type incident struct {
 	Incident
 	changed time.Time // when the pending alert or recovery was queued
-	sending bool      // an alert is with the notifier
-	failed  int       // alerts no webhook accepted
+	failed  int       // sends of the pending message that no webhook accepted
 	retryAt time.Time
 }
 
@@ -157,6 +156,7 @@ type Alerter struct {
 	salt      [16]byte             // hides subpaths in ids
 	open      map[string]*incident // condition holds now
 	resolved  map[string]*incident // announced, recovery not yet sent
+	flying    map[string]*incident // its alert or recovery is with the notifier
 	recent    []Incident
 	heartbeat time.Time
 }
@@ -180,7 +180,7 @@ func New(cfg Config) *Alerter {
 		cfg.Now = time.Now
 	}
 	a := &Alerter{cfg: cfg, started: cfg.Now(), boxes: map[string]*box{}, names: map[string]string{},
-		open: map[string]*incident{}, resolved: map[string]*incident{}}
+		open: map[string]*incident{}, resolved: map[string]*incident{}, flying: map[string]*incident{}}
 	_, _ = rand.Read(a.salt[:]) // never fails
 	return a
 }
@@ -583,70 +583,64 @@ func (a *Alerter) flush(now time.Time) (out []Message) {
 	if now.Sub(a.started) < a.cfg.Grace {
 		return nil
 	}
-	// A box not in the device list read so far is held, in case it is revoked.
-	held := func(in *incident) bool {
-		return a.cfg.Devices != nil && in.Device != "" && a.names[in.Device] == ""
-	}
-	var alerts, recoveries []*incident
-	ready := false
-	for _, in := range a.open {
-		if in.Notified || in.Muted || in.sending || held(in) {
-			continue
-		}
-		alerts = append(alerts, in)
-		ready = ready || (now.Sub(in.changed) >= a.cfg.Batch && !now.Before(in.retryAt))
-	}
-	if !ready {
-		alerts = nil
-	}
-	ready = false
-	for _, in := range a.resolved {
-		if !held(in) {
-			recoveries = append(recoveries, in)
+	// due picks what may be sent now. Anything with a message already on its way,
+	// or waiting out a failed one's backoff, stays out; so does a box not in the
+	// device list read so far, in case it is revoked.
+	due := func(set map[string]*incident, want func(*incident) bool) []*incident {
+		var list []*incident
+		ready := false
+		for id, in := range set {
+			held := a.cfg.Devices != nil && in.Device != "" && a.names[in.Device] == ""
+			if held || a.flying[id] != nil || now.Before(in.retryAt) || !want(in) {
+				continue
+			}
+			list = append(list, in)
 			ready = ready || now.Sub(in.changed) >= a.cfg.Batch
 		}
+		if !ready {
+			return nil
+		}
+		return list
 	}
-	if !ready {
-		recoveries = nil
+	alerts := due(a.open, func(in *incident) bool { return !in.Notified && !in.Muted })
+	recoveries := due(a.resolved, func(*incident) bool { return true })
+	for _, in := range recoveries {
+		delete(a.resolved, in.ID)
+		a.flying[in.ID] = in
 	}
 	for _, in := range alerts {
-		in.sending = true
+		a.flying[in.ID] = in
 	}
 
 	// Active is what is wrong and has been, or is being, announced; delivered or
 	// not, so a Kuma monitor reads down while its webhook is catching up.
 	active := func() []Incident {
 		var list []Incident
-		for _, in := range a.open {
-			if (in.Notified || in.sending || in.failed > 0) && !in.Muted {
+		for id, in := range a.open {
+			if (in.Notified || a.flying[id] == in || in.failed > 0) && !in.Muted {
 				list = append(list, a.named(in.Incident))
 			}
 		}
 		sortIncidents(list)
 		return list
 	}
-	message := func(event string, list []*incident) Message {
+	message := func(event string, list []*incident) {
 		m := Message{Event: event, Active: active()}
 		for _, in := range list {
-			m.Incidents = append(m.Incidents, a.named(in.Incident))
+			sent := a.named(in.Incident)
+			sent.Notified = true // true for whoever reads this message
+			m.Incidents = append(m.Incidents, sent)
 		}
 		sortIncidents(m.Incidents)
+		m.Done = func(ok bool) { a.delivered(event, list, ok) }
 		a.heartbeat = now
-		return m
+		out = append(out, m)
 	}
 	if len(recoveries) > 0 {
-		for _, in := range recoveries {
-			delete(a.resolved, in.ID)
-		}
-		out = append(out, message(EventRecovery, recoveries))
+		message(EventRecovery, recoveries)
 	}
 	if len(alerts) > 0 {
-		m := message(EventAlert, alerts)
-		for i := range m.Incidents {
-			m.Incidents[i].Notified = true // true for whoever reads this message
-		}
-		m.Done = func(ok bool) { a.delivered(alerts, ok) }
-		out = append(out, m)
+		message(EventAlert, alerts)
 	}
 	if now.Sub(a.heartbeat) >= heartbeat {
 		a.heartbeat = now
@@ -655,34 +649,53 @@ func (a *Alerter) flush(now time.Time) (out []Message) {
 	return out
 }
 
-// delivered records what became of an alert. Only an accepted one counts as
-// notified, so only it can be followed by a recovery.
-func (a *Alerter) delivered(list []*incident, ok bool) {
+// delivered records what became of an alert or recovery. Only an accepted alert
+// counts as notified, so only it can be followed by a recovery.
+func (a *Alerter) delivered(event string, list []*incident, ok bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	now := a.cfg.Now()
 	for _, in := range list {
-		in.sending = false
+		delete(a.flying, in.ID)
 		if !ok {
 			in.failed++
 			in.retryAt = now.Add(min(time.Minute<<min(in.failed-1, 10), maxRetryWait))
-			continue
 		}
-		in.Notified = true
-		if in.ResolvedAt == 0 {
-			continue
-		}
-		// It ended while the alert was on its way.
-		for i := range a.recent {
-			if a.recent[i].ID == in.ID && a.recent[i].Since == in.Since {
-				a.recent[i].Notified = true
+		known := in.Device == "" || a.cfg.Devices == nil || a.names[in.Device] != ""
+		cur := a.open[in.ID]
+		switch {
+		case event == EventAlert && ok:
+			in.Notified, in.failed, in.retryAt = true, 0, time.Time{}
+			switch {
+			case in.ResolvedAt == 0: // still open
+			case cur != nil: // cleared and came back while the alert was on its way
+				a.absorb(cur, in)
+			default:
+				for i := range a.recent {
+					if a.recent[i].ID == in.ID && a.recent[i].Since == in.Since {
+						a.recent[i].Notified = true
+					}
+				}
+				if in.Recovered && known {
+					in.changed = now
+					a.resolved[in.ID] = in
+				}
+			}
+		case event == EventRecovery && !ok:
+			if cur != nil { // back again: the receiver still has it as open
+				a.absorb(cur, in)
+			} else if known {
+				a.resolved[in.ID] = in
 			}
 		}
-		if in.Recovered && (in.Device == "" || a.cfg.Devices == nil || a.names[in.Device] != "") {
-			in.changed = now
-			a.resolved[in.ID] = in
-		}
 	}
+}
+
+// absorb treats cur as the continuation of an incident the receiver already
+// has as open: nothing new is sent, and old does not count as history.
+func (a *Alerter) absorb(cur, old *incident) {
+	cur.Notified, cur.failed, cur.retryAt = true, 0, time.Time{}
+	a.recent = slices.DeleteFunc(a.recent, func(r Incident) bool { return r.ID == old.ID && r.Since == old.Since })
 }
 
 func sortIncidents(in []Incident) {
