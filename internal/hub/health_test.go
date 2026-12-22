@@ -207,3 +207,32 @@ func TestAlertSubpathMustBeInTheShareHead(t *testing.T) {
 		t.Error("share without a head:", got)
 	}
 }
+
+// A box posting fast must not cost the database a lookup per post.
+func TestFastHealthPostsSkipTheDatabase(t *testing.T) {
+	db, err := meta.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AddDevice("dev1", "laptop", []byte("k"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CreateShare("s", "dev1", 1); err != nil {
+		t.Fatal(err)
+	}
+	got := &sink{}
+	s := NewServer(db, nil).SetHealthSink(got)
+	post := func() int {
+		w := httptest.NewRecorder()
+		s.handleHealth(w, httptest.NewRequest("POST", proto.PathHealth, strings.NewReader(`{"mounts":[{"share":"s"},{"share":"nosuch"}]}`)), "dev1")
+		return w.Code
+	}
+	if code := post(); code != http.StatusNoContent {
+		t.Fatal(code)
+	}
+	db.Close() // any lookup now fails
+	got.report = proto.HealthReport{}
+	if code := post(); code != http.StatusNoContent || len(got.report.Mounts) != 1 {
+		t.Fatal(code, got.report.Mounts)
+	}
+}

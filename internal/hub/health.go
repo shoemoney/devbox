@@ -9,6 +9,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/shoemoney/devbox/internal/alert"
 	"github.com/shoemoney/devbox/internal/manifest"
@@ -44,10 +45,6 @@ func (s *Server) healthRoutes(mux *http.ServeMux) {
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request, deviceID string) {
-	if revoked, err := s.db.Revoked(deviceID); err != nil || revoked {
-		writeErr(w, http.StatusUnauthorized, "device revoked")
-		return
-	}
 	var rep proto.HealthReport
 	r.Body = http.MaxBytesReader(w, r.Body, proto.MaxHealthBytes) // also bounds the drain below
 	if err := json.NewDecoder(r.Body).Decode(&rep); err != nil {
@@ -80,31 +77,35 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request, deviceID s
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// healthAccessTTL is how long one lookup of a box's shares serves its reports,
+// so a box posting fast costs the database nothing beyond authentication.
+const healthAccessTTL = 5 * time.Second
+
+type shareAccess struct {
+	at     time.Time
+	shares map[string]bool
+}
+
 // dropUnreadableMounts keeps a box from raising alerts about a share that does
-// not exist, was deleted or is not its to read: the same rules as reading one.
+// not exist, was deleted or is not its to read.
 func (s *Server) dropUnreadableMounts(deviceID string, rep *proto.HealthReport) error {
-	names, err := s.db.ShareNames()
-	if err != nil {
-		return err
-	}
-	kept := rep.Mounts[:0]
-	for _, m := range rep.Mounts {
-		if !slices.Contains(names, m.Share) {
-			continue
-		}
-		deleted, err := s.db.ShareDeleted(m.Share)
+	s.accessMu.Lock()
+	access, ok := s.access[deviceID]
+	s.accessMu.Unlock()
+	if !ok || time.Since(access.at) >= healthAccessTTL {
+		shares, err := s.db.ReadableShares(deviceID)
 		if err != nil {
 			return err
 		}
-		ok, err := s.db.DeviceMayRead(deviceID, m.Share)
-		if err != nil {
-			return err
+		access = shareAccess{time.Now(), shares}
+		s.accessMu.Lock()
+		if s.access == nil {
+			s.access = map[string]shareAccess{}
 		}
-		if ok && !deleted {
-			kept = append(kept, m)
-		}
+		s.access[deviceID] = access
+		s.accessMu.Unlock()
 	}
-	rep.Mounts = kept
+	rep.Mounts = slices.DeleteFunc(rep.Mounts, func(m proto.MountHealth) bool { return !access.shares[m.Share] })
 	return nil
 }
 

@@ -60,6 +60,8 @@ type Server struct {
 	streams      map[string]map[chan struct{}]struct{}
 	metricsToken string // optional; "" = open (default, matches existing behaviour)
 	health       HealthSink
+	accessMu     sync.Mutex // each box's readable shares, briefly, for health reports
+	access       map[string]shareAccess
 	headMu       sync.Mutex // the last manifest read for alert subpaths
 	headID       string
 	headFiles    []manifest.Entry
