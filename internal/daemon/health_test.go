@@ -2,9 +2,11 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -197,6 +199,7 @@ func TestHealthBackoff(t *testing.T) {
 		{404, `{"error":"no route"}`, 5 * time.Minute},
 		{401, "", time.Hour},
 		{403, "", time.Hour},
+		{413, `{"error":"health report too large"}`, 5 * time.Minute},
 		{500, "", 0},
 	} {
 		if got, _ := healthBackoff(status(c.code, c.body)); got != c.want {
@@ -220,5 +223,34 @@ func TestScrubErrorPrefixesEndAtPathBoundaries(t *testing.T) {
 		if got := scrubError(in, mount, home); got != want {
 			t.Errorf("%q -> %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestHealthReportFitsTheByteCap(t *testing.T) {
+	d, err := New(t.TempDir(), config.Daemon{Hub: "http://hub.invalid", Bearer: "b"}, "h", t.Logf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, long := t.TempDir(), strings.Repeat("d", 400)
+	failing := map[string]bool{}
+	for i := range proto.MaxHealthMounts * 2 {
+		m := config.Mount{Share: fmt.Sprintf("s%03d", i), Subpath: long, Local: root, Hub: "http://hub.invalid"}
+		d.register(m, func() {})
+		if i >= 200 { // the failing ones sort last by name
+			failing[m.Share] = true
+			d.lastErr[mountKey(m)] = strings.Repeat("e ", 400)
+		}
+	}
+	first, _ := json.Marshal(d.healthReport())
+	if len(first) > proto.MaxHealthBytes || len(first) < proto.MaxHealthBytes-1024 {
+		t.Fatalf("%d bytes, cap %d", len(first), proto.MaxHealthBytes)
+	}
+	for i, m := range d.healthReport().Mounts {
+		if i < len(failing) != failing[m.Share] {
+			t.Fatalf("mount %d (%s): failing mounts must come first and all be kept", i, m.Share)
+		}
+	}
+	if !slices.Equal(d.healthReport().Mounts, d.healthReport().Mounts) {
+		t.Fatal("not deterministic")
 	}
 }

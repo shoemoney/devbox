@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -93,14 +94,26 @@ func (d *Daemon) healthReport() (r proto.HealthReport) {
 	}
 	d.mu.Unlock()
 	r.Paused = d.paused.Load()
-	sort.Slice(r.Mounts, func(i, j int) bool {
-		return r.Mounts[i].Share+"\x00"+r.Mounts[i].Subpath < r.Mounts[j].Share+"\x00"+r.Mounts[j].Subpath
+	sort.Slice(r.Mounts, func(i, j int) bool { // failing first: they are what a cap must keep
+		a, b := r.Mounts[i], r.Mounts[j]
+		if (a.Error != "") != (b.Error != "") {
+			return a.Error != ""
+		}
+		return a.Share+"\x00"+a.Subpath < b.Share+"\x00"+b.Subpath
 	})
 	r.Mounts = r.Mounts[:min(len(r.Mounts), proto.MaxHealthMounts)] // after sorting, so the same ones each time
 	for _, l := range locals {
 		if free, ok := alert.FreeBytes(l); ok && (r.FreeBytes == nil || free < *r.FreeBytes) {
 			r.FreeBytes = &free
 		}
+	}
+	// Long names and errors can exceed the byte cap below the count cap, and the
+	// hub refuses the whole report then.
+	for len(r.Mounts) > 0 {
+		if b, err := json.Marshal(r); err != nil || len(b) <= proto.MaxHealthBytes {
+			break
+		}
+		r.Mounts = r.Mounts[:len(r.Mounts)-1]
 	}
 	return r
 }
@@ -135,6 +148,8 @@ func healthBackoff(err error) (time.Duration, string) {
 			return healthUnsupported, "hub does not support health reports"
 		}
 		return healthOddNotFound, "health reports answered 404"
+	case http.StatusRequestEntityTooLarge:
+		return healthOddNotFound, "the hub found the health report too large"
 	}
 	return 0, ""
 }
