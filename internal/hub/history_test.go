@@ -32,6 +32,8 @@ import (
 type histHub struct {
 	t         *testing.T
 	db        *meta.DB
+	dbPath    string
+	srv       *hub.Server
 	store     *raceStore
 	dash      *dashboard.Dashboard
 	api, ui   *httptest.Server
@@ -64,7 +66,8 @@ func (s *raceStore) Get(hash string) ([]byte, error) {
 
 func newHistHub(t *testing.T) *histHub {
 	t.Helper()
-	db, err := meta.Open(filepath.Join(t.TempDir(), "hub.db"))
+	dbPath := filepath.Join(t.TempDir(), "hub.db")
+	db, err := meta.Open(dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,9 +76,10 @@ func newHistHub(t *testing.T) *histHub {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := &histHub{t: t, db: db, store: &raceStore{Store: disk}, dash: dashboard.New(db, "test")}
+	h := &histHub{t: t, db: db, dbPath: dbPath, store: &raceStore{Store: disk}, dash: dashboard.New(db, "test")}
 	t.Cleanup(h.dash.Close)
 	srv := hub.NewServer(db, h.store).WithDashboard(h.dash)
+	h.srv = srv
 	h.api = httptest.NewServer(srv.Handler())
 	t.Cleanup(h.api.Close)
 	t.Cleanup(srv.CloseEventStreams)

@@ -1,5 +1,59 @@
 package meta
 
+import "errors"
+
+// ErrSourceGone means the snapshot being restored left the share: it was pruned,
+// or the share was deleted and created again.
+var ErrSourceGone = errors.New("that snapshot is no longer part of this share")
+
+// AcceptRestore is AcceptSnapshot for a restore of source. In one transaction it
+// also requires that source still belongs to the share and writes the audit
+// entry, so the head never moves without one. A head that already is s.ID is a
+// replay: nothing is written and Advanced is false.
+func (d *DB) AcceptRestore(s Snapshot, chunks []ChunkRef, source string, audit Activity) (result SnapshotAcceptance, activity int64, err error) {
+	tx, err := d.sql.Begin()
+	if err != nil {
+		return result, 0, err
+	}
+	defer tx.Rollback()
+	// Take the write lock before reading, as AcceptSnapshot does.
+	if _, err := tx.Exec(`UPDATE shares SET head_snapshot=head_snapshot WHERE name=?`, s.Share); err != nil {
+		return result, 0, err
+	}
+	if err := tx.QueryRow(`SELECT COALESCE(head_snapshot,'') FROM shares WHERE name=?`, s.Share).Scan(&result.Head); err != nil {
+		return result, 0, err
+	}
+	if result.Head == s.ID {
+		return result, 0, nil
+	}
+	if result.Head != s.ParentID {
+		result.Conflict = true
+		return result, 0, nil
+	}
+	var has bool
+	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM snapshots WHERE share=? AND id=?)`, s.Share, source).Scan(&has); err != nil {
+		return result, 0, err
+	}
+	if !has {
+		return result, 0, ErrSourceGone
+	}
+	if err := recordSnapshot(tx, s, chunks); err != nil {
+		return result, 0, err
+	}
+	res, err := tx.Exec(`INSERT INTO dashboard_activity(ts,device,share,type,payload) VALUES(?,?,?,?,?)`, audit.TS, audit.Device, audit.Share, audit.Type, string(audit.Payload))
+	if err != nil {
+		return result, 0, err
+	}
+	if activity, err = res.LastInsertId(); err != nil {
+		return result, 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return result, 0, err
+	}
+	result.Head, result.Advanced = s.ID, true
+	return result, activity, nil
+}
+
 // HistoryRow is one snapshot with its position in history order.
 type HistoryRow struct {
 	SnapInfo

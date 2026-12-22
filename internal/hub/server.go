@@ -49,6 +49,7 @@ type Server struct {
 	peerDiscoveryKey [32]byte
 	db               *meta.DB
 	store            blobstore.Store
+	dataLock         func() (func(), error) // held by restores; nil = none
 	broker           *broker
 	dash             *dashboard.Dashboard // optional live dashboard; nil = disabled (Emit is nil-safe)
 	publishMu        sync.Mutex           // serializes publish so the case-clash check + create is atomic

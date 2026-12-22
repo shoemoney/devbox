@@ -29,8 +29,11 @@ import (
 // head-moving restore.
 type HistoryBackend struct {
 	Reader  *history.Reader
-	Restore func(share, snapshot, path string) (Restored, error)
+	Restore func(share, snapshot, path string, audit RestoreAudit) (Restored, error)
 }
+
+// RestoreAudit builds the activity entry the hub stores with the head move.
+type RestoreAudit func(Restored) Activity
 
 // Restored describes the outcome of a restore. Changed is false when the head
 // already had the requested content.
@@ -38,6 +41,7 @@ type Restored struct {
 	Changed        bool
 	Head, Previous string
 	Changes        []history.Change
+	ActivityID     int64 // the stored audit entry, when Changed
 }
 
 // Restore failures the hub reports.
@@ -340,12 +344,16 @@ func (d *Dashboard) handleRestore(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	res, err := d.past.Restore(c.share, row.ID, req.Path)
+	audit := d.restoreAudit(r, c.share, row.ID)
+	res, err := d.past.Restore(c.share, row.ID, req.Path, audit)
 	var clash *ClashError
 	switch {
 	case err == nil:
 	case errors.Is(err, ErrShareGone), errors.Is(err, ErrNotInSnapshot):
 		adminError(w, 404, err.Error())
+		return
+	case errors.Is(err, meta.ErrSourceGone):
+		adminError(w, 410, "That snapshot is no longer part of this share. Reload the history.")
 		return
 	case errors.Is(err, history.ErrPruned):
 		adminError(w, 410, "Content needed for this restore was removed by garbage collection. Pick a newer snapshot.")
@@ -358,28 +366,32 @@ func (d *Dashboard) handleRestore(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if res.Changed {
-		d.recordRestore(r, c.share, row.ID, res)
+		entry := audit(res)
+		entry.ID = res.ActivityID
+		d.broker.publish(Event{TS: entry.TS, Type: entry.Type, Share: c.share, Activity: &entry})
 	}
 	writeLiveJSON(w, map[string]any{"ok": true, "changed": res.Changed, "share": c.share, "snapshot": row.ID,
 		"head": res.Head, "previous_head": res.Previous, "file_count": len(res.Changes), "counts": history.Count(res.Changes)})
 }
 
-// recordRestore writes the audit entry synchronously (admin traffic is rare and
-// must not be dropped), which also publishes it on /api/events.
-func (d *Dashboard) recordRestore(r *http.Request, share, from string, res Restored) {
+// restoreAudit describes a restore for the activity log.
+func (d *Dashboard) restoreAudit(r *http.Request, share, from string) RestoreAudit {
 	who, _ := r.Context().Value(accessKey{}).(accessInfo)
-	a := Activity{TS: time.Now().UnixMilli(), Type: "restore", Actor: who.actor, Share: share, Snapshot: res.Head,
-		RestoredFrom: from, FileCount: len(res.Changes), Bytes: history.Count(res.Changes).Bytes, Files: []File{}}
-	if d.filenames() {
-		for _, c := range res.Changes {
-			if len(a.Files) == FileLimit {
-				break
+	names, ts := d.filenames(), time.Now().UnixMilli()
+	return func(res Restored) Activity {
+		a := Activity{TS: ts, Type: "restore", Actor: who.actor, Share: share, Snapshot: res.Head,
+			RestoredFrom: from, FileCount: len(res.Changes), Bytes: history.Count(res.Changes).Bytes, Files: []File{}}
+		if names {
+			for _, c := range res.Changes {
+				if len(a.Files) == FileLimit {
+					break
+				}
+				a.Files = append(a.Files, File{c.Path, c.Change, c.Size})
 			}
-			a.Files = append(a.Files, File{c.Path, c.Change, c.Size})
+			if len(a.Files) > 0 {
+				a.RepresentativePath = a.Files[0].Path
+			}
 		}
-		if len(a.Files) > 0 {
-			a.RepresentativePath = a.Files[0].Path
-		}
+		return a
 	}
-	d.storeActivity(a)
 }
