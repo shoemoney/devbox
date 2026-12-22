@@ -12,6 +12,9 @@ import (
 	"github.com/shoemoney/devbox/internal/manifest"
 )
 
+// errRollbackFailed marks a half-applied tree whose staging folder must stay.
+var errRollbackFailed = errors.New("putting the old files back failed")
+
 type undoLog struct {
 	root, staging string
 	n             int
@@ -39,10 +42,17 @@ func (j *undoLog) keepOne(rel string) error {
 	switch {
 	case err != nil: // nothing there: take away whatever appears
 		j.undo = append(j.undo, func() error {
-			if info, err := os.Lstat(p); err != nil || info.IsDir() {
+			if info, err := os.Lstat(p); err != nil || info.IsDir() || manifest.HasLinkParent(j.root, rel) {
 				return nil
 			}
 			return os.Remove(p)
+		})
+	case info.IsDir(): // a folder about to make way for a file or a link
+		j.undo = append(j.undo, func() error {
+			if now, err := os.Lstat(p); err == nil && now.IsDir() {
+				return nil
+			}
+			return j.replace(rel, func() error { return os.Mkdir(p, info.Mode().Perm()) })
 		})
 	case info.Mode()&os.ModeSymlink != 0:
 		target, err := os.Readlink(p)
@@ -53,7 +63,7 @@ func (j *undoLog) keepOne(rel string) error {
 			if now, err := os.Readlink(p); err == nil && now == target {
 				return nil
 			}
-			return j.replace(p, func() error { return os.Symlink(target, p) })
+			return j.replace(rel, func() error { return os.Symlink(target, p) })
 		})
 	case info.Mode().IsRegular():
 		j.n++
@@ -68,14 +78,19 @@ func (j *undoLog) keepOne(rel string) error {
 			if now, err := os.Lstat(p); err == nil && os.SameFile(now, info) {
 				return nil
 			}
-			return j.replace(p, func() error { return os.Rename(saved, p) })
+			return j.replace(rel, func() error { return os.Rename(saved, p) })
 		})
 	}
 	return nil
 }
 
-// replace clears p (a file, link or empty folder) and puts the old thing back.
-func (j *undoLog) replace(p string, put func() error) error {
+// replace clears rel (a file, link or empty folder) and puts the old thing
+// back, never through a link.
+func (j *undoLog) replace(rel string, put func() error) error {
+	if manifest.HasLinkParent(j.root, rel) {
+		return fmt.Errorf("a symlink is in the way of %q", rel)
+	}
+	p := diskPath(j.root, rel)
 	if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
 		return err
 	}

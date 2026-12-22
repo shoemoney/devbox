@@ -238,8 +238,8 @@ func (m *Matcher) Match(path string, isDir bool) bool {
 		return m.tree.match(path, isDir)
 	}
 
-	// .devbox is always ignored, including everything under it.
-	if path == ".devbox" || strings.HasPrefix(path, ".devbox/") {
+	// .devbox and other unsafe paths are always ignored.
+	if path != "" && path != "." && CheckPath(path) != nil {
 		return true
 	}
 

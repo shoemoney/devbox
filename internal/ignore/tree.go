@@ -137,10 +137,9 @@ func (t *tree) load(dir string) *Matcher {
 func (t *tree) match(p string, isDir bool) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if !filepath.IsLocal(filepath.FromSlash(p)) || path.Clean(p) != p {
-		return true
-	}
-	if p == ".devbox" || strings.HasPrefix(p, ".devbox/") {
+	// Paths no box may publish are ignored too, so a hub entry there is carried
+	// on, never read as deleted.
+	if p != "." && CheckPath(p) != nil {
 		return true
 	}
 	// Evaluate ancestors first: no negation or nested ignore file can reopen one.

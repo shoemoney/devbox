@@ -124,6 +124,9 @@ restart:
 		return PullResult{}, err
 	}
 	theirs := filterStrip(theirsFull, subpath)
+	for _, p := range unsafePaths(theirsFull, subpath) {
+		res.skip(w, nil, p) // nothing pending: splice carries it whatever we do
+	}
 	var baseM manifest.Manifest
 	if base != "" {
 		baseFull, err := fetchManifest(c, base)
@@ -164,17 +167,21 @@ restart:
 			delete(w, p)
 		}
 	}
-	if err := journaled.record(root, share, subpath, bi, ti); err != nil {
-		return PullResult{}, err
-	}
+	// What was already applied is folded into the base first, so that this
+	// pull records only what it is about to change.
 	journaled.rebase(bi, oi, func(p string) bool {
 		// Not paths behind a link: an unfinished pull may have put it there.
 		return Ignored(ig, p) || (guard != nil && guard.Blocked(p))
 	})
+	if err := journaled.record(root, share, subpath, bi, ti); err != nil {
+		return PullResult{}, err
+	}
 	paths := make([]string, 0)
 	all := unionKeys(bi, oi, ti)
 	for p := range w {
-		all[p] = struct{}{}
+		if ignore.CheckPath(p) == nil {
+			all[p] = struct{}{}
+		}
 	}
 	for p := range all {
 		paths = append(paths, p)
@@ -583,7 +590,7 @@ func Deploy(c *transport.Client, root, share, subpath, base, snapshot, host stri
 		Unpin(root, share, subpath)
 		err = errors.Join(err, abandon())
 	}
-	res.Skipped = append(res.Skipped, guarded...)
+	res.Skipped = append(append(res.Skipped, guarded...), unsafePaths(full, subpath)...)
 	return res, err
 }
 
@@ -662,7 +669,7 @@ func applySnapshot(c *transport.Client, root, subpath, snapshot, onlyPath string
 			return
 		}
 		if err := undo.rollback(); err != nil {
-			retErr = errors.Join(retErr, fmt.Errorf("and putting the old files back failed: %w\nthey are in %s", err, staging))
+			retErr = errors.Join(retErr, fmt.Errorf("and %w: %w", errRollbackFailed, err))
 			return
 		}
 		res.Written = 0
@@ -893,20 +900,34 @@ func prefixPath(path, subpath string) string {
 	return subpath + "/" + path
 }
 
-// filterStrip keeps only the entries of a full share manifest that live under
-// subpath, with the prefix stripped (so they're local-relative).
+// filterStrip is what this box may act on: the entries under subpath, with the
+// prefix stripped, whose path is safe (see unsafePaths) and with ordinary
+// permission bits only.
 func filterStrip(m manifest.Manifest, subpath string) manifest.Manifest {
-	if subpath == "" {
-		return m
-	}
 	var out []manifest.Entry
 	for _, e := range m.Entries {
-		if under(e.Path, subpath) {
-			e.Path = strip(e.Path, subpath)
-			out = append(out, e)
+		if !under(e.Path, subpath) {
+			continue
 		}
+		e.Path = strip(e.Path, subpath)
+		if ignore.CheckPath(e.Path) != nil {
+			continue
+		}
+		e.Mode &= 0o777
+		out = append(out, e)
 	}
 	return manifest.Manifest{Entries: out}
+}
+
+// unsafePaths names the entries under subpath that filterStrip leaves out. They
+// are reported as skipped, and every new head carries them on unchanged.
+func unsafePaths(m manifest.Manifest, subpath string) (out []string) {
+	for _, e := range m.Entries {
+		if under(e.Path, subpath) && ignore.CheckPath(strip(e.Path, subpath)) != nil {
+			out = append(out, strip(e.Path, subpath))
+		}
+	}
+	return out
 }
 
 func fetchManifest(c *transport.Client, id string) (manifest.Manifest, error) {
@@ -974,10 +995,7 @@ func writeEntryMode(c *transport.Client, root string, e manifest.Entry, exclusiv
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return true, err
 	}
-	mode := os.FileMode(e.Mode)
-	if mode == 0 {
-		mode = 0o644
-	}
+	mode := e.FileMode()
 	if file, ok := rules.staged[e.Path]; ok {
 		if err := os.Chmod(file, mode); err != nil {
 			return true, err

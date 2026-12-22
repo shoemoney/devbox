@@ -3,6 +3,7 @@ package syncer
 import (
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -256,7 +257,8 @@ func TestRestoreWholeShareSwapsFilesAndFolders(t *testing.T) {
 	}
 }
 
-func TestRestoreRefusesUnsafeSnapshotPathBeforeCommit(t *testing.T) {
+// An unsafe path in a snapshot is left out and reported; the rest is restored.
+func TestRestoreLeavesOutUnsafeSnapshotPaths(t *testing.T) {
 	h := newLinkHub(t)
 	alice := h.box("alice")
 	alice.write("a.txt", "a\n")
@@ -268,18 +270,20 @@ func TestRestoreRefusesUnsafeSnapshotPathBeforeCommit(t *testing.T) {
 	}
 	evil := m.Entries[0]
 	evil.Path = "../evil"
-	m.Entries = []manifest.Entry{evil}
+	m.Entries = append(m.Entries, evil)
 	body, _ := m.Marshal()
 	if err := alice.c.PutBlob(m.ID(), body); err != nil {
 		t.Fatal(err)
 	}
 	ig, _ := LoadIgnore(alice.root)
-	if _, err := Restore(alice.c, alice.root, "s", "", good, m.ID(), "", "a", 1, ig, newGuard(t), nil); err == nil {
-		t.Error("want a refusal")
+	res, err := Restore(alice.c, alice.root, "s", "", good, m.ID(), "", "a", 1, ig, newGuard(t), nil)
+	if err != nil || !slices.Contains(res.Skipped, "../evil") {
+		t.Fatal(res.Skipped, err)
 	}
 	if h.head(alice.c) != good {
-		t.Error("head moved to a snapshot with an unsafe path")
+		t.Error("the unsafe path reached the head")
 	}
+	wantTree(t, tree(t, alice.root), map[string]string{"a.txt": "a\n"})
 }
 
 // A retry of the local apply must not drop the newer bytes of an edit.

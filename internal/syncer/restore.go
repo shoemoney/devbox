@@ -181,6 +181,9 @@ func Restore(c *transport.Client, root, share, subpath, base, snapshot, onlyPath
 			return captureUncommitted(c, root, subpath, parent, base, target, touched, guard)
 		})
 	res.Skipped = applied.Skipped
+	if onlyPath == "" {
+		res.Skipped = append(res.Skipped, unsafePaths(full, subpath)...)
+	}
 	if err == nil {
 		err = clearRestoredWithheld(c, root, share, subpath, snapshot, onlyPath, ig, guard, skip)
 	}
@@ -231,7 +234,7 @@ func applyKeeping(c *transport.Client, root, share, subpath, snapshot, onlyPath,
 		if errors.Is(err, errRefused) && attempt == 0 {
 			endangered = nil // a refusal changed nothing, so it needs no copies
 		}
-		if !movedUnderfoot(err) || attempt == MaxConflictRetries {
+		if errors.Is(err, errRollbackFailed) || !movedUnderfoot(err) || attempt == MaxConflictRetries {
 			break
 		}
 		time.Sleep(ConflictBackoff(attempt))
@@ -243,6 +246,14 @@ func applyKeeping(c *transport.Client, root, share, subpath, snapshot, onlyPath,
 	if kerr := keepEdits(root, endangered, host, now, guard); kerr != nil {
 		// The staged copies are now the only ones: leave them.
 		return res, errors.Join(err, fmt.Errorf("%w\nyour copies are in %s", kerr, staging))
+	}
+	if errors.Is(err, errRollbackFailed) {
+		// Out of the reach of recoverStaging, which clears staging folders.
+		kept := filepath.Join(root, ".devbox", "unrestored-"+strings.TrimPrefix(filepath.Base(staging), "staging-"))
+		if rerr := os.Rename(staging, kept); rerr != nil {
+			kept = staging
+		}
+		return res, fmt.Errorf("%w\nthe old files are in %s", err, kept)
 	}
 	return res, errors.Join(err, os.RemoveAll(staging))
 }
@@ -355,12 +366,23 @@ func keepEdits(root string, edits map[string][]edit, host string, now int64, gua
 	var errs []error
 	for p, versions := range edits {
 		for _, v := range versions {
+			if stillThere(root, p, v) {
+				continue // never replaced, or put back
+			}
 			if _, err := copyAside(root, p, v.file, host, now, guard); err != nil {
 				errs = append(errs, fmt.Errorf("keeping your edit of %q: %w", p, err))
 			}
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// stillThere reports that rel still holds the saved version.
+func stillThere(root, rel string, v edit) bool {
+	if stub, ok := linkStub(root, rel); ok && chunk.Hash(stub) == v.hash {
+		return true
+	}
+	return !manifest.HasLinkParent(root, rel) && sameFileBytes(v.file, diskPath(root, rel))
 }
 
 // movedUnderfoot reports a local walk that lost a race with another writer.
@@ -445,6 +467,10 @@ func composeRestore(root, share, subpath string, head manifest.Manifest, target 
 			continue
 		}
 		p := strip(e.Path, subpath)
+		if ignore.CheckPath(p) != nil {
+			out = append(out, e) // not ours to drop
+			continue
+		}
 		if _, ok := target[p]; ok {
 			continue // replaced below
 		}

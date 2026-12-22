@@ -31,10 +31,7 @@ func stageEntries(c *transport.Client, dir string, entries []manifest.Entry) (ma
 	staged := map[string]string{}
 	for i, e := range entries {
 		dst := filepath.Join(dir, fmt.Sprint("new-", i))
-		mode := os.FileMode(e.Mode)
-		if mode == 0 {
-			mode = 0o644
-		}
+		mode := e.FileMode()
 		err := atomicWriteStream(dst, mode, func(w io.Writer) error {
 			_, err := streamEntry(c, e, w)
 			return err

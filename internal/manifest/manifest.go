@@ -34,6 +34,15 @@ type Entry struct {
 	Stub bool `json:"-"`
 }
 
+// FileMode is the permissions to give a file written from this entry: the
+// ordinary bits only, never set-id or sticky, whatever the hub says.
+func (e Entry) FileMode() os.FileMode {
+	if m := os.FileMode(e.Mode & 0o777); m != 0 {
+		return m
+	}
+	return 0o644
+}
+
 // Manifest is the sorted set of files comprising a tree's synced state.
 type Manifest struct {
 	Entries []Entry

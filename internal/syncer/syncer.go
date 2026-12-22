@@ -234,8 +234,14 @@ func splice(c *transport.Client, root string, localM manifest.Manifest, subpath,
 			continue
 		}
 		local := strip(e.Path, subpath)
-		held, behind := heldByLink(root, local, present)
-		hidden := w[local] || Ignored(ig, local) || behind
+		// An entry no box may write is carried on as it is, never looked up on
+		// disk and never read as deleted.
+		unsafe := ignore.CheckPath(local) != nil
+		var held, behind bool
+		if !unsafe {
+			held, behind = heldByLink(root, local, present)
+		}
+		hidden := unsafe || w[local] || Ignored(ig, local) || behind
 		// A withheld entry is another box's data even when this box guards the
 		// path: it is carried forward, never scrubbed.
 		if (!blockedSet[local] || w[local]) && (hidden || held) {

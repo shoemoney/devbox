@@ -131,8 +131,7 @@ func GuardedTarget(guard *secret.Guard, q, target string) bool {
 	return guard != nil && to != "." && guard.Blocked(to)
 }
 
-// isPrivate matches .devbox the way case-insensitive and Windows filesystems do.
-func isPrivate(name string) bool { return strings.EqualFold(strings.TrimRight(name, ". "), ".devbox") }
+func isPrivate(name string) bool { return ignore.IsPrivate(name) }
 
 // HasLinkParent reports whether any directory between root and rel is a symlink.
 // devbox never reads, writes or deletes through one.
