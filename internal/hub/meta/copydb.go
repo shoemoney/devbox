@@ -62,3 +62,20 @@ func CopyDatabase(src, dst string) (err error) {
 	}
 	return nil
 }
+
+// Checkpoint folds a stopped database's write-ahead log into its main file.
+func Checkpoint(path string) error {
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	var busy, frames, done int
+	if err := db.QueryRow(`PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &frames, &done); err != nil {
+		return err
+	}
+	if busy != 0 {
+		return errors.New("the database is in use")
+	}
+	return nil
+}

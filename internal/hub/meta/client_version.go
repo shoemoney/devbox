@@ -10,7 +10,8 @@ import (
 
 // SetDeviceClient records a box's build.
 func (d *DB) SetDeviceClient(id, version, goos, arch string) error {
-	_, err := d.sql.Exec(`UPDATE devices SET client_version=?, client_os=?, client_arch=? WHERE id=?`, version, goos, arch, id)
+	_, err := d.sql.Exec(`UPDATE devices SET client_version=?1, client_os=?2, client_arch=?3
+		WHERE id=?4 AND (client_version<>?1 OR client_os<>?2 OR client_arch<>?3)`, version, goos, arch, id)
 	return err
 }
 
