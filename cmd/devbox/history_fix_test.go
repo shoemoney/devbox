@@ -19,6 +19,15 @@ import (
 	"github.com/shoemoney/devbox/internal/hub/meta"
 )
 
+var fixtureStore blobstore.Store
+
+func deleteFixtureBlob(t *testing.T, hash string) {
+	t.Helper()
+	if err := fixtureStore.Delete(hash); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // historyFixture publishes src as share "proj" from a joined, mounted device and
 // counts blob downloads.
 func historyFixture(t *testing.T, files map[string]string) (dir, box string, gets *atomic.Int64) {
@@ -32,6 +41,7 @@ func historyFixture(t *testing.T, files map[string]string) (dir, box string, get
 	if err != nil {
 		t.Fatal(err)
 	}
+	fixtureStore = store
 	gets = new(atomic.Int64)
 	handler := hub.NewServer(db, store).Handler()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

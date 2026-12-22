@@ -92,8 +92,10 @@ func (v *historyView) find(id string) (proto.SnapshotInfo, bool) {
 	return proto.SnapshotInfo{}, false
 }
 
-// resolveSnapshot expands an id or prefix. A full id outside the listed window passes.
-func resolveSnapshot(ids []string, share, arg string) (string, error) {
+// resolveSnapshot expands an id or prefix against the listed window. A full id
+// outside a complete window is not this share's; outside a truncated one it
+// cannot be checked, so it passes with a warning.
+func resolveSnapshot(warn io.Writer, ids []string, share, arg string) (string, error) {
 	id, err := history.Resolve(ids, arg)
 	var amb *history.AmbiguousError
 	switch {
@@ -101,8 +103,11 @@ func resolveSnapshot(ids []string, share, arg string) (string, error) {
 		return id, nil
 	case errors.As(err, &amb):
 		return "", fmt.Errorf("%w\n  1. repeat the command with more characters of the one you mean (recommended)\n  2. compare them first: devbox log %s", err, share)
-	case errors.Is(err, history.ErrNoMatch) && len(arg) == 64:
+	case errors.Is(err, history.ErrNoMatch) && len(arg) == 64 && len(ids) >= hubLogCap:
+		fmt.Fprintf(warn, "note: %s is older than the newest %d snapshots, so it could not be checked that it belongs to %s\n", history.Short(arg), hubLogCap, share)
 		return arg, nil
+	case errors.Is(err, history.ErrNoMatch) && len(arg) == 64:
+		return "", fmt.Errorf("snapshot %s is not in the history of %s: %w\n  1. copy an id from: devbox log %s (recommended)\n  2. check which share it came from", history.Short(arg), share, history.ErrPruned, share)
 	case errors.Is(err, history.ErrNoMatch) && len(ids) >= hubLogCap:
 		return "", fmt.Errorf("%q: %w among the newest %d, which are all that can be searched.\n  1. use the full 64 character id (recommended)\n  2. copy a newer id from: devbox log %s", arg, err, hubLogCap, share)
 	default:
@@ -210,13 +215,13 @@ func diffCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			to, err := resolveSnapshot(v.ids(), v.share, args[len(args)-1])
+			to, err := resolveSnapshot(cmd.ErrOrStderr(), v.ids(), v.share, args[len(args)-1])
 			if err != nil {
 				return err
 			}
 			var from string
 			if len(args) == 3 {
-				if from, err = resolveSnapshot(v.ids(), v.share, args[1]); err != nil {
+				if from, err = resolveSnapshot(cmd.ErrOrStderr(), v.ids(), v.share, args[1]); err != nil {
 					return err
 				}
 			} else {
@@ -291,14 +296,15 @@ func (v *historyView) contentDiff(out io.Writer, asJSON bool, old, cur manifest.
 	a, had := history.Find(old, file)
 	b, has := history.Find(cur, file)
 	if had && has && a.Size == b.Size && slices.Equal(a.Chunks, b.Chunks) {
+		same := a.Mode == b.Mode
 		if asJSON {
-			return writeJSON(out, map[string]any{"path": file, "from": from, "to": to, "old_size": a.Size, "new_size": b.Size, "unchanged": true, "diff": ""})
+			return writeJSON(out, map[string]any{"path": file, "from": from, "to": to, "old_size": a.Size, "new_size": b.Size, "old_mode": a.Mode, "new_mode": b.Mode, "unchanged": same, "diff": ""})
 		}
-		mode := ""
-		if a.Mode != b.Mode {
-			mode = fmt.Sprintf(" (permissions went from %04o to %04o)", a.Mode, b.Mode)
+		what := "is unchanged between these snapshots"
+		if !same {
+			what = fmt.Sprintf("has the same content, but its permissions went from %04o to %04o", a.Mode, b.Mode)
 		}
-		_, err := fmt.Fprintf(out, "%s is unchanged between these snapshots%s\nnext:\n  1. list what did change: devbox diff %s %s %s (recommended)\n  2. nothing to do\n", shown(file), mode, v.share, from, to)
+		_, err := fmt.Fprintf(out, "%s %s\nnext:\n  1. list what else changed: devbox diff %s %s %s (recommended)\n  2. nothing to do\n", shown(file), what, v.share, from, to)
 		return err
 	}
 	if !had && !has {
@@ -310,12 +316,14 @@ func (v *historyView) contentDiff(out io.Writer, asJSON bool, old, cur manifest.
 		To      string `json:"to"`
 		OldSize int64  `json:"old_size"`
 		NewSize int64  `json:"new_size"`
+		OldMode uint32 `json:"old_mode"` // 0 when the file is absent
+		NewMode uint32 `json:"new_mode"`
 		Binary  bool   `json:"binary"`
 		TooBig  bool   `json:"too_big"`
 		// TooComplex: both files are small enough, but too much differs.
 		TooComplex bool   `json:"too_complex"`
 		Diff       string `json:"diff"`
-	}{Path: file, From: from, To: to, OldSize: a.Size, NewSize: b.Size}
+	}{Path: file, From: from, To: to, OldSize: a.Size, NewSize: b.Size, OldMode: a.Mode, NewMode: b.Mode}
 	left, big1, err := v.read(a, history.MaxTextBytes)
 	if err != nil {
 		return err
@@ -342,16 +350,20 @@ func (v *historyView) contentDiff(out io.Writer, asJSON bool, old, cur manifest.
 	if asJSON {
 		return writeJSON(out, res)
 	}
+	at := to // the snapshot the suggested commands read the file from
+	if !has {
+		at = from
+	}
 	switch {
 	case res.TooBig:
 		fmt.Fprintf(out, "%s is too large for a text diff (limit %d bytes; old %d B, new %d B)\nnext:\n  1. print a version: devbox show %s %s %s > file (recommended)\n  2. restore it: %s\n",
-			shown(file), history.MaxTextBytes, a.Size, b.Size, v.share, to, shellArg(file), v.restoreCommand(to, file))
+			shown(file), history.MaxTextBytes, a.Size, b.Size, v.share, at, shellArg(file), v.restoreCommand(at, file))
 	case res.TooComplex:
 		fmt.Fprintf(out, "%s: the changed region is too large to compare line by line (old %d B, new %d B)\nnext:\n  1. save both versions and compare them locally: devbox show %s %s %s > file (recommended)\n  2. restore this version: %s\n",
-			shown(file), a.Size, b.Size, v.share, to, shellArg(file), v.restoreCommand(to, file))
+			shown(file), a.Size, b.Size, v.share, at, shellArg(file), v.restoreCommand(at, file))
 	case res.Binary:
 		fmt.Fprintf(out, "binary file %s differs (old %d B, new %d B); no text diff\nnext:\n  1. save a version: devbox show %s %s %s > file (recommended)\n  2. restore it: %s\n",
-			shown(file), a.Size, b.Size, v.share, to, shellArg(file), v.restoreCommand(to, file))
+			shown(file), a.Size, b.Size, v.share, at, shellArg(file), v.restoreCommand(at, file))
 	default:
 		_, err = io.WriteString(out, res.Diff)
 		return err
@@ -373,7 +385,7 @@ func showCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			id, err := resolveSnapshot(v.ids(), v.share, args[1])
+			id, err := resolveSnapshot(cmd.ErrOrStderr(), v.ids(), v.share, args[1])
 			if err != nil {
 				return err
 			}
@@ -572,6 +584,9 @@ func (v *historyView) logPath(out io.Writer, asJSON bool, file string, capped bo
 		return writeJSON(out, res)
 	}
 	if len(events) == 0 && holds == "" {
+		if pruned > 0 {
+			fmt.Fprintf(out, "%d snapshot(s) could not be searched: their file lists were removed by garbage collection, so the file may have existed in them\n", pruned)
+		}
 		fmt.Fprintf(out, "%s is not in the searched history of %s\nnext:\n  1. check the spelling against: devbox show %s %s (recommended)\n  2. find the snapshot that removed things: devbox log %s --files\n", shown(file), v.share, v.share, head, v.share)
 		return nil
 	}
@@ -610,23 +625,21 @@ func historyRestoreCmd(cmd *cobra.Command) *cobra.Command {
 	restore := cmd.RunE
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		share, snapshot := args[0], args[1]
-		if !history.ValidPrefix(snapshot) || len(snapshot) < 64 {
-			v, err := openHistory(share)
-			if err != nil {
-				return err
-			}
-			// The hub lists a window of history, so a prefix that looks unique in
-			// it may also name an older snapshot. Never guess what to restore.
-			if len(snapshot) < 64 && len(v.snaps) >= hubLogCap {
-				return fmt.Errorf("this share has more history than the newest %d snapshots that can be checked, so restore will not guess from a prefix.\n  1. repeat with the full 64 character id, from: devbox log %s (recommended)\n  2. see the restore commands for one file: devbox log %s --path <file>", hubLogCap, share, share)
-			}
-			id, err := resolveSnapshot(v.ids(), share, snapshot)
-			if err != nil {
-				return err
-			}
-			args = append([]string{share, id}, args[2:]...)
+		v, err := openHistory(share)
+		if err != nil {
+			return err
 		}
-		err := restore(cmd, args)
+		// The hub lists a window of history, so a prefix that looks unique in
+		// it may also name an older snapshot. Never guess what to restore.
+		if len(snapshot) < 64 && len(v.snaps) >= hubLogCap {
+			return fmt.Errorf("this share has more history than the newest %d snapshots that can be checked, so restore will not guess from a prefix.\n  1. repeat with the full 64 character id, from: devbox log %s (recommended)\n  2. see the restore commands for one file: devbox log %s --path <file>", hubLogCap, share, share)
+		}
+		id, err := resolveSnapshot(cmd.ErrOrStderr(), v.ids(), share, snapshot)
+		if err != nil {
+			return err
+		}
+		args = append([]string{share, id}, args[2:]...)
+		err = restore(cmd, args)
 		switch {
 		case err == nil:
 		case strings.Contains(err.Error(), "not in snapshot"):
