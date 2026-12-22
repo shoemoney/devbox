@@ -207,8 +207,7 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 		if manifest.HasLinkParent(root, p) {
 			// Never write or delete through a link: keep the hub's entry pending.
 			if _, ok := ti[p]; ok {
-				w[p] = true
-				res.Skipped = append(res.Skipped, p)
+				res.skip(w, ti, p)
 			} else {
 				delete(w, p)
 			}
@@ -264,14 +263,12 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 		// A guarded path already on disk is invisible to the manifest, so it
 		// looks absent. Like an ignored one it is withheld, never overwritten.
 		if tOK && rules.guardedOnDisk(root, p) {
-			w[p] = true
-			res.Skipped = append(res.Skipped, p)
+			res.skip(w, ti, p)
 			continue
 		}
 
 		if oursCh && tOK && rules.holdsUnsynced(root, p) {
-			w[p] = true // moving the file aside would let the hub replace the link
-			res.Skipped = append(res.Skipped, p)
+			res.skip(w, ti, p) // moving the file aside would let the hub replace the link
 			continue
 		}
 
@@ -294,13 +291,12 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 						return PullResult{}, err // network error: abort, retry whole sync
 					}
 					// Keep the hub entry pending; absence is not a delete.
-					w[p] = true
-					res.Skipped = append(res.Skipped, p) // e.g. path is now a directory
+					res.skip(w, ti, p) // e.g. path is now a directory
 				} else {
 					res.Written = append(res.Written, p)
 				}
 			} else if err := deleteFile(root, p, rules); err != nil {
-				res.Skipped = append(res.Skipped, p)
+				res.skip(w, ti, p)
 			} else {
 				res.Deleted = append(res.Deleted, p)
 			}
@@ -312,15 +308,14 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 			// Both edited differently: preserve ours as a conflict copy, hub canonical.
 			cp, cerr := rules.preserveAsConflict(root, p, host, now)
 			if cerr != nil {
-				res.Skipped = append(res.Skipped, p) // couldn't preserve ours; never clobber
+				res.skip(w, ti, p) // couldn't preserve ours; never clobber
 				continue
 			}
 			if fsErr, err := writeEntry(c, root, te, rules); err != nil {
 				if !fsErr {
 					return PullResult{}, err
 				}
-				w[p] = true // keep the hub entry pending; absence is not a delete
-				res.Skipped = append(res.Skipped, p)
+				res.skip(w, ti, p) // keep the hub entry pending; absence is not a delete
 			} else {
 				res.Conflicts = append(res.Conflicts, cp)
 				res.Written = append(res.Written, p)
@@ -339,7 +334,7 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 				if info, statErr := os.Lstat(dst); statErr == nil && info.Mode()&os.ModeSymlink == 0 {
 					cp, cerr := rules.preserveAsConflict(root, p, host, now)
 					if cerr != nil {
-						res.Skipped = append(res.Skipped, p) // couldn't preserve; never clobber
+						res.skip(w, ti, p) // couldn't preserve; never clobber
 						continue
 					}
 					res.Conflicts = append(res.Conflicts, cp)
@@ -349,8 +344,7 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 				if !fsErr {
 					return PullResult{}, err
 				}
-				w[p] = true // keep the hub entry pending; absence is not a delete
-				res.Skipped = append(res.Skipped, p)
+				res.skip(w, ti, p) // keep the hub entry pending; absence is not a delete
 			} else {
 				res.Written = append(res.Written, p)
 			}
@@ -377,8 +371,7 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 			}
 			// This hub addition was not applied. Preserve it through the next
 			// push and retry it serially, even if the hub head has not changed.
-			w[out.path] = true
-			res.Skipped = append(res.Skipped, out.path)
+			res.skip(w, ti, out.path)
 		} else {
 			res.Written = append(res.Written, out.path)
 		}
@@ -400,6 +393,16 @@ func Pull(c *transport.Client, root, share, subpath, base, host string, now int6
 
 	res.Base = head
 	return res, nil
+}
+
+// skip records a path this pull could not apply. A hub entry there stays
+// pending, so the next push carries it instead of reading absence as a delete.
+// Nothing else may add to Skipped.
+func (res *PullResult) skip(w withheld, theirs map[string]manifest.Entry, p string) {
+	if _, ok := theirs[p]; ok {
+		w[p] = true
+	}
+	res.Skipped = append(res.Skipped, p)
 }
 
 // Restore rewrites the local tree to match an older snapshot, then pushes it as a

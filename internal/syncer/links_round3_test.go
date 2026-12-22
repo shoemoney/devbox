@@ -130,7 +130,8 @@ func TestPrepareDowngradeRefusesLinksOverHubFiles(t *testing.T) {
 	if len(res.Failed) != 1 || !strings.Contains(res.Failed[0], "docs") || !strings.Contains(res.Failed[0], "next") {
 		t.Fatalf("failed = %v", res.Failed)
 	}
-	b.rm("docs") // as advised
+	b.rm("docs") // as advised: keep the link as its stub file
+	b.write("docs"+sfx, stub("archive"))
 	if res := b.prepare(t); len(res.Failed) != 0 {
 		t.Fatalf("still failing: %v", res.Failed)
 	}

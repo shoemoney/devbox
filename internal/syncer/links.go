@@ -313,7 +313,7 @@ func (r linkRules) convertStubs(root string, entries []manifest.Entry) (waiting 
 	}
 	for _, e := range entries {
 		q, ok := manifest.LinkPath(e.Path)
-		if !ok || e.Size > manifest.MaxStubSize || manifest.HasLinkParent(root, e.Path) || Ignored(r.ig, e.Path) {
+		if !ok || !filepath.IsLocal(filepath.FromSlash(e.Path)) || e.Size > manifest.MaxStubSize || manifest.HasLinkParent(root, e.Path) || Ignored(r.ig, e.Path) {
 			continue
 		}
 		p := diskPath(root, e.Path)

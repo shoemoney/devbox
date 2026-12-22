@@ -194,7 +194,7 @@ func prepareDowngradeCmd() *cobra.Command {
 				return fmt.Errorf("some stub files were kept; see above")
 			}
 			if failed {
-				return fmt.Errorf("not safe to downgrade yet\nnext (recommended): fix what is listed above (is the hub reachable?) and run this again\nor stay on this version")
+				return fmt.Errorf("not safe to downgrade yet\nnext (recommended): fix what is listed above (is the hub reachable?) and run this again\nor stay on this version, and run devbox links prepare-downgrade --undo to remove any stub files already written")
 			}
 			if !asJSON && !undo {
 				fmt.Fprintln(out, "\n✅ verified. Do this on every box before installing the old release there.\n"+
