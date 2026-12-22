@@ -80,6 +80,12 @@ func (d *DB) SnapshotMatches(share, prefix string, limit int) ([]HistoryRow, err
 		WHERE share=? AND id>=? AND id<? ORDER BY id LIMIT ?`, share, prefix, prefix+"g", limit)
 }
 
+// CountSnapshotMatches counts what SnapshotMatches would return without a limit.
+func (d *DB) CountSnapshotMatches(share, prefix string) (n int, err error) {
+	err = d.sql.QueryRow(`SELECT COUNT(*) FROM snapshots WHERE share=? AND id>=? AND id<?`, share, prefix, prefix+"g").Scan(&n)
+	return n, err
+}
+
 func (d *DB) historyRows(q string, args ...any) ([]HistoryRow, error) {
 	rows, err := d.sql.Query(q, args...)
 	if err != nil {

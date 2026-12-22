@@ -34,6 +34,7 @@ type Reader struct {
 	items map[string]cached
 	order []string // oldest first
 	size  int
+	limit int // cache bytes
 }
 
 type cached struct {
@@ -44,7 +45,7 @@ type cached struct {
 // NewReader wraps get, which must return an error wrapping ErrPruned for a
 // blob that does not exist.
 func NewReader(get func(hash string) ([]byte, error)) *Reader {
-	return &Reader{get: get, items: map[string]cached{}}
+	return &Reader{get: get, items: map[string]cached{}, limit: cacheBytes}
 }
 
 // Manifest returns the file list of snapshot id; "" is the empty tree. The
@@ -72,8 +73,8 @@ func (r *Reader) Manifest(id string) (manifest.Manifest, error) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if _, ok := r.items[id]; !ok && len(b) <= cacheBytes/2 {
-		for len(r.order) > 0 && (r.size+len(b) > cacheBytes || len(r.order) >= cacheEntries) {
+	if _, ok := r.items[id]; !ok && len(b) <= r.limit/2 {
+		for len(r.order) > 0 && (r.size+len(b) > r.limit || len(r.order) >= cacheEntries) {
 			r.size -= r.items[r.order[0]].n
 			delete(r.items, r.order[0])
 			r.order = r.order[1:]
@@ -97,10 +98,15 @@ func Short(id string) string {
 type AmbiguousError struct {
 	Prefix     string
 	Candidates []string
+	More       int // matches beyond the listed candidates
 }
 
 func (e *AmbiguousError) Error() string {
-	return fmt.Sprintf("snapshot prefix %q matches %d snapshots:\n  %s", e.Prefix, len(e.Candidates), strings.Join(e.Candidates, "\n  "))
+	msg := fmt.Sprintf("snapshot prefix %q matches %d snapshots:\n  %s", e.Prefix, len(e.Candidates)+e.More, strings.Join(e.Candidates, "\n  "))
+	if e.More > 0 {
+		msg += fmt.Sprintf("\n  …and %d more; type more characters", e.More)
+	}
+	return msg
 }
 
 // ErrBadID and ErrNoMatch are Resolve's other failures.
@@ -131,7 +137,7 @@ func Resolve(ids []string, prefix string) (string, error) {
 	case 1:
 		return found[0], nil
 	}
-	return "", &AmbiguousError{prefix, found}
+	return "", &AmbiguousError{Prefix: prefix, Candidates: found}
 }
 
 // Kinds of change.
@@ -252,14 +258,24 @@ type Event struct {
 	Change   string
 	Size     int64
 	Restore  string
+	Entry    manifest.Entry // the file as it is in Restore
 }
 
 // PathLog walks snapshots (newest first) and returns the events for path. holds
 // is the newest listed snapshot that contains it ("" if none). pruned counts the
 // snapshots whose file lists were unavailable. sub scopes paths like a mount.
 func (r *Reader) PathLog(snaps []Snapshot, sub, path string) (events []Event, holds string, pruned int, err error) {
+	// A snapshot's parent is usually the next one listed, so keep it.
+	var keptID string
+	var kept manifest.Manifest
+	load := func(id string) (manifest.Manifest, error) {
+		if id != "" && id == keptID {
+			return kept, nil
+		}
+		return r.Manifest(id)
+	}
 	for _, s := range snaps {
-		cur, err := r.Manifest(s.ID)
+		cur, err := load(s.ID)
 		if errors.Is(err, ErrPruned) {
 			pruned++
 			continue
@@ -271,24 +287,25 @@ func (r *Reader) PathLog(snaps []Snapshot, sub, path string) (events []Event, ho
 		if has && holds == "" {
 			holds = s.ID
 		}
-		old, err := r.Manifest(s.Parent)
+		old, err := load(s.Parent)
 		if errors.Is(err, ErrPruned) {
 			if has {
-				events = append(events, Event{s, Present, now.Size, s.ID})
+				events = append(events, Event{s, Present, now.Size, s.ID, now})
 			}
 			continue
 		}
 		if err != nil {
 			return nil, "", 0, err
 		}
+		keptID, kept = s.Parent, old
 		before, had := Find(Scope(old, sub), path)
 		switch {
 		case has && !had:
-			events = append(events, Event{s, Added, now.Size, s.ID})
+			events = append(events, Event{s, Added, now.Size, s.ID, now})
 		case has && had && !manifest.SameContent(before, now):
-			events = append(events, Event{s, Modified, now.Size, s.ID})
+			events = append(events, Event{s, Modified, now.Size, s.ID, now})
 		case !has && had:
-			events = append(events, Event{s, Deleted, before.Size, s.Parent})
+			events = append(events, Event{s, Deleted, before.Size, s.Parent, before})
 		}
 	}
 	return events, holds, pruned, nil

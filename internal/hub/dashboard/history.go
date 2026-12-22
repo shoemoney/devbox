@@ -3,7 +3,7 @@
 //
 //	GET  /api/shares/{name}/history?cursor=&limit=30          snapshots with change counts
 //	GET  /api/shares/{name}/history/{snapshot}                files changed vs the parent
-//	GET  /api/shares/{name}/history?path=P&cursor=&limit=100  snapshots that changed P
+//	GET  /api/shares/{name}/history?path=P&cursor=&limit=100  snapshots that changed P (100 at most)
 //	POST /api/shares/{name}/restore {"snapshot":"…","path":"…"} (admin, application/json)
 //
 // Reads need the same access as the rest of the dashboard. Restore is a
@@ -228,7 +228,7 @@ func (d *Dashboard) handlePathHistory(w http.ResponseWriter, r *http.Request, c 
 		adminError(w, 400, "Give a file path relative to the share.")
 		return
 	}
-	rows, next, ok := d.page(w, r, c.share, 100, 500)
+	rows, next, ok := d.page(w, r, c.share, 100, 100)
 	if !ok {
 		return
 	}
@@ -255,14 +255,7 @@ func (d *Dashboard) handlePathHistory(w http.ResponseWriter, r *http.Request, c 
 	}
 	for _, e := range found {
 		events = append(events, pathEvent{c.snapshot(info[e.Snapshot.ID]), e.Change, e.Size, restoreTarget{e.Restore, path}})
-		if recommended != nil {
-			continue
-		}
-		m, err := d.past.Reader.Manifest(e.Restore)
-		if err != nil {
-			continue
-		}
-		if old, ok := history.Find(m, path); ok && (!exists || !manifest.SameContent(old, now)) {
+		if recommended == nil && (!exists || !manifest.SameContent(e.Entry, now)) {
 			recommended = &restoreTarget{e.Restore, path}
 		}
 	}
@@ -288,7 +281,12 @@ func (d *Dashboard) find(w http.ResponseWriter, share, id string) (meta.HistoryR
 		for i, r := range rows {
 			ids[i] = r.ID
 		}
-		adminError(w, 409, (&history.AmbiguousError{Prefix: id, Candidates: ids}).Error())
+		total, err := d.db.CountSnapshotMatches(share, id)
+		if err != nil {
+			adminError(w, 500, "Could not read history.")
+			break
+		}
+		adminError(w, 409, (&history.AmbiguousError{Prefix: id, Candidates: ids, More: total - len(ids)}).Error())
 	default:
 		return rows[0], true
 	}

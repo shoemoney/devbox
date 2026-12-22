@@ -1,10 +1,16 @@
 package hub_test
 
 import (
+	"context"
 	"database/sql"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/shoemoney/devbox/internal/hub/meta"
+	"github.com/shoemoney/devbox/pkg/proto"
 )
 
 func (h *histHub) head() string {
@@ -104,6 +110,31 @@ func TestRestoreReplayIsNotAChange(t *testing.T) {
 	v1 := h.push(map[string]any{"a.txt": "old\n"})
 	h.push(map[string]any{"a.txt": "new\n"})
 	h.during(func() { h.push(map[string]any{"a.txt": "old\n"}) })
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	events, ready := make(chan string, 8), make(chan struct{})
+	go h.alice.ManagedEvents(ctx, func(e proto.Event) {
+		if e.Share == "proj" {
+			events <- e.Snapshot
+		}
+	}, func() { close(ready) })
+	<-ready
+	defer func() {
+		// Only the box's push was announced; the next push marks the end.
+		sentinel := h.push(map[string]any{"end": "end\n"})
+		var seen []string
+		for id := ""; id != sentinel; seen = append(seen, id) {
+			select {
+			case id = <-events:
+			case <-ctx.Done():
+				t.Error("no sentinel event")
+				return
+			}
+		}
+		if len(seen) != 2 || seen[0] != v1 {
+			t.Errorf("announced %v", seen)
+		}
+	}()
 	r, code := h.restore(v1, "")
 	if code != 200 || r.Changed || r.Head != v1 || r.FileCount != 0 || h.restoreEntries() != 0 {
 		t.Fatalf("%d %+v", code, r)
@@ -128,5 +159,35 @@ func TestRestoreWithoutAuditDoesNotMoveHead(t *testing.T) {
 	}
 	if h.head() != v2 {
 		t.Fatal("head moved without an audit entry")
+	}
+}
+
+func TestAmbiguousPrefixCountsEveryMatch(t *testing.T) {
+	h := newHistHub(t)
+	for i := range 8 {
+		id := "aaaaaaaa" + strings.Repeat(strconv.Itoa(i), 56)
+		if err := h.db.AddSnapshot(meta.Snapshot{ID: id, Share: "proj", ManifestHash: id}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var r struct{ Error string }
+	code := h.call("GET", "/api/shares/proj/history/aaaaaaaa", "", nil, &r)
+	if code != 409 || !strings.Contains(r.Error, "matches 8 snapshots") || !strings.Contains(r.Error, "and 2 more") {
+		t.Fatalf("%d %q", code, r.Error)
+	}
+}
+
+func TestPathHistoryPageIsCappedAt100(t *testing.T) {
+	h := newHistHub(t)
+	for i := range 101 {
+		h.push(map[string]any{"a": strings.Repeat("x", i+1)})
+	}
+	var page struct {
+		Searched int
+		Next     string `json:"next_cursor"`
+	}
+	h.call("GET", "/api/shares/proj/history?path=a&limit=500", "", nil, &page)
+	if page.Searched != 100 || page.Next == "" {
+		t.Fatalf("%+v", page)
 	}
 }

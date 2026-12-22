@@ -561,11 +561,7 @@ func (v *historyView) logPath(out io.Writer, asJSON bool, file string, capped bo
 		add(v.restoreCommand(holds, file))
 	}
 	for _, e := range events {
-		m, err := v.manifest(e.Restore)
-		if err != nil {
-			continue
-		}
-		if old, ok := history.Find(m, file); ok && (!exists || !manifest.SameContent(old, now)) {
+		if !exists || !manifest.SameContent(e.Entry, now) {
 			add(v.restoreCommand(e.Restore, file))
 		}
 	}
